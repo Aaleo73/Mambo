@@ -7,7 +7,7 @@
     <!-- 搜索页整页滚动，滚动条不显示 -->
     <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Hidden">
         <StackPanel Padding="{StaticResource PagePadding}">
-            <controls:PageHeader Eyebrow="SEARCH" Title="搜索"/>
+            <controls:PageHeader Title="搜索"/>
             <ItemsRepeater ItemsSource="{x:Bind ViewModel.Groups}">
                 <ItemsRepeater.Layout>
                     <StackLayout Spacing="24"/>

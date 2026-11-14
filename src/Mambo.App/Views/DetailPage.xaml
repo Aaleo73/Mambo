@@ -7,15 +7,17 @@
     xmlns:themes="using:Mambo.App.Themes"
     xmlns:vm="using:Mambo.App.ViewModels">
     <UserControl.Resources>
-        <!-- hero 播放钮：72px 白色实心圆，深色圆角三角，带投影；悬停略灰，按下再深一档，不缩放 -->
+        <!-- hero 播放钮：白色胶囊，里面是圆角三角和"播放 第 N 集"；悬停略灰，按下再深一档并略微缩小 -->
         <Style x:Key="DetailPlayButtonStyle" TargetType="Button">
-            <Setter Property="Width" Value="72"/>
-            <Setter Property="Height" Value="72"/>
+            <Setter Property="Height" Value="48"/>
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="Padding" Value="12,0,22,0"/>
             <Setter Property="Background" Value="{ThemeResource HeroPlayBackgroundBrush}"/>
             <Setter Property="Foreground" Value="{ThemeResource HeroPlayForegroundBrush}"/>
-            <Setter Property="CornerRadius" Value="36"/>
+            <Setter Property="CornerRadius" Value="24"/>
             <Setter Property="UseSystemFocusVisuals" Value="True"/>
             <Setter Property="FocusVisualMargin" Value="-3"/>
+            <Setter Property="themes:PressMotion.Scale" Value="0.97"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -29,19 +31,15 @@
                                     <VisualState x:Name="Pressed">
                                         <VisualState.Setters><Setter Target="Surface.Background" Value="{ThemeResource HeroPlayPressedBackgroundBrush}"/></VisualState.Setters>
                                     </VisualState>
-                                    <VisualState x:Name="Disabled"/>
+                                    <VisualState x:Name="Disabled">
+                                        <VisualState.Setters><Setter Target="Root.Opacity" Value="0.6"/></VisualState.Setters>
+                                    </VisualState>
                                 </VisualStateGroup>
                             </VisualStateManager.VisualStateGroups>
-                            <Border CornerRadius="{TemplateBinding CornerRadius}" themes:SoftShadow.Kind="Play"/>
-                            <Border x:Name="Surface" CornerRadius="{TemplateBinding CornerRadius}" Background="{TemplateBinding Background}">
+                            <Border CornerRadius="{TemplateBinding CornerRadius}" themes:SoftShadow.Kind="Glass"/>
+                            <Border x:Name="Surface" CornerRadius="{TemplateBinding CornerRadius}" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
                                 <Border.BackgroundTransition><BrushTransition Duration="0:0:0.16"/></Border.BackgroundTransition>
-                                <!-- 填充加同色的圆角描边，三角的三个角就是圆的 -->
-                                <Viewbox Width="30" Height="30" Margin="1,0,0,0">
-                                    <Grid Width="24" Height="24">
-                                        <Path Data="M5 3 L19 12 L5 21 Z" Fill="{TemplateBinding Foreground}" Stroke="{TemplateBinding Foreground}"
-                                              StrokeThickness="3.5" StrokeLineJoin="Round"/>
-                                    </Grid>
-                                </Viewbox>
+                                <ContentPresenter Content="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}" VerticalAlignment="Center"/>
                             </Border>
                         </Grid>
                     </ControlTemplate>
@@ -194,35 +192,37 @@
                                 <TextBlock x:Name="OverviewText" Style="{StaticResource HeroOverviewTextStyle}" VerticalAlignment="Top" Text="{x:Bind ViewModel.Overview, Mode=OneWay}"/>
                             </Grid>
                         </Grid>
-                        <StackPanel x:Name="Actions" Grid.Column="1" Orientation="Horizontal" Spacing="14" VerticalAlignment="Bottom">
-                            <!-- 圆钮左侧：播放什么、还剩多久；有进度时可以从头播放 -->
-                            <Grid VerticalAlignment="Center">
-                                <Border x:Name="LabelShadow"/>
-                                <StackPanel x:Name="LabelBlock" Spacing="2">
-                                    <TextBlock Style="{StaticResource HeroShadowedTextStyle}" HorizontalAlignment="Right" Foreground="{ThemeResource HeroTitleForegroundBrush}"
-                                               Text="{x:Bind ViewModel.PlayLabel, Mode=OneWay}"/>
-                                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-                                        <TextBlock Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource HeroHintForegroundBrush}" VerticalAlignment="Center"
-                                                   Text="{x:Bind ViewModel.PlayHint, Mode=OneWay}"/>
-                                        <Button x:Name="ReplayButton" Style="{StaticResource HeroLinkButtonStyle}" VerticalAlignment="Center" Click="OnReplayClick"
-                                                Visibility="{x:Bind ViewModel.CanReplay, Mode=OneWay}" AutomationProperties.Name="从头播放">
-                                            <TextBlock Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource HeroHintForegroundBrush}" Text="从头播放" TextDecorations="Underline"/>
-                                        </Button>
-                                    </StackPanel>
+                        <StackPanel x:Name="Actions" Grid.Column="1" Orientation="Horizontal" Spacing="16" VerticalAlignment="Bottom">
+                            <!-- 胶囊左侧：还剩多久；有进度时可以从头播放。这一块不在文字区的压暗范围里，所以自带一层半透明深底，亮画面上也看得清 -->
+                            <Border x:Name="LabelBlock" VerticalAlignment="Center" Height="32" Padding="12,0" CornerRadius="16" Background="{ThemeResource HeroBadgeFillBrush}"
+                                    Visibility="{x:Bind ViewModel.HasPlayHint, Mode=OneWay}">
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <TextBlock Style="{StaticResource HeroMetaTextStyle}" Foreground="{ThemeResource HeroHintForegroundBrush}" VerticalAlignment="Center"
+                                               Text="{x:Bind ViewModel.PlayHint, Mode=OneWay}"/>
+                                    <Button x:Name="ReplayButton" Style="{StaticResource HeroLinkButtonStyle}" VerticalAlignment="Center" Click="OnReplayClick"
+                                            Visibility="{x:Bind ViewModel.CanReplay, Mode=OneWay}" AutomationProperties.Name="从头播放">
+                                        <TextBlock Style="{StaticResource HeroMetaTextStyle}" Foreground="{ThemeResource HeroHintForegroundBrush}" Text="从头播放" TextDecorations="Underline"/>
+                                    </Button>
                                 </StackPanel>
-                            </Grid>
-                            <Grid Width="72" Height="72">
-                                <Button x:Name="PlayButton" Style="{StaticResource DetailPlayButtonStyle}" Click="OnPlayClick" IsEnabled="{x:Bind ViewModel.CanPlay, Mode=OneWay}"
-                                        AutomationProperties.Name="{x:Bind ViewModel.PlayLabel, Mode=OneWay}"/>
-                                <!-- 进度环画在圆钮里面：细线，底圈黑 14%，已看部分近黑 -->
-                                <Grid x:Name="PlayProgress" Width="67" Height="67" IsHitTestVisible="False" Visibility="{x:Bind ViewModel.HasProgress, Mode=OneWay}"
-                                      RenderTransformOrigin="0.5,0.5">
-                                    <Grid.RenderTransform><RotateTransform Angle="-90"/></Grid.RenderTransform>
-                                    <Ellipse Stroke="{ThemeResource HeroProgressBackgroundBrush}" StrokeThickness="2.6"/>
-                                    <Ellipse x:Name="PlayProgressArc" Stroke="{ThemeResource HeroProgressBrush}" StrokeThickness="2.6"
-                                             StrokeDashCap="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                                </Grid>
-                            </Grid>
+                            </Border>
+                            <Button x:Name="PlayButton" Style="{StaticResource DetailPlayButtonStyle}" VerticalAlignment="Center" Click="OnPlayClick"
+                                    IsEnabled="{x:Bind ViewModel.CanPlay, Mode=OneWay}" AutomationProperties.Name="{x:Bind ViewModel.PlayLabel, Mode=OneWay}">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Grid Width="28" Height="28">
+                                        <!-- 进度环围着三角：底圈黑 14%，已看部分近黑；没有进度时只剩三角 -->
+                                        <Grid x:Name="PlayProgress" IsHitTestVisible="False" Visibility="{x:Bind ViewModel.HasProgress, Mode=OneWay}"
+                                              RenderTransformOrigin="0.5,0.5">
+                                            <Grid.RenderTransform><RotateTransform Angle="-90"/></Grid.RenderTransform>
+                                            <Ellipse Stroke="{ThemeResource HeroProgressBackgroundBrush}" StrokeThickness="2.4"/>
+                                            <Ellipse x:Name="PlayProgressArc" Stroke="{ThemeResource HeroProgressBrush}" StrokeThickness="2.4"
+                                                     StrokeDashCap="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                        </Grid>
+                                        <themes:LineIcon Glyph="{StaticResource IconPlay}" Filled="True" Width="18" Height="18" HorizontalAlignment="Center"/>
+                                    </Grid>
+                                    <TextBlock Style="{StaticResource ButtonLabelTextStyle}" FontFamily="{StaticResource MiSansSemiboldFontFamily}" FontWeight="SemiBold"
+                                               FontSize="{StaticResource BodyFontSize}" VerticalAlignment="Center" Text="{x:Bind ViewModel.PlayLabel, Mode=OneWay}"/>
+                                </StackPanel>
+                            </Button>
                         </StackPanel>
                     </Grid>
                 </Grid>

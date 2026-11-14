@@ -33,10 +33,7 @@ public static partial class SoftShadow
 
     private static Spec? Find(string? kind) => kind switch
     {
-        // 0 8px 22px rgba(15,23,42,.08)：按钮、计数胶囊、排序胶囊
-        "Control" => new Spec(22, 8, Color.FromArgb(20, 15, 23, 42), Color.FromArgb(71, 0, 0, 0)),
-        // 0 5px 12px rgba(15,23,42,.08)：选中的筛选片、季胶囊
-        "Chip" => new Spec(12, 5, Color.FromArgb(20, 15, 23, 42), Color.FromArgb(56, 0, 0, 0)),
+        // 按钮、胶囊和筛选片不再带投影，见 docs/decisions/visual-lightening.md
         // 0 18px 44px rgba(15,23,42,.16)：对话框、通知、菜单
         "Popup" => new Spec(44, 18, Color.FromArgb(41, 15, 23, 42), Color.FromArgb(115, 0, 0, 0)),
         // 0 6px 18px rgba(0,0,0,.32)：卡片上的玻璃播放钮

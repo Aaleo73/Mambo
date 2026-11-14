@@ -26,6 +26,7 @@ public sealed partial class HomePage : UserControl, INavigablePage, IDisposable
     private bool covered;
     private bool stateQueued;
     private bool disposed;
+    private Microsoft.UI.Composition.CompositionPropertySet? scrollProperties;
     private IDisposable? scrollRestore;
 
     public HomePage(ShellViewModel shell, ISessionService session, ILibraryService library, Navigator navigator,
@@ -207,7 +208,8 @@ public sealed partial class HomePage : UserControl, INavigablePage, IDisposable
     private void UpdateBackdropGeometry()
     {
         if (!active || owner is null || disposed) return;
-        transitions.UpdateBackdropGeometry(owner, Scroller.VerticalOffset, ActualWidth, Hero.Height + HeroArt.FadeExtent);
+        scrollProperties ??= Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetScrollViewerManipulationPropertySet(Scroller);
+        transitions.UpdateBackdropGeometry(owner, Scroller.VerticalOffset, ActualWidth, Hero.Height + HeroArt.FadeExtent, scrollProperties);
     }
 
     /// <summary>引导标题按内容宽度（去掉左右各 40 的留白）定字号。</summary>

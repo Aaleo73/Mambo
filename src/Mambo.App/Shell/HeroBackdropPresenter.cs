@@ -40,6 +40,8 @@ public sealed partial class HeroBackdropPresenter : Grid, IDisposable
     private double verticalOffset;
     private double artWidth;
     private double artHeight;
+    private CompositionPropertySet? scrollSource;
+    private ExpressionAnimation? scrollBinding;
 
     public HeroBackdropPresenter()
     {
@@ -267,6 +269,7 @@ public sealed partial class HeroBackdropPresenter : Grid, IDisposable
         scrim = HeroArt.CreateCopyScrim(compositor, mask);
         root.Children.InsertAtTop(scrim);
         ElementCompositionPreview.SetElementChildVisual(this, root);
+        BindScroll();
         ApplyGeometry();
     }
 
@@ -323,20 +326,46 @@ public sealed partial class HeroBackdropPresenter : Grid, IDisposable
         completion?.TrySetResult(true);
     }
 
-    internal void UpdateGeometry(double offset, double width, double height)
+    /// <param name="scroll">
+    /// 所属页面 ScrollViewer 的操纵属性集（页面要缓存同一个对象传进来）。给了就由合成器直接让背景跟着滚动，
+    /// 和前景内容逐帧同步；不给则按 <paramref name="offset"/> 静态定位。
+    /// </param>
+    internal void UpdateGeometry(double offset, double width, double height, CompositionPropertySet? scroll = null)
     {
         if (disposed) return;
         verticalOffset = Math.Max(0, offset);
         artWidth = Math.Max(0, width);
         artHeight = Math.Max(0, height);
+        if (!ReferenceEquals(scroll, scrollSource))
+        {
+            scrollSource = scroll;
+            BindScroll();
+        }
         ApplyGeometry();
+    }
+
+    /// <summary>
+    /// 背景的纵向位置用表达式绑到滚动位置上。以前是在 ViewChanged 里由界面线程逐次写 Offset：
+    /// 内容由合成器按屏幕刷新率滚动，背景却要等界面线程，两者错开，大图跟着文字一顿一顿。
+    /// </summary>
+    private void BindScroll()
+    {
+        if (root is null) return;
+        root.StopAnimation("Offset.Y");
+        scrollBinding?.Dispose();
+        scrollBinding = null;
+        if (scrollSource is null) return;
+        // ScrollViewer 的 Translation.Y 是滚动偏移的相反数；过滚动回弹时不让背景往下掉。
+        scrollBinding = root.Compositor.CreateExpressionAnimation("Min(scroll.Translation.Y, 0)");
+        scrollBinding.SetReferenceParameter("scroll", scrollSource);
+        root.StartAnimation("Offset.Y", scrollBinding);
     }
 
     private void ApplyGeometry()
     {
         if (root is null) return;
         var size = new Vector2((float)artWidth, (float)artHeight);
-        root.Offset = new Vector3(0, -(float)verticalOffset, 0);
+        if (scrollBinding is null) root.Offset = new Vector3(0, -(float)verticalOffset, 0);
         root.Size = size;
         lower!.Visual.Size = upper!.Visual.Size = scrim!.Size = size;
     }
@@ -420,6 +449,10 @@ public sealed partial class HeroBackdropPresenter : Grid, IDisposable
         if (window is not null) window.ActiveChanged -= OnWindowActiveChanged;
         window = null;
         ElementCompositionPreview.SetElementChildVisual(this, null);
+        root?.StopAnimation("Offset.Y");
+        scrollBinding?.Dispose();
+        scrollBinding = null;
+        scrollSource = null;
         lower?.Dispose();
         upper?.Dispose();
         if (scrim?.Brush is CompositionMaskBrush scrimMask)

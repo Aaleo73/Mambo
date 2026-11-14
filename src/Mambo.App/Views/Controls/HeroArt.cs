@@ -27,6 +27,13 @@ internal static class HeroArt
         (0f, 0.56f), (0.16f, 0.50f), (0.30f, 0.41f), (0.44f, 0.31f), (0.57f, 0.21f), (0.70f, 0.12f), (0.84f, 0.05f), (1f, 0f),
     ];
 
+    // hero 文字的轮廓阴影。文字下面已经有一块压暗，阴影只要一圈很淡的柔光把字从亮处托出来；
+    // 半径小、不透明度高的阴影会在笔画外面糊出一圈黑边。
+    public const float TitleShadowBlur = 24;
+    public const float TitleShadowOpacity = 0.32f;
+    public const float TextShadowBlur = 10;
+    public const float TextShadowOpacity = 0.45f;
+
     public static CompositionLinearGradientBrush CreateEdgeFade(Compositor compositor)
     {
         var brush = compositor.CreateLinearGradientBrush();

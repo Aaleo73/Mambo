@@ -278,16 +278,23 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
     /// <summary>筛选按钮在面板打开或已有筛选条件时保持加深。</summary>
     private void ApplyFilterState() => FilterButton.IsChecked = ViewModel.FiltersOpen || ViewModel.HasFilters;
 
-    /// <summary>弹出面里只列出当前排序以外的选项；当前排序就是它的第一行。</summary>
+    /// <summary>弹出面第一行是当前排序（点它收起），下面列出全部选项，当前项左边打勾。</summary>
     private void ApplySortState()
     {
         AutomationProperties.SetName(SortButton, $"排序：{ViewModel.SortLabel}");
         AutomationProperties.SetName(SortHeader, $"排序：{ViewModel.SortLabel}");
         ClearSortOptions();
-        var style = XamlResources.Style(Application.Current.Resources, "PopupItemButtonStyle");
-        foreach (var option in ViewModel.Sorts.Where(sort => !sort.IsSelected))
+        var resources = Application.Current.Resources;
+        var style = XamlResources.Style(resources, "PopupItemButtonStyle");
+        var glyph = (string)resources["IconCheck"];
+        foreach (var option in ViewModel.Sorts)
         {
-            var item = new Button { Style = style, Content = option.Label, Tag = option };
+            // 没选中的项也保留勾的位置，文字才能对齐。
+            var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+            content.Children.Add(new LineIcon { Glyph = glyph, Width = 14, Height = 14, StrokeWidth = 2, Opacity = option.IsSelected ? 1 : 0 });
+            content.Children.Add(new TextBlock { Text = option.Label, VerticalAlignment = VerticalAlignment.Center, TextLineBounds = TextLineBounds.Full });
+            var item = new Button { Style = style, Content = content, Tag = option };
+            AutomationProperties.SetName(item, option.IsSelected ? $"{option.Label}，当前排序" : option.Label);
             item.Click += OnSortOptionClick;
             SortOptions.Children.Add(item);
         }
@@ -595,7 +602,8 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
     {
         if (!sortOpen || sender is not FrameworkElement { Tag: SortOptionViewModel option }) return;
         RequestSortOpen(false);
-        ViewModel.SetSort(option);
+        // 点当前项只收起，不重新加载结果。
+        if (!option.IsSelected) ViewModel.SetSort(option);
     }
 
 

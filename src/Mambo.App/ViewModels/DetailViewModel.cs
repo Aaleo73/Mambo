@@ -78,7 +78,9 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial HeroMetaInfo Meta { get; private set; } = new("", "", "", "");
     [ObservableProperty] public partial string EpisodeLine { get; private set; } = "";
     [ObservableProperty] public partial string PlayLabel { get; private set; } = "播放";
-    [ObservableProperty] public partial string PlayHint { get; private set; } = "";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasPlayHint))] public partial string PlayHint { get; private set; } = "";
+    /// <summary>时长提示那块底只在有字时显示。</summary>
+    public bool HasPlayHint => PlayHint.Length > 0;
     [ObservableProperty] public partial string PlayItemId { get; private set; } = "";
     [ObservableProperty] public partial object? Backdrop { get; private set; }
     [ObservableProperty] public partial object? Logo { get; private set; }
@@ -342,7 +344,7 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
             MediaCardViewModel.Year(heading), string.Join("/", heading.Genres.Take(3)), heading.OfficialRating ?? "");
         EpisodeLine = target?.Kind == MediaKind.Episode
             ? MediaCardViewModel.JoinParts(target.ParentIndexNumber is { } season ? $"第 {season} 季" : "",
-                target.IndexNumber is { } episode ? $"第 {episode} 集" : "", target.Name) : "";
+                target.IndexNumber is { } episode ? $"第 {episode} 集" : "", MediaCardViewModel.DistinctEpisodeName(target)) : "";
         PlayItemId = target?.Id ?? "";
         ProgressFraction = target is null ? 0 : MediaCardViewModel.Progress(target);
         PlayLabel = (ProgressFraction > 0 ? "继续播放" : target?.UserData.Played == true ? "重新播放" : "播放") +
@@ -389,7 +391,9 @@ public sealed partial class DetailEpisodeViewModel(MediaItem item) : ObservableO
 {
     internal MediaItem Item { get; } = item;
     public string Id => Item.Id;
-    public string Title => Item.IndexNumber is { } number ? $"{number}. {Item.Name}" : Item.Name;
+    // 名字只是"第 3 集"这类时不再写成"3. 第3集"，直接显示集号。
+    public string Title => Item.IndexNumber is not { } number ? Item.Name
+        : MediaCardViewModel.DistinctEpisodeName(Item) is { Length: > 0 } name ? $"{number}. {name}" : $"第 {number} 集";
     public string Subtitle => MediaCardViewModel.JoinParts(Item.PremiereDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "", DetailViewModel.Duration(Item.RunTimeTicks));
     public object? Image => ImagePicker.Landscape(Item);
     public bool Played => Item.UserData.Played;

@@ -22,6 +22,8 @@ public interface INavigablePage
 public sealed partial class PageHost : Grid, IDisposable, IMotionParticipant
 {
     private const int Capacity = 4;
+    /// <summary>页面进场时上升的距离（DIP）。</summary>
+    private const float PageRise = 14;
     private readonly List<CachedPage> pages = [];
     private Func<Route, FrameworkElement>? factory;
     private Navigator? navigator;
@@ -228,7 +230,8 @@ public sealed partial class PageHost : Grid, IDisposable, IMotionParticipant
         Motion.SetEntranceSuppressed(to.Page, true);
         from.Input.SetEnabled(false);
         to.Input.SetEnabled(false);
-        SetVisual(to.Page, 0, kind == BrowseTransitionKind.DetailEnter ? 4 : 0);
+        // 新页面从下方升上来并淡入；从详情页返回时由详情页向下退场，底下的页面原地淡入。
+        SetVisual(to.Page, 0, kind == BrowseTransitionKind.DetailLeave ? 0 : PageRise);
         to.Page.Visibility = Visibility.Visible;
         var next = new PagePair(from, to);
         pair = next;
@@ -256,7 +259,7 @@ public sealed partial class PageHost : Grid, IDisposable, IMotionParticipant
         batch.Completed += OnPairCompleted;
         Animate(target.Page, 1, 0, Motion.Content, Motion.EaseOut);
         var detail = kind is BrowseTransitionKind.DetailEnter or BrowseTransitionKind.DetailLeave;
-        Animate(outgoing.Page, 0, kind == BrowseTransitionKind.DetailLeave ? 4 : 0,
+        Animate(outgoing.Page, 0, kind == BrowseTransitionKind.DetailLeave ? PageRise : 0,
             detail ? Motion.Exit : Motion.Content, detail ? Motion.EaseIn : Motion.EaseOut);
         batch.End();
     }

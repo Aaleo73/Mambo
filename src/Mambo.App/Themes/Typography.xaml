@@ -65,8 +65,8 @@
 
     <!-- 按钮内的文字：不设前景色，继承按钮在悬停、按下时的颜色 -->
     <Style x:Key="ButtonLabelTextStyle" TargetType="TextBlock">
-        <Setter Property="FontFamily" Value="{StaticResource MiSansSemiboldFontFamily}"/>
-        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="FontFamily" Value="{StaticResource MiSansMediumFontFamily}"/>
+        <Setter Property="FontWeight" Value="Medium"/>
         <Setter Property="FontSize" Value="{StaticResource BodySmallFontSize}"/>
         <Setter Property="TextLineBounds" Value="Full"/>
     </Style>
@@ -97,30 +97,22 @@
         <Setter Property="LineHeight" Value="{StaticResource BodyLargeLineHeight}"/>
     </Style>
     <Style x:Key="GroupTitleTextStyle" TargetType="TextBlock" BasedOn="{StaticResource BaseTextStyle}">
-        <Setter Property="FontFamily" Value="{StaticResource MiSansSemiboldFontFamily}"/>
-        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="FontFamily" Value="{StaticResource MiSansMediumFontFamily}"/>
+        <Setter Property="FontWeight" Value="Medium"/>
         <Setter Property="FontSize" Value="{StaticResource GroupTitleFontSize}"/>
         <Setter Property="LineHeight" Value="{StaticResource GroupTitleLineHeight}"/>
     </Style>
     <Style x:Key="SubtitleTextStyle" TargetType="TextBlock" BasedOn="{StaticResource BaseTextStyle}">
-        <Setter Property="FontFamily" Value="{StaticResource MiSansBoldFontFamily}"/>
-        <Setter Property="FontWeight" Value="Bold"/>
+        <Setter Property="FontFamily" Value="{StaticResource MiSansMediumFontFamily}"/>
+        <Setter Property="FontWeight" Value="Medium"/>
         <Setter Property="FontSize" Value="{StaticResource SubtitleFontSize}"/>
         <Setter Property="LineHeight" Value="{StaticResource SubtitleLineHeight}"/>
     </Style>
     <Style x:Key="PageTitleTextStyle" TargetType="TextBlock" BasedOn="{StaticResource BaseTextStyle}">
-        <Setter Property="FontFamily" Value="{StaticResource MiSansBoldFontFamily}"/>
-        <Setter Property="FontWeight" Value="Bold"/>
+        <Setter Property="FontFamily" Value="{StaticResource MiSansRegularFontFamily}"/>
+        <Setter Property="FontWeight" Value="Normal"/>
         <Setter Property="FontSize" Value="{StaticResource TitleFontSize}"/>
         <Setter Property="LineHeight" Value="{StaticResource TitleLineHeight}"/>
-    </Style>
-    <Style x:Key="EyebrowTextStyle" TargetType="TextBlock" BasedOn="{StaticResource BaseTextStyle}">
-        <Setter Property="FontFamily" Value="{StaticResource MiSansSemiboldFontFamily}"/>
-        <Setter Property="FontWeight" Value="SemiBold"/>
-        <Setter Property="FontSize" Value="{StaticResource CaptionFontSize}"/>
-        <Setter Property="LineHeight" Value="{StaticResource CaptionLineHeight}"/>
-        <Setter Property="CharacterSpacing" Value="{StaticResource EyebrowCharacterSpacing}"/>
-        <Setter Property="Foreground" Value="{ThemeResource TextSecondaryBrush}"/>
     </Style>
     <Style x:Key="CardTitleTextStyle" TargetType="TextBlock" BasedOn="{StaticResource BaseTextStyle}">
         <Setter Property="FontFamily" Value="{StaticResource MiSansMediumFontFamily}"/>

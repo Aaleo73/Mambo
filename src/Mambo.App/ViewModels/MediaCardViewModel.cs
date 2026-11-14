@@ -66,7 +66,25 @@ public sealed partial class MediaCardViewModel
             ? string.Create(CultureInfo.InvariantCulture, $"S{season:00}E{number:00}")
             : item.IndexNumber is { } only ? string.Create(CultureInfo.InvariantCulture, $"第 {only} 集") : "";
 
-    internal static string EpisodeLine(MediaItem item) => JoinParts(EpisodeCode(item), item.Name);
+    internal static string EpisodeLine(MediaItem item) => JoinParts(EpisodeCode(item), DistinctEpisodeName(item));
+
+    /// <summary>
+    /// 单集自己的标题。没有刮削到标题的剧集，名字就是"第 3 集""Episode 3"这类，和旁边的集号重复，
+    /// 这种情况返回空串，调用方只显示集号。
+    /// </summary>
+    internal static string DistinctEpisodeName(MediaItem item)
+    {
+        var name = item.Name ?? "";
+        if (item.IndexNumber is not { } number) return name;
+        var match = GenericEpisodeName().Match(name);
+        if (!match.Success) return name;
+        var digits = match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Success ? match.Groups[2].Value : match.Groups[3].Value;
+        return int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed) && parsed == number ? "" : name;
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^\s*(?:第\s*(\d+)\s*[集话話回]|(?:episode|ep|e)\s*\.?\s*(\d+)|(\d+))\s*$",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex GenericEpisodeName();
 
     internal static string Year(MediaItem item) =>
         item.ProductionYear is { } year ? year.ToString(CultureInfo.InvariantCulture) : "";

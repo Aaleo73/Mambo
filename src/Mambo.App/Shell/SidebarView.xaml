@@ -15,7 +15,7 @@
             <TextBox x:Name="SearchBox" Style="{StaticResource SoftInputStyle}" Padding="36,9,8,9"
                      Text="{x:Bind ViewModel.SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                      IsEnabled="{x:Bind ViewModel.IsLoggedIn, Mode=OneWay}" MaxLength="256"
-                     KeyDown="OnSearchKeyDown" AutomationProperties.Name="搜索" AutomationProperties.AcceleratorKey="Ctrl+F"/>
+                     PlaceholderText="搜索" KeyDown="OnSearchKeyDown" AutomationProperties.Name="搜索" AutomationProperties.AcceleratorKey="Ctrl+F"/>
             <Button Style="{StaticResource QuietIconButtonStyle}" Margin="5,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center"
                     IsEnabled="{x:Bind ViewModel.IsLoggedIn, Mode=OneWay}" IsTabStop="False"
                     Click="OnSearchClick" AutomationProperties.Name="开始搜索">
@@ -26,16 +26,16 @@
             <StackPanel Spacing="2">
                 <RadioButton x:Name="HomeItem" Style="{StaticResource NavItemStyle}" GroupName="SidebarNav" IsChecked="{x:Bind ViewModel.IsHomeActive, Mode=OneWay}"
                              Checked="OnHomeChecked" AutomationProperties.Name="首页">
-                    <StackPanel Orientation="Horizontal" Spacing="12">
+                    <StackPanel Orientation="Horizontal" Spacing="14">
                         <themes:LineIcon Glyph="{StaticResource IconHome}"/>
-                        <TextBlock Style="{StaticResource BodyStrongTextStyle}" Text="首页"/>
+                        <TextBlock Style="{StaticResource BodyTextStyle}" Text="首页"/>
                     </StackPanel>
                 </RadioButton>
                 <RadioButton Style="{StaticResource NavItemStyle}" GroupName="SidebarNav" IsChecked="{x:Bind ViewModel.IsRecentActive, Mode=OneWay}"
                              IsEnabled="{x:Bind ViewModel.IsLoggedIn, Mode=OneWay}" Checked="OnRecentChecked" AutomationProperties.Name="最近播放">
-                    <StackPanel Orientation="Horizontal" Spacing="12">
+                    <StackPanel Orientation="Horizontal" Spacing="14">
                         <themes:LineIcon Glyph="{StaticResource IconClock}"/>
-                        <TextBlock Style="{StaticResource BodyStrongTextStyle}" Text="最近播放"/>
+                        <TextBlock Style="{StaticResource BodyTextStyle}" Text="最近播放"/>
                     </StackPanel>
                 </RadioButton>
                 <!-- 固定项与媒体库之间只留 8px 间隔（含上面的 2px 行距），不加分组标题 -->
@@ -47,9 +47,9 @@
                         <DataTemplate x:DataType="vm:SidebarLibraryItem">
                             <RadioButton Style="{StaticResource NavItemStyle}" GroupName="SidebarNav" IsChecked="{x:Bind IsActive, Mode=OneWay}"
                                          Tag="{x:Bind Id}" Checked="OnLibraryChecked" AutomationProperties.Name="{x:Bind Name}">
-                                <StackPanel Orientation="Horizontal" Spacing="12">
+                                <StackPanel Orientation="Horizontal" Spacing="14">
                                     <themes:LineIcon Glyph="{x:Bind shell:SidebarView.Icon(IconKey)}"/>
-                                    <TextBlock Style="{StaticResource BodyStrongTextStyle}" Text="{x:Bind Name}"/>
+                                    <TextBlock Style="{StaticResource BodyTextStyle}" Text="{x:Bind Name}"/>
                                 </StackPanel>
                             </RadioButton>
                         </DataTemplate>
@@ -59,9 +59,9 @@
         </ScrollViewer>
         <RadioButton Grid.Row="2" Style="{StaticResource NavItemStyle}" GroupName="SidebarNav" IsChecked="{x:Bind ViewModel.IsSettingsActive, Mode=OneWay}"
                      Checked="OnSettingsChecked" AutomationProperties.Name="设置">
-            <StackPanel Orientation="Horizontal" Spacing="12">
+            <StackPanel Orientation="Horizontal" Spacing="14">
                 <themes:LineIcon Glyph="{StaticResource IconSettings}"/>
-                <TextBlock Style="{StaticResource BodyStrongTextStyle}" Text="设置"/>
+                <TextBlock Style="{StaticResource BodyTextStyle}" Text="设置"/>
             </StackPanel>
         </RadioButton>
     </Grid>

@@ -6,10 +6,9 @@ namespace Mambo.App.Views;
 /// <summary>P4 后续里程碑实现前的路由占位。</summary>
 public sealed partial class PlaceholderPage : UserControl, INavigablePage
 {
-    public PlaceholderPage(string eyebrow, string title)
+    public PlaceholderPage(string title)
     {
         InitializeComponent();
-        Header.Eyebrow = eyebrow;
         Header.Title = title;
     }
 

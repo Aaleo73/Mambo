@@ -40,8 +40,8 @@
     </Style>
 
     <!--
-        应用里唯一的按钮外观（原版 app-button）：42 高、12 圆角、黑 3.5% 底、1px 黑 10% 边、
-        13 半粗体次要色文字、柔和投影；悬停加深并转主要色，键盘焦点加深边框，禁用 45%。
+        应用里唯一的按钮外观：42 高、12 圆角、黑 3.5% 底、1px 黑 7% 边、
+        13 中等字重次要色文字、没有投影；悬停加深并转主要色，键盘焦点加深边框，禁用 45%。
     -->
     <ControlTemplate x:Key="SoftButtonTemplate" TargetType="Button">
         <Grid x:Name="Root" Background="Transparent">
@@ -75,7 +75,6 @@
                     <VisualState x:Name="PointerFocused"/>
                 </VisualStateGroup>
             </VisualStateManager.VisualStateGroups>
-            <Border themes:SoftShadow.Kind="Control" CornerRadius="{TemplateBinding CornerRadius}"/>
             <Border x:Name="Surface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
                     BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}" Padding="{TemplateBinding Padding}">
                 <Border.BackgroundTransition><BrushTransition Duration="0:0:0.16"/></Border.BackgroundTransition>
@@ -113,7 +112,6 @@
                     <VisualState x:Name="PointerFocused"/>
                 </VisualStateGroup>
             </VisualStateManager.VisualStateGroups>
-            <Border themes:SoftShadow.Kind="Control" CornerRadius="{TemplateBinding CornerRadius}"/>
             <Border x:Name="Surface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
                     BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}" Padding="{TemplateBinding Padding}">
                 <Border.BackgroundTransition><BrushTransition Duration="0:0:0.16"/></Border.BackgroundTransition>
@@ -133,13 +131,14 @@
         <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="Foreground" Value="{ThemeResource TextSecondaryBrush}"/>
         <Setter Property="CornerRadius" Value="{StaticResource SoftControlCornerRadius}"/>
-        <Setter Property="FontFamily" Value="{StaticResource MiSansSemiboldFontFamily}"/>
-        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="FontFamily" Value="{StaticResource MiSansMediumFontFamily}"/>
+        <Setter Property="FontWeight" Value="Medium"/>
         <Setter Property="FontSize" Value="{StaticResource BodySmallFontSize}"/>
         <Setter Property="HorizontalContentAlignment" Value="Center"/>
         <Setter Property="VerticalContentAlignment" Value="Center"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
         <Setter Property="UseSystemFocusVisuals" Value="False"/>
+        <Setter Property="themes:PressMotion.Scale" Value="0.97"/>
         <Setter Property="Template" Value="{StaticResource SoftButtonTemplate}"/>
     </Style>
     <!-- 确认类操作：原版没有实心主色按钮，只是把文字换成主要色 -->
@@ -166,8 +165,8 @@
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="Foreground" Value="{ThemeResource TextSecondaryBrush}"/>
         <Setter Property="CornerRadius" Value="{StaticResource SoftControlCornerRadius}"/>
-        <Setter Property="FontFamily" Value="{StaticResource MiSansSemiboldFontFamily}"/>
-        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="FontFamily" Value="{StaticResource MiSansMediumFontFamily}"/>
+        <Setter Property="FontWeight" Value="Medium"/>
         <Setter Property="FontSize" Value="{StaticResource BodySmallFontSize}"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
         <Setter Property="UseSystemFocusVisuals" Value="True"/>
@@ -214,7 +213,7 @@
     </Style>
     <Style TargetType="PasswordBox" BasedOn="{StaticResource CaretPasswordBoxStyle}"/>
 
-    <!-- 输入框：12 圆角、黑 2.5% 底、1px 黑 20% 边；聚焦时边加深到黑 38%、底略深，不用主色 -->
+    <!-- 输入框：12 圆角、黑 4% 底、1px 黑 8% 边；聚焦时边加深到黑 38%、底略深，不用主色 -->
     <Style x:Key="SoftInputStyle" TargetType="TextBox" BasedOn="{StaticResource CaretTextBoxStyle}">
         <Setter Property="MinHeight" Value="{StaticResource InputHeight}"/>
         <Setter Property="Padding" Value="{StaticResource TextControlThemePadding}"/>
@@ -238,6 +237,7 @@
         <Setter Property="Foreground" Value="{ThemeResource TextPrimaryBrush}"/>
         <Setter Property="UseSystemFocusVisuals" Value="True"/>
         <Setter Property="CornerRadius" Value="{StaticResource CornerRadiusS}"/>
+        <Setter Property="themes:PressMotion.Scale" Value="0.9"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
@@ -330,7 +330,7 @@
         </Setter>
     </Style>
 
-    <!-- 侧栏导航项：40 高、圆角 8、半粗体；选中黑 12% 底加左侧 3×16 竖条（强调色现在是中性色） -->
+    <!-- 侧栏导航项：40 高、圆角 8、常规字重；选中黑 12% 底加左侧 3×16 竖条（强调色现在是中性色） -->
     <Style x:Key="NavItemStyle" TargetType="RadioButton">
         <Setter Property="Height" Value="{StaticResource NavItemHeight}"/>
         <Setter Property="MinWidth" Value="0"/>
@@ -339,11 +339,12 @@
         <Setter Property="Padding" Value="12,0"/>
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="Foreground" Value="{ThemeResource TextPrimaryBrush}"/>
-        <Setter Property="FontFamily" Value="{StaticResource MiSansSemiboldFontFamily}"/>
-        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="FontFamily" Value="{StaticResource MiSansRegularFontFamily}"/>
+        <Setter Property="FontWeight" Value="Normal"/>
         <Setter Property="FontSize" Value="{StaticResource BodyFontSize}"/>
         <Setter Property="CornerRadius" Value="{StaticResource ItemCornerRadius}"/>
         <Setter Property="UseSystemFocusVisuals" Value="True"/>
+        <Setter Property="themes:PressMotion.Scale" Value="0.98"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
@@ -364,8 +365,7 @@
                             <VisualStateGroup x:Name="CheckStates">
                                 <VisualState x:Name="Checked">
                                     <VisualState.Setters>
-                                        <Setter Target="ActiveFill.Opacity" Value="1"/>
-                                        <Setter Target="Pill.Opacity" Value="1"/>
+                                        <!-- 选中底色和指示条的进退场由 CheckMotion 驱动 -->
                                         <Setter Target="Hover.Opacity" Value="0"/>
                                     </VisualState.Setters>
                                 </VisualState>
@@ -376,9 +376,11 @@
                         <Border x:Name="Hover" Background="Transparent" CornerRadius="{TemplateBinding CornerRadius}">
                             <Border.BackgroundTransition><BrushTransition Duration="0:0:0.16"/></Border.BackgroundTransition>
                         </Border>
-                        <Border x:Name="ActiveFill" Background="{ThemeResource NavActiveBrush}" CornerRadius="{TemplateBinding CornerRadius}" Opacity="0"/>
-                        <Border x:Name="Pill" Width="3" Height="16" CornerRadius="0,2,2,0" HorizontalAlignment="Left"
-                                Background="{ThemeResource AccentBrush}" Opacity="0"/>
+                        <Border x:Name="ActiveFill" Background="{ThemeResource NavActiveBrush}" CornerRadius="{TemplateBinding CornerRadius}"
+                                themes:CheckMotion.Mode="Fade"/>
+                        <!-- 选中条从中间向两头长出来，取消选中时缩回去 -->
+                        <Border x:Name="Pill" Width="3" Height="16" CornerRadius="1.5" HorizontalAlignment="Left"
+                                Background="{ThemeResource AccentBrush}" themes:CheckMotion.Mode="Grow"/>
                         <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
                                           Foreground="{TemplateBinding Foreground}" Margin="{TemplateBinding Padding}" VerticalAlignment="Center"
                                           HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
@@ -388,37 +390,45 @@
         </Setter>
     </Style>
 
-    <!-- 分段选择：就是并排的按钮，选中的那个是黑 8% 底加主要色文字 -->
-    <Style x:Key="SegmentStyle" TargetType="RadioButton">
-        <Setter Property="Height" Value="{StaticResource ControlHeight}"/>
-        <Setter Property="MinWidth" Value="0"/>
-        <Setter Property="Padding" Value="15,0"/>
-        <Setter Property="Background" Value="{ThemeResource ControlFillBrush}"/>
-        <Setter Property="BorderBrush" Value="{ThemeResource ControlStrokeBrush}"/>
-        <Setter Property="Foreground" Value="{ThemeResource TextSecondaryBrush}"/>
+    <!--
+        分段选择：SegmentGroup 画一条轨道，里面等宽排列这些 RadioButton；选中项下面是一块会滑动的滑块，
+        所以单个选项自己没有底和边，只在选中时把文字换成主要色。
+    -->
+    <Style x:Key="SegmentTrackStyle" TargetType="Border">
+        <Setter Property="Background" Value="{ThemeResource SegmentTrackBrush}"/>
         <Setter Property="CornerRadius" Value="{StaticResource SoftControlCornerRadius}"/>
-        <Setter Property="FontFamily" Value="{StaticResource MiSansSemiboldFontFamily}"/>
-        <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style x:Key="SegmentThumbStyle" TargetType="Border">
+        <Setter Property="Background" Value="{ThemeResource SegmentThumbBrush}"/>
+        <Setter Property="BorderBrush" Value="{ThemeResource SegmentThumbStrokeBrush}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="CornerRadius" Value="{StaticResource SegmentThumbCornerRadius}"/>
+    </Style>
+    <Style x:Key="SegmentStyle" TargetType="RadioButton">
+        <Setter Property="Height" Value="{StaticResource SegmentItemHeight}"/>
+        <Setter Property="MinWidth" Value="0"/>
+        <!-- RadioButton 的默认样式是靠左；不改成拉伸，窄的选项不会铺满等宽的格子 -->
+        <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        <Setter Property="Padding" Value="18,0"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Foreground" Value="{ThemeResource TextSecondaryBrush}"/>
+        <Setter Property="CornerRadius" Value="{StaticResource SegmentThumbCornerRadius}"/>
+        <Setter Property="FontFamily" Value="{StaticResource MiSansMediumFontFamily}"/>
+        <Setter Property="FontWeight" Value="Medium"/>
         <Setter Property="FontSize" Value="{StaticResource BodySmallFontSize}"/>
-        <Setter Property="UseSystemFocusVisuals" Value="False"/>
+        <Setter Property="UseSystemFocusVisuals" Value="True"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
-                    <Grid x:Name="Root" Background="Transparent">
+                    <Grid x:Name="Root" Background="Transparent" CornerRadius="{TemplateBinding CornerRadius}" Padding="{TemplateBinding Padding}">
                         <VisualStateManager.VisualStateGroups>
                             <VisualStateGroup x:Name="CommonStates">
                                 <VisualState x:Name="Normal"/>
                                 <VisualState x:Name="PointerOver">
-                                    <VisualState.Setters>
-                                        <Setter Target="Surface.Background" Value="{ThemeResource ControlFillHoverBrush}"/>
-                                        <Setter Target="Content.Foreground" Value="{ThemeResource TextPrimaryBrush}"/>
-                                    </VisualState.Setters>
+                                    <VisualState.Setters><Setter Target="Content.Foreground" Value="{ThemeResource TextPrimaryBrush}"/></VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="Pressed">
-                                    <VisualState.Setters>
-                                        <Setter Target="Surface.Background" Value="{ThemeResource ControlFillPressedBrush}"/>
-                                        <Setter Target="Content.Foreground" Value="{ThemeResource TextPrimaryBrush}"/>
-                                    </VisualState.Setters>
+                                    <VisualState.Setters><Setter Target="Content.Foreground" Value="{ThemeResource TextPrimaryBrush}"/></VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="Disabled">
                                     <VisualState.Setters><Setter Target="Root.Opacity" Value="0.45"/></VisualState.Setters>
@@ -426,37 +436,21 @@
                             </VisualStateGroup>
                             <VisualStateGroup x:Name="CheckStates">
                                 <VisualState x:Name="Checked">
-                                    <VisualState.Setters>
-                                        <Setter Target="Selected.Opacity" Value="1"/>
-                                        <Setter Target="Content.Foreground" Value="{ThemeResource TextPrimaryBrush}"/>
-                                    </VisualState.Setters>
+                                    <VisualState.Setters><Setter Target="Content.Foreground" Value="{ThemeResource SegmentSelectedTextBrush}"/></VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="Unchecked"/>
                                 <VisualState x:Name="Indeterminate"/>
                             </VisualStateGroup>
-                            <VisualStateGroup x:Name="FocusStates">
-                                <VisualState x:Name="Focused">
-                                    <VisualState.Setters><Setter Target="Surface.BorderBrush" Value="{ThemeResource ControlStrokeStrongBrush}"/></VisualState.Setters>
-                                </VisualState>
-                                <VisualState x:Name="Unfocused"/>
-                                <VisualState x:Name="PointerFocused"/>
-                            </VisualStateGroup>
                         </VisualStateManager.VisualStateGroups>
-                        <Border themes:SoftShadow.Kind="Control" CornerRadius="{TemplateBinding CornerRadius}"/>
-                        <Border x:Name="Selected" Background="{ThemeResource SelectedFillBrush}" CornerRadius="{TemplateBinding CornerRadius}" Opacity="0"/>
-                        <Border x:Name="Surface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
-                                CornerRadius="{TemplateBinding CornerRadius}" Padding="{TemplateBinding Padding}">
-                            <Border.BackgroundTransition><BrushTransition Duration="0:0:0.16"/></Border.BackgroundTransition>
-                            <ContentPresenter x:Name="Content" Content="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}"
-                                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
+                        <ContentPresenter x:Name="Content" Content="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Grid>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
     </Style>
 
-    <!-- 筛选片：28 高的胶囊，12 中等；选中为黑 9% 底、半粗体、带小投影 -->
+    <!-- 筛选片：28 高的胶囊，12 中等；选中为黑 9% 底加主要色文字 -->
     <Style x:Key="ChipStyle" TargetType="ToggleButton">
         <Setter Property="MinHeight" Value="28"/>
         <Setter Property="MinWidth" Value="0"/>
@@ -469,6 +463,7 @@
         <Setter Property="FontSize" Value="{StaticResource CaptionFontSize}"/>
         <Setter Property="CornerRadius" Value="14"/>
         <Setter Property="UseSystemFocusVisuals" Value="True"/>
+        <Setter Property="themes:PressMotion.Scale" Value="0.95"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ToggleButton">
@@ -495,9 +490,6 @@
                                         <Setter Target="Surface.Background" Value="{ThemeResource ChipSelectedFillBrush}"/>
                                         <Setter Target="Surface.BorderBrush" Value="{ThemeResource ChipSelectedStrokeBrush}"/>
                                         <Setter Target="Content.Foreground" Value="{ThemeResource TextPrimaryBrush}"/>
-                                        <Setter Target="Content.FontFamily" Value="{StaticResource MiSansSemiboldFontFamily}"/>
-                                        <Setter Target="Content.FontWeight" Value="SemiBold"/>
-                                        <Setter Target="Shadow.Opacity" Value="1"/>
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="CheckedPointerOver">
@@ -505,9 +497,6 @@
                                         <Setter Target="Surface.Background" Value="{ThemeResource ChipSelectedFillBrush}"/>
                                         <Setter Target="Surface.BorderBrush" Value="{ThemeResource ChipSelectedStrokeBrush}"/>
                                         <Setter Target="Content.Foreground" Value="{ThemeResource TextPrimaryBrush}"/>
-                                        <Setter Target="Content.FontFamily" Value="{StaticResource MiSansSemiboldFontFamily}"/>
-                                        <Setter Target="Content.FontWeight" Value="SemiBold"/>
-                                        <Setter Target="Shadow.Opacity" Value="1"/>
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="CheckedPressed">
@@ -515,9 +504,6 @@
                                         <Setter Target="Surface.Background" Value="{ThemeResource ChipSelectedFillBrush}"/>
                                         <Setter Target="Surface.BorderBrush" Value="{ThemeResource ChipSelectedStrokeBrush}"/>
                                         <Setter Target="Content.Foreground" Value="{ThemeResource TextPrimaryBrush}"/>
-                                        <Setter Target="Content.FontFamily" Value="{StaticResource MiSansSemiboldFontFamily}"/>
-                                        <Setter Target="Content.FontWeight" Value="SemiBold"/>
-                                        <Setter Target="Shadow.Opacity" Value="1"/>
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="Disabled">
@@ -528,7 +514,6 @@
                                 </VisualState>
                             </VisualStateGroup>
                         </VisualStateManager.VisualStateGroups>
-                        <Border x:Name="Shadow" themes:SoftShadow.Kind="Chip" CornerRadius="{TemplateBinding CornerRadius}" Opacity="0"/>
                         <Border x:Name="Surface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
                                 CornerRadius="{TemplateBinding CornerRadius}" Padding="{TemplateBinding Padding}">
                             <Border.BackgroundTransition><BrushTransition Duration="0:0:0.16"/></Border.BackgroundTransition>
@@ -656,6 +641,7 @@
         <Setter Property="Foreground" Value="{ThemeResource TextSecondaryBrush}"/>
         <Setter Property="CornerRadius" Value="14"/>
         <Setter Property="UseSystemFocusVisuals" Value="True"/>
+        <Setter Property="themes:PressMotion.Scale" Value="0.9"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
@@ -720,12 +706,62 @@
             </Setter.Value>
         </Setter>
     </Style>
-    <!-- 卡片行的翻页箭头：标题行右侧常显的 28px 圆钮 -->
-    <Style x:Key="RailArrowButtonStyle" TargetType="Button" BasedOn="{StaticResource IconButtonStyle}">
+    <!--
+        卡片行的翻页箭头：标题行右侧常显的 28px 圆钮。它会压在首页和详情页的大图上，
+        所以自带一层半透明的底，深色画面上也看得清；浅色页面上这层底和背景融在一起，等于没有。
+    -->
+    <Style x:Key="RailArrowButtonStyle" TargetType="Button">
+        <Setter Property="Width" Value="28"/>
+        <Setter Property="Height" Value="28"/>
+        <Setter Property="Background" Value="{ThemeResource RailArrowFillBrush}"/>
+        <Setter Property="Foreground" Value="{ThemeResource TextSecondaryBrush}"/>
+        <Setter Property="CornerRadius" Value="14"/>
         <Setter Property="IsTabStop" Value="False"/>
+        <Setter Property="UseSystemFocusVisuals" Value="True"/>
+        <Setter Property="themes:PressMotion.Scale" Value="0.9"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid x:Name="Root" Background="Transparent">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal"/>
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="Wash.Background" Value="{ThemeResource WashBrush}"/>
+                                        <Setter Target="Content.Foreground" Value="{ThemeResource TextPrimaryBrush}"/>
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="Wash.Background" Value="{ThemeResource WashPressedBrush}"/>
+                                        <Setter Target="Content.Foreground" Value="{ThemeResource TextPrimaryBrush}"/>
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters><Setter Target="Root.Opacity" Value="0.45"/></VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <Border Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}"/>
+                        <Border x:Name="Wash" Background="Transparent" CornerRadius="{TemplateBinding CornerRadius}">
+                            <Border.BackgroundTransition><BrushTransition Duration="0:0:0.16"/></Border.BackgroundTransition>
+                        </Border>
+                        <ContentPresenter x:Name="Content" Content="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
 
-    <!-- 圆形胶囊开关：筛选按钮。36×36，带边和投影；打开或有筛选时底色加深 -->
+    <!-- 提示气泡：沿用系统模板，只把圆角和留白调到和菜单一致 -->
+    <Style TargetType="ToolTip" BasedOn="{StaticResource DefaultToolTipStyle}">
+        <Setter Property="CornerRadius" Value="{StaticResource CornerRadiusM}"/>
+        <Setter Property="Padding" Value="10,6,10,7"/>
+    </Style>
+
+    <!-- 圆形胶囊开关：筛选按钮。36×36，带细边；打开或有筛选时底色加深 -->
     <Style x:Key="IconPillToggleStyle" TargetType="ToggleButton">
         <Setter Property="Width" Value="{StaticResource PillHeight}"/>
         <Setter Property="Height" Value="{StaticResource PillHeight}"/>
@@ -736,6 +772,7 @@
         <Setter Property="Foreground" Value="{ThemeResource TextSecondaryBrush}"/>
         <Setter Property="CornerRadius" Value="18"/>
         <Setter Property="UseSystemFocusVisuals" Value="True"/>
+        <Setter Property="themes:PressMotion.Scale" Value="0.92"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ToggleButton">
@@ -784,7 +821,6 @@
                                 </VisualState>
                             </VisualStateGroup>
                         </VisualStateManager.VisualStateGroups>
-                        <Border themes:SoftShadow.Kind="Control" CornerRadius="{TemplateBinding CornerRadius}"/>
                         <Border x:Name="Surface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
                                 CornerRadius="{TemplateBinding CornerRadius}">
                             <Border.BackgroundTransition><BrushTransition Duration="0:0:0.16"/></Border.BackgroundTransition>
@@ -825,6 +861,8 @@
         <Setter Property="Foreground" Value="{ThemeResource PlayerPlayForegroundBrush}"/>
         <Setter Property="UseSystemFocusVisuals" Value="True"/>
         <Setter Property="CornerRadius" Value="18"/>
+        <Setter Property="themes:PressMotion.Scale" Value="0.9"/>
+        <Setter Property="themes:PressMotion.HoverScale" Value="1.08"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
@@ -846,7 +884,7 @@
                         <Border themes:SoftShadow.Kind="Glass" CornerRadius="{TemplateBinding CornerRadius}"/>
                         <Border x:Name="Surface" Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}">
                             <Border.BackgroundTransition><BrushTransition Duration="0:0:0.16"/></Border.BackgroundTransition>
-                            <themes:LineIcon Glyph="{StaticResource IconPlay}" Filled="True" Width="13" Height="13" Margin="2,0,0,0"
+                            <themes:LineIcon Glyph="{StaticResource IconPlay}" Filled="True" Width="16" Height="16"
                                              Foreground="{TemplateBinding Foreground}" HorizontalAlignment="Center"/>
                         </Border>
                     </Grid>
@@ -856,23 +894,23 @@
     </Style>
 
     <Style x:Key="PopupMenuPresenterStyle" TargetType="MenuFlyoutPresenter">
-        <Setter Property="CornerRadius" Value="{StaticResource PopupCornerRadius}"/>
+        <Setter Property="CornerRadius" Value="{StaticResource MenuCornerRadius}"/>
         <Setter Property="Padding" Value="4"/>
-        <Setter Property="MinWidth" Value="144"/>
+        <Setter Property="MinWidth" Value="150"/>
     </Style>
 
     <!-- 弹出面里的一行选项：36 高、圆角 12、文字缩进 28；悬停是一层白色高亮 -->
     <Style x:Key="PopupItemButtonStyle" TargetType="Button">
-        <Setter Property="MinHeight" Value="36"/>
+        <Setter Property="MinHeight" Value="{StaticResource MenuItemHeight}"/>
         <Setter Property="HorizontalAlignment" Value="Stretch"/>
         <Setter Property="HorizontalContentAlignment" Value="Left"/>
-        <Setter Property="Padding" Value="28,0,10,0"/>
+        <Setter Property="Padding" Value="10,0,14,0"/>
         <Setter Property="Background" Value="Transparent"/>
-        <Setter Property="Foreground" Value="{ThemeResource TextSecondaryBrush}"/>
-        <Setter Property="CornerRadius" Value="{StaticResource SoftControlCornerRadius}"/>
-        <Setter Property="FontFamily" Value="{StaticResource MiSansSemiboldFontFamily}"/>
-        <Setter Property="FontWeight" Value="SemiBold"/>
-        <Setter Property="FontSize" Value="{StaticResource BodySmallFontSize}"/>
+        <Setter Property="Foreground" Value="{ThemeResource TextPrimaryBrush}"/>
+        <Setter Property="CornerRadius" Value="{StaticResource MenuItemCornerRadius}"/>
+        <Setter Property="FontFamily" Value="{StaticResource MiSansRegularFontFamily}"/>
+        <Setter Property="FontWeight" Value="Normal"/>
+        <Setter Property="FontSize" Value="{StaticResource BodyFontSize}"/>
         <Setter Property="UseSystemFocusVisuals" Value="False"/>
         <Setter Property="Template">
             <Setter.Value>
@@ -921,6 +959,63 @@
         <Setter Property="BorderBrush" Value="{ThemeResource PopupStrokeBrush}"/>
         <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="CornerRadius" Value="{StaticResource PopupCornerRadius}"/>
+    </Style>
+
+    <!-- 单选菜单项：34 高、圆角 6、14 常规主要色；当前项左边打勾，其余项留出同样的缩进 -->
+    <Style x:Key="ChoiceMenuItemStyle" TargetType="RadioMenuFlyoutItem">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Foreground" Value="{ThemeResource TextPrimaryBrush}"/>
+        <Setter Property="FontFamily" Value="{StaticResource MiSansRegularFontFamily}"/>
+        <Setter Property="FontWeight" Value="Normal"/>
+        <Setter Property="FontSize" Value="{StaticResource BodyFontSize}"/>
+        <Setter Property="MinHeight" Value="{StaticResource MenuItemHeight}"/>
+        <Setter Property="Padding" Value="10,0,18,0"/>
+        <Setter Property="CornerRadius" Value="{StaticResource MenuItemCornerRadius}"/>
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="UseSystemFocusVisuals" Value="True"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToggleMenuFlyoutItem">
+                    <Grid x:Name="LayoutRoot" MinHeight="{TemplateBinding MinHeight}" Padding="{TemplateBinding Padding}" Background="{TemplateBinding Background}"
+                          CornerRadius="{TemplateBinding CornerRadius}" ColumnSpacing="10">
+                        <Grid.BackgroundTransition><BrushTransition Duration="0:0:0.16"/></Grid.BackgroundTransition>
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal"/>
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters><Setter Target="LayoutRoot.Background" Value="{ThemeResource PopupItemHoverBrush}"/></VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters><Setter Target="LayoutRoot.Background" Value="{ThemeResource PopupItemPressedBrush}"/></VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters><Setter Target="LayoutRoot.Opacity" Value="0.45"/></VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                            <VisualStateGroup x:Name="CheckStates">
+                                <VisualState x:Name="Unchecked"/>
+                                <VisualState x:Name="Checked">
+                                    <VisualState.Setters><Setter Target="Check.Opacity" Value="1"/></VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="UncheckedWithIcon"/>
+                                <VisualState x:Name="CheckedWithIcon">
+                                    <VisualState.Setters><Setter Target="Check.Opacity" Value="1"/></VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <themes:LineIcon x:Name="Check" Glyph="{StaticResource IconCheck}" Width="14" Height="14" StrokeWidth="2"
+                                         Foreground="{TemplateBinding Foreground}" Opacity="0"/>
+                        <TextBlock Grid.Column="1" Text="{TemplateBinding Text}" Foreground="{TemplateBinding Foreground}" FontFamily="{TemplateBinding FontFamily}"
+                                   FontWeight="{TemplateBinding FontWeight}" FontSize="{TemplateBinding FontSize}" TextTrimming="CharacterEllipsis"
+                                   TextLineBounds="Full" VerticalAlignment="Center"/>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
 
     <!-- 设置行卡片 -->

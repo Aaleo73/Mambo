@@ -16,7 +16,7 @@ namespace Mambo.App.Views;
 public sealed partial class DetailPage : UserControl, INavigablePage, IMotionParticipant, IDisposable
 {
     // 进度环：直径 67、线宽 2.6。虚线长度以线宽为单位，一整圈是 π × (67 − 2.6) ÷ 2.6。
-    private const double RingDashUnits = Math.PI * (67 - 2.6) / 2.6;
+    private const double RingDashUnits = Math.PI * (28 - 2.4) / 2.4;
     private static readonly ScrollingScrollOptions Instant = new(ScrollingAnimationMode.Disabled, ScrollingSnapPointsMode.Ignore);
     private static readonly ScrollingScrollOptions Animated = new(ScrollingAnimationMode.Enabled, ScrollingSnapPointsMode.Ignore);
     private readonly WindowContext window;
@@ -29,6 +29,7 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
     private bool active;
     private NavEntry? owner;
     private bool disposed;
+    private Microsoft.UI.Composition.CompositionPropertySet? scrollProperties;
     private DetailViewState? pendingRestore;
     private IDisposable? scrollRestore;
     private CancellationTokenSource? backdropLoading;
@@ -69,11 +70,10 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
             IsWheelEnabled = false,
         };
         // 原版的文字阴影：标题 0 2px 10px .65，评分信息 0 1px 3px .65，其余 0 1px 4px .6。
-        SoftShadow.AttachDrop(TitleShadow, Heading, 10, 2, 0.65f);
-        SoftShadow.AttachDrop(MetaShadow, MetaRow, 3, 1, 0.65f);
-        SoftShadow.AttachDrop(EpisodeShadow, EpisodeText, 4, 1, 0.6f);
-        SoftShadow.AttachDrop(OverviewShadow, OverviewText, 4, 1, 0.6f);
-        SoftShadow.AttachDrop(LabelShadow, LabelBlock, 4, 1, 0.6f);
+        SoftShadow.AttachDrop(TitleShadow, Heading, HeroArt.TitleShadowBlur, 2, HeroArt.TitleShadowOpacity);
+        SoftShadow.AttachDrop(MetaShadow, MetaRow, HeroArt.TextShadowBlur, 1, HeroArt.TextShadowOpacity);
+        SoftShadow.AttachDrop(EpisodeShadow, EpisodeText, HeroArt.TextShadowBlur, 1, HeroArt.TextShadowOpacity);
+        SoftShadow.AttachDrop(OverviewShadow, OverviewText, HeroArt.TextShadowBlur, 1, HeroArt.TextShadowOpacity);
         for (var i = 0; i < 4; i++) EpisodeSkeleton.Children.Add(CardSkeleton.Create(landscape: true));
         ViewModel.TargetEpisodeAvailable += OnTargetEpisodeAvailable;
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
@@ -246,8 +246,9 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
 
     private void UpdateBackdropGeometry()
     {
-        if (active && IsLoaded && owner is { } current)
-            transitions.UpdateBackdropGeometry(current, Scroller.VerticalOffset, ActualWidth, Hero.Height + HeroArt.FadeExtent);
+        if (!active || !IsLoaded || owner is not { } current) return;
+        scrollProperties ??= ElementCompositionPreview.GetScrollViewerManipulationPropertySet(Scroller);
+        transitions.UpdateBackdropGeometry(current, Scroller.VerticalOffset, ActualWidth, Hero.Height + HeroArt.FadeExtent, scrollProperties);
     }
 
     private void AttachPeopleScroller()

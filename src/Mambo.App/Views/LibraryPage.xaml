@@ -31,7 +31,7 @@
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
         <StackPanel Margin="24,0">
-            <controls:PageHeader Eyebrow="LIBRARY" Title="{x:Bind ViewModel.Title}" Count="{x:Bind ViewModel.CountText, Mode=OneWay}">
+            <controls:PageHeader Title="{x:Bind ViewModel.Title}" Count="{x:Bind ViewModel.CountText, Mode=OneWay}">
                 <controls:PageHeader.Actions>
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <ToggleButton x:Name="FilterButton" Style="{StaticResource IconPillToggleStyle}" Click="OnFilterClick" AutomationProperties.Name="筛选"

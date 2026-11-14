@@ -195,7 +195,9 @@ internal static partial class UiLabSmoke
         page.ViewModel.ResultsReplaced += Replaced;
         try
         {
-            var option = page.FindName("SortOptions").As<StackPanel>().Children.OfType<Button>().First();
+            // 列表里也有当前排序（打勾的那项），点它只收起；这里要点一个会真正换排序的选项。
+            var option = page.FindName("SortOptions").As<StackPanel>().Children.OfType<Button>()
+                .First(button => button.Tag is SortOptionViewModel { IsSelected: false });
             InvokeMotionButton(option);
             InvokeMotionButton(option);
             await MotionUntilAsync(() => replacementCount != 0, token);

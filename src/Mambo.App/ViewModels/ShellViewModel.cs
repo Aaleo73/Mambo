@@ -13,13 +13,30 @@ public sealed partial class SidebarLibraryItem : ObservableObject
         Id = library.Id;
         Name = library.Name;
         Kind = library.Kind;
-        IconKey = library.Kind switch
+        IconKey = IconFor(library.Name, library.Kind);
+    }
+
+    /// <summary>
+    /// 侧栏图标。服务器只给"电影 / 剧集"两种类型，十几个库排在一起分不出来，所以先按库名里的常见词区分，
+    /// 认不出来再按类型。只影响图标，不影响库的行为。
+    /// </summary>
+    internal static string IconFor(string name, LibraryKind kind)
+    {
+        if (ContainsAny(name, "演唱会", "音乐", "MV")) return "IconMusic";
+        if (ContainsAny(name, "综艺", "真人秀", "脱口秀")) return "IconMic";
+        if (ContainsAny(name, "儿童", "少儿", "亲子")) return "IconSmile";
+        if (ContainsAny(name, "纪录", "记录片")) return "IconGlobe";
+        if (ContainsAny(name, "动漫", "动画", "番剧")) return "IconSparkle";
+        return kind switch
         {
             LibraryKind.Movies => "IconFilm",
             LibraryKind.TvShows => "IconTv",
             _ => "IconFolder",
         };
     }
+
+    private static bool ContainsAny(string text, params string[] words) =>
+        words.Any(word => text.Contains(word, StringComparison.OrdinalIgnoreCase));
 
     public string Id { get; }
     public string Name { get; }

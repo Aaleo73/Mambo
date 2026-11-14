@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Numerics;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using Windows.UI.ViewManagement;
 
@@ -71,6 +72,53 @@ public static class Motion
         for (DependencyObject? current = element; current is not null; current = VisualTreeHelper.GetParent(current))
             if ((bool)current.GetValue(property)) return true;
         return false;
+    }
+
+    /// <summary>
+    /// 绕元素中心把缩放动画到目标值；只给终点，方向中途改变时从当前呈现的值接着走。
+    /// 写的是元素的交接 Visual，和 PopupTransition、CardMotion 一样：动画结束后的值会留在 Visual 上。
+    /// 不要改用 UIElement.StartAnimation：那样动画结束后 XAML 会把属性的原值写回去，选中态过一会儿就消失。
+    /// 元素上不能有 XAML 的 OpacityTransition / ScaleTransition，否则取交接 Visual 会被拒绝。
+    /// </summary>
+    internal static void AnimateScale(FrameworkElement element, Vector3 target, TimeSpan duration)
+    {
+        var visual = ElementCompositionPreview.GetElementVisual(element);
+        visual.CenterPoint = new Vector3((float)element.ActualWidth / 2, (float)element.ActualHeight / 2, 0);
+        var compositor = visual.Compositor;
+        using var easing = CreateEasing(compositor, EaseOut);
+        using var animation = compositor.CreateVector3KeyFrameAnimation();
+        animation.InsertKeyFrame(1, target, easing);
+        animation.Duration = duration;
+        visual.StartAnimation("Scale", animation);
+    }
+
+    /// <summary>停掉缩放动画并直接落到目标值。</summary>
+    internal static void SetScale(FrameworkElement element, Vector3 target)
+    {
+        var visual = ElementCompositionPreview.GetElementVisual(element);
+        visual.CenterPoint = new Vector3((float)element.ActualWidth / 2, (float)element.ActualHeight / 2, 0);
+        visual.StopAnimation("Scale");
+        visual.Scale = target;
+    }
+
+    /// <summary>把元素交接 Visual 的透明度动画到目标值；元素自己的 Opacity 属性保持 1。</summary>
+    internal static void AnimateOpacity(FrameworkElement element, float target, TimeSpan duration)
+    {
+        var visual = ElementCompositionPreview.GetElementVisual(element);
+        var compositor = visual.Compositor;
+        using var easing = CreateEasing(compositor, EaseOut);
+        using var animation = compositor.CreateScalarKeyFrameAnimation();
+        animation.InsertKeyFrame(1, target, easing);
+        animation.Duration = duration;
+        visual.StartAnimation("Opacity", animation);
+    }
+
+    /// <summary>停掉透明度动画并直接落到目标值。</summary>
+    internal static void SetOpacity(FrameworkElement element, float target)
+    {
+        var visual = ElementCompositionPreview.GetElementVisual(element);
+        visual.StopAnimation("Opacity");
+        visual.Opacity = target;
     }
 
     public static CubicBezierEasingFunction CreateEasing(Compositor compositor, (Vector2 P1, Vector2 P2) spline)

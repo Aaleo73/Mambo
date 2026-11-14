@@ -18,9 +18,9 @@ public sealed partial class HeroInfoPanel : UserControl
     public HeroInfoPanel()
     {
         InitializeComponent();
-        SoftShadow.AttachDrop(TitleShadow, TitleText, 10, 2, 0.65f);
-        SoftShadow.AttachDrop(MetaShadow, MetaRow, 3, 1, 0.65f);
-        SoftShadow.AttachDrop(OverviewShadow, OverviewText, 4, 1, 0.6f);
+        SoftShadow.AttachDrop(TitleShadow, TitleText, HeroArt.TitleShadowBlur, 2, HeroArt.TitleShadowOpacity);
+        SoftShadow.AttachDrop(MetaShadow, MetaRow, HeroArt.TextShadowBlur, 1, HeroArt.TextShadowOpacity);
+        SoftShadow.AttachDrop(OverviewShadow, OverviewText, HeroArt.TextShadowBlur, 1, HeroArt.TextShadowOpacity);
         Loaded += (_, _) => ApplyAccessibility(this, presented);
     }
 

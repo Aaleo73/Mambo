@@ -114,6 +114,16 @@ public sealed partial class SettingsPage : UserControl, INavigablePage, IDisposa
     {
         if (sender is MenuFlyoutItem { Tag: string code }) await ViewModel.SetSubtitleLanguageAsync(code);
     }
+
+    // 语言项是静态列表，没有逐项绑定；每次打开菜单时按当前设置勾上对应的一项。
+    private void OnAudioLanguageMenuOpening(object sender, object e) => CheckLanguage(sender, ViewModel.PreferredAudioLanguage);
+    private void OnSubtitleLanguageMenuOpening(object sender, object e) => CheckLanguage(sender, ViewModel.PreferredSubtitleLanguage);
+
+    private static void CheckLanguage(object sender, string code)
+    {
+        if (sender is not MenuFlyout menu) return;
+        foreach (var item in menu.Items.OfType<RadioMenuFlyoutItem>()) item.IsChecked = item.Tag is string tag && tag == code;
+    }
     private async void OnThemeSystemClick(object sender, RoutedEventArgs e) => await ViewModel.SetThemeAsync(ThemeMode.System);
     private async void OnThemeLightClick(object sender, RoutedEventArgs e) => await ViewModel.SetThemeAsync(ThemeMode.Light);
     private async void OnThemeDarkClick(object sender, RoutedEventArgs e) => await ViewModel.SetThemeAsync(ThemeMode.Dark);

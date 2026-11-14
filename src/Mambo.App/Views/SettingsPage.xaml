@@ -36,7 +36,7 @@
     <!-- 设置页整页滚动，滚动条不显示 -->
     <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Hidden" HorizontalScrollMode="Disabled">
         <StackPanel Padding="{StaticResource PagePadding}">
-            <controls:PageHeader Eyebrow="SETTINGS" Title="设置"/>
+            <controls:PageHeader Title="设置"/>
 
             <Border BorderBrush="{ThemeResource RuleStrongBrush}" BorderThickness="0,1,0,1">
                 <StackPanel>
@@ -126,12 +126,12 @@
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Style="{StaticResource RowLabelStyle}" Text="播放方式"/>
-                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                                <controls:SegmentGroup Grid.Column="1">
                                     <RadioButton Style="{StaticResource SegmentStyle}" GroupName="PlaybackMode" Content="内置播放器"
                                                  IsChecked="{x:Bind ViewModel.IsEmbedded, Mode=OneWay}" Click="OnEmbeddedClick"/>
                                     <RadioButton Style="{StaticResource SegmentStyle}" GroupName="PlaybackMode" Content="外置 MPV"
                                                  IsChecked="{x:Bind ViewModel.IsExternal, Mode=OneWay}" Click="OnExternalClick"/>
-                                </StackPanel>
+                                </controls:SegmentGroup>
                             </Grid>
                             <Grid x:Name="MpvPathRow" Style="{StaticResource RowStyle}" Visibility="{x:Bind ViewModel.IsExternal, Mode=OneWay}">
                                 <Grid.ColumnDefinitions>
@@ -175,9 +175,9 @@
                                     </Grid>
                                     <Button.Flyout>
                                         <MenuFlyout Placement="BottomEdgeAlignedLeft" MenuFlyoutPresenterStyle="{StaticResource PopupMenuPresenterStyle}">
-                                            <RadioMenuFlyoutItem GroupName="Hdr" Text="自动" IsChecked="{x:Bind ViewModel.IsHdrAuto, Mode=OneWay}" Click="OnHdrAutoClick"/>
-                                            <RadioMenuFlyoutItem GroupName="Hdr" Text="始终 HDR" IsChecked="{x:Bind ViewModel.IsHdrAlways, Mode=OneWay}" Click="OnHdrAlwaysClick"/>
-                                            <RadioMenuFlyoutItem GroupName="Hdr" Text="关闭" IsChecked="{x:Bind ViewModel.IsHdrOff, Mode=OneWay}" Click="OnHdrOffClick"/>
+                                            <RadioMenuFlyoutItem Style="{StaticResource ChoiceMenuItemStyle}" GroupName="Hdr" Text="自动" IsChecked="{x:Bind ViewModel.IsHdrAuto, Mode=OneWay}" Click="OnHdrAutoClick"/>
+                                            <RadioMenuFlyoutItem Style="{StaticResource ChoiceMenuItemStyle}" GroupName="Hdr" Text="始终 HDR" IsChecked="{x:Bind ViewModel.IsHdrAlways, Mode=OneWay}" Click="OnHdrAlwaysClick"/>
+                                            <RadioMenuFlyoutItem Style="{StaticResource ChoiceMenuItemStyle}" GroupName="Hdr" Text="关闭" IsChecked="{x:Bind ViewModel.IsHdrOff, Mode=OneWay}" Click="OnHdrOffClick"/>
                                         </MenuFlyout>
                                     </Button.Flyout>
                                 </Button>
@@ -200,8 +200,8 @@
                                     </Grid>
                                     <Button.Flyout>
                                         <MenuFlyout Placement="BottomEdgeAlignedLeft" MenuFlyoutPresenterStyle="{StaticResource PopupMenuPresenterStyle}">
-                                            <RadioMenuFlyoutItem GroupName="Decoding" Text="软解" IsChecked="{x:Bind ViewModel.SoftwareDecoding, Mode=OneWay}" Click="OnSoftwareDecodingClick"/>
-                                            <RadioMenuFlyoutItem GroupName="Decoding" Text="硬解" IsChecked="{x:Bind ViewModel.HardwareDecoding, Mode=OneWay}" Click="OnHardwareDecodingClick"/>
+                                            <RadioMenuFlyoutItem Style="{StaticResource ChoiceMenuItemStyle}" GroupName="Decoding" Text="软解" IsChecked="{x:Bind ViewModel.SoftwareDecoding, Mode=OneWay}" Click="OnSoftwareDecodingClick"/>
+                                            <RadioMenuFlyoutItem Style="{StaticResource ChoiceMenuItemStyle}" GroupName="Decoding" Text="硬解" IsChecked="{x:Bind ViewModel.HardwareDecoding, Mode=OneWay}" Click="OnHardwareDecodingClick"/>
                                         </MenuFlyout>
                                     </Button.Flyout>
                                 </Button>
@@ -215,16 +215,16 @@
                                         <themes:LineIcon Grid.Column="1" Glyph="{StaticResource IconChevronDown}" Width="12" Height="12" StrokeWidth="2"/>
                                     </Grid>
                                     <Button.Flyout>
-                                        <MenuFlyout Placement="BottomEdgeAlignedLeft" MenuFlyoutPresenterStyle="{StaticResource PopupMenuPresenterStyle}">
-                                            <MenuFlyoutItem Text="自动" Tag="auto" Click="OnAudioLanguageClick"/>
-                                            <MenuFlyoutItem Text="中文" Tag="zh" Click="OnAudioLanguageClick"/>
-                                            <MenuFlyoutItem Text="日语" Tag="ja" Click="OnAudioLanguageClick"/>
-                                            <MenuFlyoutItem Text="英语" Tag="en" Click="OnAudioLanguageClick"/>
-                                            <MenuFlyoutItem Text="韩语" Tag="ko" Click="OnAudioLanguageClick"/>
-                                            <MenuFlyoutItem Text="法语" Tag="fr" Click="OnAudioLanguageClick"/>
-                                            <MenuFlyoutItem Text="德语" Tag="de" Click="OnAudioLanguageClick"/>
-                                            <MenuFlyoutItem Text="西班牙语" Tag="es" Click="OnAudioLanguageClick"/>
-                                            <MenuFlyoutItem Text="俄语" Tag="ru" Click="OnAudioLanguageClick"/>
+                                        <MenuFlyout Placement="BottomEdgeAlignedLeft" MenuFlyoutPresenterStyle="{StaticResource PopupMenuPresenterStyle}" Opening="OnAudioLanguageMenuOpening">
+                                            <RadioMenuFlyoutItem Style="{StaticResource ChoiceMenuItemStyle}" GroupName="AudioLanguage" Text="自动" Tag="auto" Click="OnAudioLanguageClick"/>
+                                            <RadioMenuFlyoutItem Style="{StaticResource ChoiceMenuItemStyle}" GroupName="AudioLanguage" Text="中文" Tag="zh" Click="OnAudioLanguageClick"/>
+                                            <RadioMenuFlyoutItem Style="{StaticResource ChoiceMenuItemStyle}" GroupName="AudioLanguage" Text="日语" Tag="ja" Click="OnAudioLanguageClick"/>
+                                            <RadioMenuFlyoutItem Style="{StaticResource ChoiceMenuItemStyle}" GroupName="AudioLanguage" Text="英语" Tag="en" Click="OnAudioLanguageClick"/>
+                                            <RadioMenuFlyoutItem Style="{StaticResource ChoiceMenuItemStyle}" GroupName="AudioLanguage" Text="韩语" Tag="ko" Click="OnAudioLanguageClick"/>
+                                            <RadioMenuFlyoutItem Style="{StaticResource ChoiceMenuItemStyle}" GroupName="AudioLanguage" Text="法语" Tag="fr" Click="OnAudioLanguageClick"/>
+                                            <RadioMenuFlyoutItem Style="{StaticResource ChoiceMenuItemStyle}" GroupName="AudioLanguage" Text="德语" Tag="de" Click="OnAudioLanguageClick"/>
+                                            <RadioMenuFlyoutItem Style="{StaticResource ChoiceMenuItemStyle}" GroupName="AudioLanguage" Text="西班牙语" Tag="es" Click="OnAudioLanguageClick"/>
+                                            <RadioMenuFlyoutItem Style="{StaticResource ChoiceMenuItemStyle}" GroupName="AudioLanguage" Text="俄语" Tag="ru" Click="OnAudioLanguageClick"/>
                                         </MenuFlyout>
                                     </Button.Flyout>
                                 </Button>
@@ -238,17 +238,17 @@
                                         <themes:LineIcon Grid.Column="1" Glyph="{StaticResource IconChevronDown}" Width="12" Height="12" StrokeWidth="2"/>
                                     </Grid>
                                     <Button.Flyout>
-                                        <MenuFlyout Placement="BottomEdgeAlignedLeft" MenuFlyoutPresenterStyle="{StaticResource PopupMenuPresenterStyle}">
-                                            <MenuFlyoutItem Text="自动" Tag="auto" Click="OnSubtitleLanguageClick"/>
-                                            <MenuFlyoutItem Text="中文" Tag="zh" Click="OnSubtitleLanguageClick"/>
-                                            <MenuFlyoutItem Text="日语" Tag="ja" Click="OnSubtitleLanguageClick"/>
-                                            <MenuFlyoutItem Text="英语" Tag="en" Click="OnSubtitleLanguageClick"/>
-                                            <MenuFlyoutItem Text="韩语" Tag="ko" Click="OnSubtitleLanguageClick"/>
-                                            <MenuFlyoutItem Text="法语" Tag="fr" Click="OnSubtitleLanguageClick"/>
-                                            <MenuFlyoutItem Text="德语" Tag="de" Click="OnSubtitleLanguageClick"/>
-                                            <MenuFlyoutItem Text="西班牙语" Tag="es" Click="OnSubtitleLanguageClick"/>
-                                            <MenuFlyoutItem Text="俄语" Tag="ru" Click="OnSubtitleLanguageClick"/>
-                                            <MenuFlyoutItem Text="默认关闭" Tag="off" Click="OnSubtitleLanguageClick"/>
+                                        <MenuFlyout Placement="BottomEdgeAlignedLeft" MenuFlyoutPresenterStyle="{StaticResource PopupMenuPresenterStyle}" Opening="OnSubtitleLanguageMenuOpening">
+                                            <RadioMenuFlyoutItem Style="{StaticResource ChoiceMenuItemStyle}" GroupName="SubtitleLanguage" Text="自动" Tag="auto" Click="OnSubtitleLanguageClick"/>
+                                            <RadioMenuFlyoutItem Style="{StaticResource ChoiceMenuItemStyle}" GroupName="SubtitleLanguage" Text="中文" Tag="zh" Click="OnSubtitleLanguageClick"/>
+                                            <RadioMenuFlyoutItem Style="{StaticResource ChoiceMenuItemStyle}" GroupName="SubtitleLanguage" Text="日语" Tag="ja" Click="OnSubtitleLanguageClick"/>
+                                            <RadioMenuFlyoutItem Style="{StaticResource ChoiceMenuItemStyle}" GroupName="SubtitleLanguage" Text="英语" Tag="en" Click="OnSubtitleLanguageClick"/>
+                                            <RadioMenuFlyoutItem Style="{StaticResource ChoiceMenuItemStyle}" GroupName="SubtitleLanguage" Text="韩语" Tag="ko" Click="OnSubtitleLanguageClick"/>
+                                            <RadioMenuFlyoutItem Style="{StaticResource ChoiceMenuItemStyle}" GroupName="SubtitleLanguage" Text="法语" Tag="fr" Click="OnSubtitleLanguageClick"/>
+                                            <RadioMenuFlyoutItem Style="{StaticResource ChoiceMenuItemStyle}" GroupName="SubtitleLanguage" Text="德语" Tag="de" Click="OnSubtitleLanguageClick"/>
+                                            <RadioMenuFlyoutItem Style="{StaticResource ChoiceMenuItemStyle}" GroupName="SubtitleLanguage" Text="西班牙语" Tag="es" Click="OnSubtitleLanguageClick"/>
+                                            <RadioMenuFlyoutItem Style="{StaticResource ChoiceMenuItemStyle}" GroupName="SubtitleLanguage" Text="俄语" Tag="ru" Click="OnSubtitleLanguageClick"/>
+                                            <RadioMenuFlyoutItem Style="{StaticResource ChoiceMenuItemStyle}" GroupName="SubtitleLanguage" Text="默认关闭" Tag="off" Click="OnSubtitleLanguageClick"/>
                                         </MenuFlyout>
                                     </Button.Flyout>
                                 </Button>
@@ -271,11 +271,11 @@
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
                             <TextBlock Style="{StaticResource RowLabelStyle}" Text="主题"/>
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                            <controls:SegmentGroup Grid.Column="1">
                                 <RadioButton Style="{StaticResource SegmentStyle}" GroupName="Theme" Content="跟随系统" IsChecked="{x:Bind ViewModel.IsThemeSystem, Mode=OneWay}" Click="OnThemeSystemClick"/>
                                 <RadioButton Style="{StaticResource SegmentStyle}" GroupName="Theme" Content="浅色" IsChecked="{x:Bind ViewModel.IsThemeLight, Mode=OneWay}" Click="OnThemeLightClick"/>
                                 <RadioButton Style="{StaticResource SegmentStyle}" GroupName="Theme" Content="深色" IsChecked="{x:Bind ViewModel.IsThemeDark, Mode=OneWay}" Click="OnThemeDarkClick"/>
-                            </StackPanel>
+                            </controls:SegmentGroup>
                         </Grid>
                     </Grid>
 

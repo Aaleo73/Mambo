@@ -164,9 +164,10 @@ public sealed class BrowseTransitionCoordinator : IDisposable
         return backdrop.CommitAsync(prepared, animate, IsCurrent, committed);
     }
 
-    internal void UpdateBackdropGeometry(NavEntry requestedOwner, double verticalOffset, double width, double height)
+    internal void UpdateBackdropGeometry(NavEntry requestedOwner, double verticalOffset, double width, double height,
+        Microsoft.UI.Composition.CompositionPropertySet? scroll = null)
     {
-        if (!disposed && ReferenceEquals(requestedOwner, owner)) backdrop?.UpdateGeometry(verticalOffset, width, height);
+        if (!disposed && ReferenceEquals(requestedOwner, owner)) backdrop?.UpdateGeometry(verticalOffset, width, height, scroll);
     }
 
     internal void SettleBackdrop() => backdrop?.Settle();
