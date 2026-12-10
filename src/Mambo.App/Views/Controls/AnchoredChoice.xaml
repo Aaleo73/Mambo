@@ -1,0 +1,49 @@
+<UserControl
+    x:Class="Mambo.App.Views.Controls.AnchoredChoice"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:themes="using:Mambo.App.Themes"
+    Height="{StaticResource ControlHeight}"
+    CornerRadius="{StaticResource SoftControlCornerRadius}"
+    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+    <Grid x:Name="Root">
+        <VisualStateManager.VisualStateGroups>
+            <VisualStateGroup x:Name="MenuStates">
+                <VisualState x:Name="MenuClosed"/>
+                <VisualState x:Name="MenuOpen">
+                    <VisualState.Setters>
+                        <Setter Target="ChoiceTrigger.Background" Value="{ThemeResource ControlFillHoverBrush}"/>
+                        <Setter Target="ChoiceTrigger.BorderBrush" Value="{ThemeResource ControlStrokeStrongBrush}"/>
+                        <Setter Target="ChoiceTrigger.Foreground" Value="{ThemeResource TextPrimaryBrush}"/>
+                    </VisualState.Setters>
+                </VisualState>
+            </VisualStateGroup>
+        </VisualStateManager.VisualStateGroups>
+        <Button x:Name="ChoiceTrigger" Style="{StaticResource SoftButtonStyle}" Height="Auto" MinHeight="0" Padding="13,0,11,0"
+                CornerRadius="{x:Bind CornerRadius, Mode=OneWay}"
+                UseSystemFocusVisuals="True" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center"
+                Click="OnTriggerClick" KeyDown="OnTriggerKeyDown">
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="ChoiceLabel" Style="{StaticResource ButtonLabelTextStyle}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                <themes:LineIcon x:Name="Chevron" Grid.Column="1" Glyph="{StaticResource IconChevronDown}" Width="12" Height="12" StrokeWidth="2"/>
+            </Grid>
+        </Button>
+        <Canvas x:Name="PopupCanvas">
+            <Grid x:Name="MenuHost" Visibility="Collapsed">
+                <Border x:Name="ShadowHost" CornerRadius="{StaticResource MenuCornerRadius}" IsHitTestVisible="False"
+                        themes:SoftShadow.Kind="Dropdown"/>
+                <Border x:Name="MenuCard" Background="{ThemeResource DropdownSurfaceBrush}" BorderBrush="{ThemeResource PopupStrokeBrush}"
+                        BorderThickness="1" CornerRadius="{StaticResource MenuCornerRadius}">
+                    <ScrollViewer x:Name="MenuScroller" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel x:Name="Options" Padding="4" Spacing="2"/>
+                    </ScrollViewer>
+                </Border>
+            </Grid>
+        </Canvas>
+    </Grid>
+</UserControl>

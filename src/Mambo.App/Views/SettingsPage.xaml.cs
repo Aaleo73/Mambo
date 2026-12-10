@@ -17,6 +17,11 @@ public sealed partial class SettingsPage : UserControl, INavigablePage, IDisposa
         "Mambo · GPL-3.0-or-later\nmpv / libmpv · GPL-2.0-or-later\nFFmpeg · GPL-3.0-or-later（构建配置）\n" +
         "Windows App SDK · Microsoft 软件许可条款\n.NET / CommunityToolkit.Mvvm · MIT\n" +
         "Serilog · Apache-2.0\n本应用使用 MiSans 字体 · MiSans 字体知识产权许可协议\n完整声明见发布目录 THIRD_PARTY_NOTICES.md 与 LICENSES。";
+    private static readonly (string Label, string Code)[] PreferredLanguages =
+    [
+        ("自动", "auto"), ("中文", "zh"), ("日语", "ja"), ("英语", "en"), ("韩语", "ko"),
+        ("法语", "fr"), ("德语", "de"), ("西班牙语", "es"), ("俄语", "ru"),
+    ];
     private readonly WindowContext window;
     private readonly ToastService toasts;
     private readonly DialogService dialogs;
@@ -29,6 +34,16 @@ public sealed partial class SettingsPage : UserControl, INavigablePage, IDisposa
         this.toasts = toasts;
         this.dialogs = dialogs;
         InitializeComponent();
+        HdrChoice.SetOptions(
+            ("自动", () => ViewModel.SetHdrAsync(HdrMode.Auto)),
+            ("始终 HDR", () => ViewModel.SetHdrAsync(HdrMode.Always)),
+            ("关闭", () => ViewModel.SetHdrAsync(HdrMode.Off)));
+        DecodingButton.SetOptions(
+            ("软解", () => ViewModel.SetHardwareDecodingAsync(false)),
+            ("硬解", () => ViewModel.SetHardwareDecodingAsync(true)));
+        AudioLanguageChoice.SetOptions(LanguageOptions(ViewModel.SetAudioLanguageAsync));
+        SubtitleLanguageChoice.SetOptions([.. LanguageOptions(ViewModel.SetSubtitleLanguageAsync),
+            ("默认关闭", () => ViewModel.SetSubtitleLanguageAsync("off"))]);
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
     }
 
@@ -63,6 +78,10 @@ public sealed partial class SettingsPage : UserControl, INavigablePage, IDisposa
     public void Dispose()
     {
         ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        HdrChoice.Dispose();
+        DecodingButton.Dispose();
+        AudioLanguageChoice.Dispose();
+        SubtitleLanguageChoice.Dispose();
         ViewModel.Dispose();
     }
 
@@ -75,6 +94,13 @@ public sealed partial class SettingsPage : UserControl, INavigablePage, IDisposa
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(SettingsViewModel.DisconnectText) or nameof(SettingsViewModel.CanDisconnect)) ApplyDisconnectLabel();
+        if (e.PropertyName == nameof(SettingsViewModel.IsEmbedded) && !ViewModel.IsEmbedded)
+        {
+            HdrChoice.Close(restoreFocus: false, animate: false);
+            DecodingButton.Close(restoreFocus: false, animate: false);
+            AudioLanguageChoice.Close(restoreFocus: false, animate: false);
+            SubtitleLanguageChoice.Close(restoreFocus: false, animate: false);
+        }
     }
 
     private void ApplyDisconnectLabel()
@@ -101,29 +127,10 @@ public sealed partial class SettingsPage : UserControl, INavigablePage, IDisposa
     private async void OnDisconnectClick(object sender, RoutedEventArgs e) => await ViewModel.DisconnectAsync();
     private async void OnEmbeddedClick(object sender, RoutedEventArgs e) => await ViewModel.SetPlaybackModeAsync(PlaybackMode.Embedded);
     private async void OnExternalClick(object sender, RoutedEventArgs e) => await ViewModel.SetPlaybackModeAsync(PlaybackMode.External);
-    private async void OnHdrAutoClick(object sender, RoutedEventArgs e) => await ViewModel.SetHdrAsync(HdrMode.Auto);
-    private async void OnHdrAlwaysClick(object sender, RoutedEventArgs e) => await ViewModel.SetHdrAsync(HdrMode.Always);
-    private async void OnHdrOffClick(object sender, RoutedEventArgs e) => await ViewModel.SetHdrAsync(HdrMode.Off);
-    private async void OnSoftwareDecodingClick(object sender, RoutedEventArgs e) => await ViewModel.SetHardwareDecodingAsync(false);
-    private async void OnHardwareDecodingClick(object sender, RoutedEventArgs e) => await ViewModel.SetHardwareDecodingAsync(true);
-    private async void OnAudioLanguageClick(object sender, RoutedEventArgs e)
-    {
-        if (sender is MenuFlyoutItem { Tag: string code }) await ViewModel.SetAudioLanguageAsync(code);
-    }
-    private async void OnSubtitleLanguageClick(object sender, RoutedEventArgs e)
-    {
-        if (sender is MenuFlyoutItem { Tag: string code }) await ViewModel.SetSubtitleLanguageAsync(code);
-    }
 
-    // 语言项是静态列表，没有逐项绑定；每次打开菜单时按当前设置勾上对应的一项。
-    private void OnAudioLanguageMenuOpening(object sender, object e) => CheckLanguage(sender, ViewModel.PreferredAudioLanguage);
-    private void OnSubtitleLanguageMenuOpening(object sender, object e) => CheckLanguage(sender, ViewModel.PreferredSubtitleLanguage);
+    private static (string Label, Func<Task> Select)[] LanguageOptions(Func<string, Task> select) =>
+        [.. PreferredLanguages.Select(language => (language.Label, (Func<Task>)(() => select(language.Code))))];
 
-    private static void CheckLanguage(object sender, string code)
-    {
-        if (sender is not MenuFlyout menu) return;
-        foreach (var item in menu.Items.OfType<RadioMenuFlyoutItem>()) item.IsChecked = item.Tag is string tag && tag == code;
-    }
     private async void OnThemeSystemClick(object sender, RoutedEventArgs e) => await ViewModel.SetThemeAsync(ThemeMode.System);
     private async void OnThemeLightClick(object sender, RoutedEventArgs e) => await ViewModel.SetThemeAsync(ThemeMode.Light);
     private async void OnThemeDarkClick(object sender, RoutedEventArgs e) => await ViewModel.SetThemeAsync(ThemeMode.Dark);

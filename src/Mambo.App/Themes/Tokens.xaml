@@ -50,7 +50,7 @@
             <SolidColorBrush x:Key="ImagePlaceholderBrush" Color="#0D000000"/>
             <SolidColorBrush x:Key="SkeletonBrush" Color="#0D000000"/>
             <SolidColorBrush x:Key="SkeletonShineBrush" Color="#8CFFFFFF"/>
-            <SolidColorBrush x:Key="PopupStrokeBrush" Color="#1F000000"/>
+            <SolidColorBrush x:Key="PopupStrokeBrush" Color="#1A000000"/>
             <SolidColorBrush x:Key="ScrimBrush" Color="#40000000"/>
             <SolidColorBrush x:Key="ScrollBarThumbBrush" Color="#29000000"/>
             <SolidColorBrush x:Key="ScrollBarThumbHoverBrush" Color="#42000000"/>
@@ -85,6 +85,7 @@
                 <GradientStop Color="#14FFFFFF" Offset="1"/>
             </LinearGradientBrush>
             <AcrylicBrush x:Key="PopupBackgroundBrush" TintColor="#FCFDFF" TintOpacity="0.55" TintLuminosityOpacity="0.72" FallbackColor="#FFFCFDFF"/>
+            <AcrylicBrush x:Key="DropdownSurfaceBrush" TintColor="#FAFBFD" TintOpacity="0.62" TintLuminosityOpacity="0.80" FallbackColor="#FFF9FAFC"/>
             <Color x:Key="PopupShadowColor">#290F172A</Color>
             <!-- WinUI 轻量样式覆盖：别名必须与被引用的画刷在同一个主题字典里，否则深色会解析成浅色 -->
             <StaticResource x:Key="ButtonBackground" ResourceKey="ControlFillBrush"/>
@@ -173,6 +174,9 @@
             <SolidColorBrush x:Key="PlayerTextTertiaryBrush" Color="#80FFFFFF"/>
             <SolidColorBrush x:Key="PlayerPanelBrush" Color="#FF1C1D21"/>
             <SolidColorBrush x:Key="PlayerPanelStrokeBrush" Color="Transparent"/>
+            <SolidColorBrush x:Key="PlayerMenuStrokeBrush" Color="#1AFFFFFF"/>
+            <SolidColorBrush x:Key="PlayerElevatedSurfaceBrush" Color="#FF26282E"/>
+            <SolidColorBrush x:Key="PlayerElevatedStrokeBrush" Color="#24FFFFFF"/>
             <SolidColorBrush x:Key="PlayerMenuSelectedBrush" Color="#26FFFFFF"/>
             <SolidColorBrush x:Key="PlayerHoverBrush" Color="#26FFFFFF"/>
             <SolidColorBrush x:Key="PlayerPressedBrush" Color="#0FFFFFFF"/>
@@ -284,6 +288,7 @@
                 <GradientStop Color="#03FFFFFF" Offset="1"/>
             </LinearGradientBrush>
             <AcrylicBrush x:Key="PopupBackgroundBrush" TintColor="#2C2E34" TintOpacity="0.6" TintLuminosityOpacity="0.78" FallbackColor="#FF2C2E34"/>
+            <AcrylicBrush x:Key="DropdownSurfaceBrush" TintColor="#2A2C32" TintOpacity="0.66" TintLuminosityOpacity="0.82" FallbackColor="#FF2A2C32"/>
             <Color x:Key="PopupShadowColor">#73000000</Color>
             <!-- WinUI 轻量样式覆盖：别名必须与被引用的画刷在同一个主题字典里，否则深色会解析成浅色 -->
             <StaticResource x:Key="ButtonBackground" ResourceKey="ControlFillBrush"/>
@@ -372,6 +377,9 @@
             <SolidColorBrush x:Key="PlayerTextTertiaryBrush" Color="#80FFFFFF"/>
             <SolidColorBrush x:Key="PlayerPanelBrush" Color="#FF1C1D21"/>
             <SolidColorBrush x:Key="PlayerPanelStrokeBrush" Color="Transparent"/>
+            <SolidColorBrush x:Key="PlayerMenuStrokeBrush" Color="#1AFFFFFF"/>
+            <SolidColorBrush x:Key="PlayerElevatedSurfaceBrush" Color="#FF26282E"/>
+            <SolidColorBrush x:Key="PlayerElevatedStrokeBrush" Color="#24FFFFFF"/>
             <SolidColorBrush x:Key="PlayerMenuSelectedBrush" Color="#26FFFFFF"/>
             <SolidColorBrush x:Key="PlayerHoverBrush" Color="#26FFFFFF"/>
             <SolidColorBrush x:Key="PlayerPressedBrush" Color="#0FFFFFFF"/>
@@ -481,6 +489,7 @@
             <SolidColorBrush x:Key="GlassHighlightBrush" Color="{ThemeResource SystemColorWindowColor}"/>
             <SolidColorBrush x:Key="GlassWashBrush" Color="{ThemeResource SystemColorWindowColor}"/>
             <SolidColorBrush x:Key="PopupBackgroundBrush" Color="{ThemeResource SystemColorWindowColor}"/>
+            <StaticResource x:Key="DropdownSurfaceBrush" ResourceKey="PopupBackgroundBrush"/>
             <SolidColorBrush x:Key="WindowBackgroundBrush" Color="{ThemeResource SystemColorWindowColor}"/>
             <SolidColorBrush x:Key="WindowOpaqueFallbackBrush" Color="{ThemeResource SystemColorWindowColor}"/>
             <SolidColorBrush x:Key="PlayerCanvasBrush" Color="{ThemeResource SystemColorWindowColor}"/>
@@ -489,6 +498,9 @@
             <SolidColorBrush x:Key="PlayerTextTertiaryBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
             <SolidColorBrush x:Key="PlayerPanelBrush" Color="{ThemeResource SystemColorWindowColor}"/>
             <SolidColorBrush x:Key="PlayerPanelStrokeBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+            <SolidColorBrush x:Key="PlayerMenuStrokeBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+            <SolidColorBrush x:Key="PlayerElevatedSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}"/>
+            <SolidColorBrush x:Key="PlayerElevatedStrokeBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
             <SolidColorBrush x:Key="PlayerHoverBrush" Color="{ThemeResource SystemColorButtonFaceColor}"/>
             <SolidColorBrush x:Key="PlayerPressedBrush" Color="{ThemeResource SystemColorButtonFaceColor}"/>
             <SolidColorBrush x:Key="PlayerTrackBrush" Color="{ThemeResource SystemColorGrayTextColor}"/>

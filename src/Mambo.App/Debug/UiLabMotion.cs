@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Numerics;
+using System.Text.Json;
 using Mambo.App.Images;
 using Mambo.App.Shell;
 using Mambo.App.Themes;
@@ -105,15 +106,7 @@ internal static partial class UiLabSmoke
 
     private static async Task RunPopupMotionAsync(MainWindow window, UiInputProbe input, MotionReport report, CancellationToken token)
     {
-        var services = window.Services;
-        var navigation = services.GetRequiredService<Navigator>();
-        using var libraries = services.GetRequiredService<ILibraryService>().ObserveLibraries(token);
-        await libraries.RefreshAsync(token);
-        var movieLibrary = libraries.Current.First(item => item.Kind == LibraryKind.Movies);
-        navigation.Navigate(Route.Library(movieLibrary.Id));
-        await window.Shell.PageHost.PendingTransition.WaitAsync(token);
-        var page = window.Shell.PageHost.CurrentPage.As<LibraryPage>();
-        await MotionUntilAsync(() => page.ViewModel.Cards.IsInitialized, token);
+        var page = await OpenMotionLibraryAsync(window, token);
         var scroller = page.FindName("Scroller").As<ScrollViewer>();
         var body = page.FindName("BodyHost").As<Grid>();
         var filters = page.FindName("FilterPanel").As<FrameworkElement>();
@@ -156,8 +149,71 @@ internal static partial class UiLabSmoke
         body.Width = double.NaN;
         await AwaitNextRenderingAsync(token);
 
+        await RunSortMotionAsync(window, page, input, report, token);
+        await RunDialogMotionAsync(window, input, report, token);
+    }
+
+    private static async Task<LibraryPage> OpenMotionLibraryAsync(MainWindow window, CancellationToken token)
+    {
+        var services = window.Services;
+        var navigation = services.GetRequiredService<Navigator>();
+        using var libraries = services.GetRequiredService<ILibraryService>().ObserveLibraries(token);
+        await libraries.RefreshAsync(token);
+        var movieLibrary = libraries.Current.First(item => item.Kind == LibraryKind.Movies);
+        navigation.Navigate(Route.Library(movieLibrary.Id));
+        await window.Shell.PageHost.PendingTransition.WaitAsync(token);
+        var page = window.Shell.PageHost.CurrentPage.As<LibraryPage>();
+        await MotionUntilAsync(() => page.ViewModel.Cards.IsInitialized, token);
+        await AwaitNextRenderingAsync(token);
+        return page;
+    }
+
+    private static async Task RunLibrarySortOnlyAsync(MainWindow window, string reportPath, CancellationToken token)
+    {
+        var report = new MotionReport();
+        using var input = new UiInputProbe(window);
+        try
+        {
+            await WaitAsync(() => window.Shell.IsLoaded && window.Shell.ActualWidth > 0, token);
+            var page = await OpenMotionLibraryAsync(window, token);
+            await RunSortMotionAsync(window, page, input, report, token, Path.GetDirectoryName(Path.GetFullPath(reportPath)));
+            report.Passed = report.FailureKind.Length == 0;
+            report.Stage = report.Passed ? "Completed" : "PhysicalInputUnavailable";
+        }
+        catch (Exception error)
+        {
+            report.FailureKind = error is UiInputProbe.InputFailure
+                ? $"{error.Message} ({input.LastInterference})"
+                : error.GetType().Name;
+        }
+        finally
+        {
+            var path = Path.GetFullPath(reportPath);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllTextAsync(path, JsonSerializer.Serialize(report, UiLabJsonContext.Default.MotionReport), CancellationToken.None);
+            await window.CloseForSmokeAsync();
+            window.Close();
+        }
+    }
+
+    private static async Task RunSortMotionAsync(MainWindow window, LibraryPage page, UiInputProbe input, MotionReport report,
+        CancellationToken token, string? screenshotDirectory = null)
+    {
+        var navigation = window.Services.GetRequiredService<Navigator>();
+        var scroller = page.FindName("Scroller").As<ScrollViewer>();
         var sortButton = page.FindName("SortButton").As<Button>();
-        var sortHeader = page.FindName("SortHeader").As<Button>();
+        var sortMenu = page.FindName("SortMenu").As<FrameworkElement>();
+        var sortOptions = page.FindName("SortOptions").As<StackPanel>();
+        Point PositionOf(FrameworkElement element) => element.TransformToVisual(page).TransformPoint(new Point(0, 0));
+        bool RemainsAt(FrameworkElement element, Point start)
+        {
+            var current = PositionOf(element);
+            return Math.Abs(current.X - start.X) < 0.5 && Math.Abs(current.Y - start.Y) < 0.5;
+        }
+        var sortOrigin = PositionOf(sortButton);
+        var resultsOrigin = PositionOf(scroller);
+        if (screenshotDirectory is not null)
+            await CaptureSortThemeAsync(SettingsThemeMode.Light, ElementTheme.Light, "sort-light-collapsed");
         async Task OpenSortAsync(string scenario)
         {
             report.Stage = scenario;
@@ -168,54 +224,107 @@ internal static partial class UiLabSmoke
             MotionCheck(report, scenario, page.IsSortOpen && page.IsSortPresented && page.GlobalSortHandlersAttached);
         }
         await OpenSortAsync("SortInitialOpen");
-        InvokeMotionButton(sortHeader);
-        await AwaitNextRenderingAsync(token);
-        MotionCheck(report, "SortRetiresBeforePhysicalDismiss", !page.IsSortOpen && !page.GlobalSortHandlersAttached && sortButton.IsHitTestVisible &&
-            (!Motion.AnimationsEnabled || page.IsSortPresented));
-        var previousClose = page.PendingSortTransition;
+        var menuOrigin = PositionOf(sortMenu);
+        MotionCheck(report, "SortExpansionKeepsSurfaceAndResultsInPlace",
+            sortMenu.Visibility == Visibility.Visible &&
+            PageInputScope.Contains(sortMenu, sortOptions) &&
+            menuOrigin.Y > sortOrigin.Y + sortButton.ActualHeight &&
+            Math.Abs(menuOrigin.X - sortOrigin.X) < 0.5 &&
+            RemainsAt(sortButton, sortOrigin) && RemainsAt(scroller, resultsOrigin));
+        // 列表里也有当前排序（打勾的那项），验收点击最下方的未选选项。
+        var option = sortOptions.Children.OfType<Button>()
+            .Last(button => button.Tag is SortOptionViewModel { IsSelected: false });
+        var optionCenter = option.TransformToVisual(null).TransformPoint(new Point(option.ActualWidth / 2, option.ActualHeight / 2));
+        MotionCheck(report, "SortOptionIsHitTestableOverResults",
+            VisualTreeHelper.FindElementsInHostCoordinates(optionCenter, page).Any(element => PageInputScope.Contains(option, element)));
+        var physicalInput = true;
+        if (screenshotDirectory is not null)
+        {
+            await CaptureSortThemeAsync(SettingsThemeMode.Light, ElementTheme.Light, "sort-light");
+            await CaptureSortThemeAsync(SettingsThemeMode.Dark, ElementTheme.Dark, "sort-dark");
+            report.Stage = "AcquireWindow";
+            try { await input.AcquireAsync(token); }
+            catch (UiInputProbe.InputFailure error) when (error.Message is "UiInputTargetOccluded" or "UiInputForegroundUnavailable")
+            {
+                physicalInput = false;
+                report.FailureKind = $"{error.Message} ({input.LastInterference})";
+            }
+        }
         InvokeMotionButton(sortButton);
-        await AwaitNextRenderingAsync(token);
+        await MotionUntilAsync(() => !page.IsSortOpen, token);
+        var previousClose = page.PendingSortTransition;
+        MotionCheck(report, "SortRetiresBeforePhysicalDismiss", !page.IsSortOpen && !page.GlobalSortHandlersAttached && sortButton.IsHitTestVisible &&
+            (previousClose.IsCompleted || page.IsSortPresented));
+        InvokeMotionButton(sortButton);
+        await MotionUntilAsync(() => page.IsSortOpen, token);
         await previousClose.WaitAsync(token);
         await page.PendingSortTransition.WaitAsync(token);
         MotionCheck(report, "SortReopenRejectsOldClose", page.IsSortOpen && page.IsSortPresented && page.GlobalSortHandlersAttached);
         var entry = navigation.Current;
-        await input.KeyAsync(VirtualKey.Escape, token);
+        if (physicalInput) await input.KeyAsync(VirtualKey.Escape, token);
+        else InvokeMotionButton(sortButton);
         await MotionUntilAsync(() => !page.IsSortOpen, token);
         await page.PendingSortTransition.WaitAsync(token);
-        MotionCheck(report, "SortPopupEscapeStaysOnPage", !page.IsSortPresented && !page.GlobalSortHandlersAttached && ReferenceEquals(entry, navigation.Current));
-        await OpenSortAsync("SortReopenAfterPopupEscape");
-        window.Shell.FindName("MinimizeButton").As<Button>().Focus(FocusState.Programmatic);
-        await input.KeyAsync(VirtualKey.Escape, token);
-        await MotionUntilAsync(() => !page.IsSortOpen, token);
-        await page.PendingSortTransition.WaitAsync(token);
-        MotionCheck(report, "SortRootEscapeStaysOnPage", !page.IsSortPresented && !page.GlobalSortHandlersAttached && ReferenceEquals(entry, navigation.Current));
-        await OpenSortAsync("SortReopenAfterRootEscape");
+        await AwaitNextRenderingAsync(token);
+        MotionCheck(report, physicalInput ? "SortPopupEscapeStaysOnPage" : "SortToggleStaysOnPage",
+            !page.IsSortPresented && !page.GlobalSortHandlersAttached && ReferenceEquals(entry, navigation.Current));
+        MotionCheck(report, "SortCollapseRestoresSurfaceHeight",
+            !page.IsSortPresented && RemainsAt(sortButton, sortOrigin) && RemainsAt(scroller, resultsOrigin));
+        if (physicalInput)
+        {
+            await OpenSortAsync("SortReopenAfterPopupEscape");
+            window.Shell.FindName("MinimizeButton").As<Button>().Focus(FocusState.Programmatic);
+            await input.KeyAsync(VirtualKey.Escape, token);
+            await MotionUntilAsync(() => !page.IsSortOpen, token);
+            await page.PendingSortTransition.WaitAsync(token);
+            MotionCheck(report, "SortRootEscapeStaysOnPage", !page.IsSortPresented && !page.GlobalSortHandlersAttached && ReferenceEquals(entry, navigation.Current));
+        }
+        await OpenSortAsync("SortReopenBeforeSelection");
         var replacementCount = 0;
         void Replaced(object? sender, EventArgs args) => replacementCount++;
         page.ViewModel.ResultsReplaced += Replaced;
         try
         {
-            // 列表里也有当前排序（打勾的那项），点它只收起；这里要点一个会真正换排序的选项。
-            var option = page.FindName("SortOptions").As<StackPanel>().Children.OfType<Button>()
-                .First(button => button.Tag is SortOptionViewModel { IsSelected: false });
-            InvokeMotionButton(option);
+            var label = option.Tag.As<SortOptionViewModel>().Label;
+            report.Stage = physicalInput ? "SortOptionReceivesPointer" : "SortOptionReceivesInvoke";
+            if (physicalInput) await ClickMotionAsync(input, option, token);
+            else InvokeMotionButton(option);
+            await MotionUntilAsync(() => !page.IsSortOpen && page.ViewModel.SortLabel == label, token);
+            // 选项已经提交；再调用旧选项验证退场时的重复请求。
             InvokeMotionButton(option);
             await MotionUntilAsync(() => replacementCount != 0, token);
             await page.PendingSortTransition.WaitAsync(token);
             MotionCheck(report, "SortSelectionCommitsOnce", replacementCount == 1 && !page.IsSortPresented && !page.GlobalSortHandlersAttached);
         }
         finally { page.ViewModel.ResultsReplaced -= Replaced; }
-        await OpenSortAsync("SortReopenAfterSelection");
-        await input.ClickAsync(page, new Point(12, 12), token);
-        // Observe the queued input before capturing the close transition task.
-        await MotionUntilAsync(() => !page.IsSortOpen, token);
-        await page.PendingSortTransition.WaitAsync(token);
-        MotionCheck(report, "SortOutsidePressDismisses", !page.IsSortPresented && !page.GlobalSortHandlersAttached);
-        await OpenSortAsync("SortReopenAfterOutsidePress");
+        if (physicalInput)
+        {
+            await OpenSortAsync("SortReopenAfterSelection");
+            await input.ClickAsync(page, new Point(12, 12), token);
+            // Observe the queued input before capturing the close transition task.
+            await MotionUntilAsync(() => !page.IsSortOpen, token);
+            await page.PendingSortTransition.WaitAsync(token);
+            MotionCheck(report, "SortOutsidePressDismisses", !page.IsSortPresented && !page.GlobalSortHandlersAttached);
+        }
+        await OpenSortAsync("SortReopenBeforeLeaving");
         navigation.Navigate(Route.Settings);
         await window.Shell.PageHost.PendingTransition.WaitAsync(token);
         MotionCheck(report, "SortLeavingDoesNotRetainInput", !page.IsSortPresented && !page.GlobalSortHandlersAttached);
 
+        async Task CaptureSortThemeAsync(SettingsThemeMode mode, ElementTheme actualTheme, string name)
+        {
+            report.Stage = name;
+            var settings = window.Services.GetRequiredService<ISettingsService>();
+            await settings.UpdateAsync(value => value with { ThemeMode = mode }, token);
+            await MotionUntilAsync(() => page.ActualTheme == actualTheme, token);
+            await ShotAsync(window, screenshotDirectory!, name, new UiLabReport(), token);
+        }
+    }
+
+    private static async Task RunDialogMotionAsync(MainWindow window, UiInputProbe input, MotionReport report, CancellationToken token)
+    {
+        var services = window.Services;
+        var navigation = services.GetRequiredService<Navigator>();
         report.Stage = "DialogQueue";
         var dialog = window.Shell.FindName("Dialogs").As<DialogHost>();
         var dialogs = services.GetRequiredService<DialogService>();
@@ -253,7 +362,7 @@ internal static partial class UiLabSmoke
         MotionCheck(report, "DialogEscapeCancels", !await escape.WaitAsync(token) && !dialog.FocusFenceActive);
         var scrim = dialogs.ConfirmAsync(new ConfirmRequest("背景取消", "本地呈现诊断", "确认"));
         await dialog.PendingTransition.WaitAsync(token);
-        entry = navigation.Current;
+        var entry = navigation.Current;
         await input.ClickAsync(dialog, new Point(32, Math.Max(60, dialog.ActualHeight / 2)), token);
         MotionCheck(report, "DialogScrimCancelsWithoutBackgroundNavigation", !await scrim.WaitAsync(token) && ReferenceEquals(entry, navigation.Current));
 

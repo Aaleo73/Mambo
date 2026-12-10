@@ -3,6 +3,7 @@ using System.Text.Json;
 using Mambo.App.Shell;
 using Mambo.App.Themes;
 using Mambo.App.Views;
+using Mambo.App.Views.Controls;
 using Mambo.Core.Contracts;
 using Mambo.Core.Fakes;
 using Microsoft.Extensions.DependencyInjection;
@@ -798,6 +799,29 @@ internal static partial class PlayerControlsSmoke
         var toggle = panel.FindName("SubtitleOverrideToggle").As<CheckBox>();
         new ToggleButtonAutomationPeer(toggle).Toggle();
         await CheckAsync(report, "AssOverrideEnablesInlineStyle", () => player.ViewModel.Snapshot.SubtitleStyle.OverrideAssStyle && editor.CanEditStyle, token);
+        var font = panel.FindName("SubtitleFontInput").As<AnchoredChoice>();
+        var scroller = panel.FindName("PanelScroller").As<ScrollViewer>();
+        var offset = font.TransformToVisual(scroller).TransformPoint(default).Y + scroller.VerticalOffset;
+        var centered = Math.Clamp(offset - scroller.ViewportHeight / 2, 0, scroller.ScrollableHeight);
+        if (scroller.ChangeView(null, centered, null, disableAnimation: true))
+            await WaitAsync(() => Math.Abs(scroller.VerticalOffset - centered) < 1, token);
+        await UiLabSmoke.AwaitNextRenderingAsync(token);
+        new ButtonAutomationPeer(font.Trigger).Invoke();
+        await CheckAsync(report, "SubtitleFontDropdownOpensInPanel", () => font.IsOpen && player.HasOpenMenu, token);
+        await font.PendingTransition.WaitAsync(token);
+        var alternateFont = editor.Fonts.FirstOrDefault(item => item != editor.FontFamily);
+        if (alternateFont is not null)
+        {
+            var fontOption = font.FindName("Options").As<StackPanel>().Children.OfType<Button>()
+                .First(button => AutomationProperties.GetName(button) == alternateFont);
+            new ButtonAutomationPeer(fontOption).Invoke();
+            await CheckAsync(report, "SubtitleFontChoiceApplies", () => !font.IsOpen && player.HasOpenMenu &&
+                player.ViewModel.Snapshot.SubtitleStyle.FontFamily == alternateFont, token);
+            new ButtonAutomationPeer(font.Trigger).Invoke();
+            await WaitAsync(() => font.IsOpen, token);
+        }
+        await player.DispatchSmokeKeyAsync(VirtualKey.Escape);
+        await CheckAsync(report, "EscapeClosesFontBeforeSubtitlePanel", () => !font.IsOpen && player.HasOpenMenu, token);
         size.Text = "48";
         outline.Text = "2.4";
         margin.Text = "50";

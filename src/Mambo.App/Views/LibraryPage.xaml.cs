@@ -12,8 +12,10 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
 using Windows.System;
+using FontWeights = Microsoft.UI.Text.FontWeights;
 
 namespace Mambo.App.Views;
 
@@ -22,7 +24,6 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
     private readonly GridLoader loader;
     private readonly WindowContext window;
     private readonly Dictionary<UIElement, CompositionScopedBatch> animations = [];
-    private readonly PopupTransition sortTransition;
     private readonly PageInputScope resultsInput;
     private readonly PageInputScope filterInput;
     private readonly PageInputScope sortInput;
@@ -33,13 +34,12 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
     private readonly InsetClip resultsClip;
     private readonly PointerEventHandler sortRootPointerHandler;
     private readonly KeyEventHandler sortKeyHandler;
+    private readonly MenuTransition sortTransition;
     private CompositionScopedBatch? filterBatch;
     private TaskCompletionSource? filterCompletion;
-    private Task pendingSortTransition = Task.CompletedTask;
     private UIElement? sortEventRoot;
     private long filterGeneration;
     private long filterBatchGeneration;
-    private long sortGeneration;
     private float expandedOccupancy;
     private float committedOccupancy;
     private double filterScrollOffset;
@@ -59,12 +59,12 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
         this.window = window;
         ViewModel = viewModel;
         InitializeComponent();
-        sortTransition = new PopupTransition(SortSurface);
         resultsInput = new PageInputScope(Scroller, ExceptionDispatchInfo.Throw);
         filterInput = new PageInputScope(FilterPanel, ExceptionDispatchInfo.Throw);
-        sortInput = new PageInputScope(SortSurface, ExceptionDispatchInfo.Throw);
+        sortInput = new PageInputScope(SortMenu, ExceptionDispatchInfo.Throw);
         filterInput.SetEnabled(false);
         sortInput.SetEnabled(false);
+        sortTransition = new MenuTransition(SortMenu);
         ElementCompositionPreview.SetIsTranslationEnabled(Scroller, true);
         filterVisual = ElementCompositionPreview.GetElementVisual(FilterPanel);
         scrollerVisual = ElementCompositionPreview.GetElementVisual(Scroller);
@@ -76,7 +76,6 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
         resultsClip = filterVisual.Compositor.CreateInsetClip();
         sortRootPointerHandler = OnSortRootPointerPressed;
         sortKeyHandler = OnSortKeyDown;
-        SortSurface.AddHandler(KeyDownEvent, sortKeyHandler, true);
         window.ActiveChanged += OnWindowActiveChanged;
         loader = new GridLoader(Scroller, () => ViewModel.Cards);
         observedCards = ViewModel.Cards;
@@ -98,10 +97,10 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
     public LibraryViewModel ViewModel { get; }
 
     internal Task PendingFilterTransition => filterCompletion?.Task ?? Task.CompletedTask;
-    internal Task PendingSortTransition => pendingSortTransition;
+    internal Task PendingSortTransition => sortTransition.PendingTransition;
     internal bool IsFilterTransitioning => filterCompletion is not null;
     internal bool IsSortOpen => sortOpen;
-    internal bool IsSortPresented => SortPopup.IsOpen;
+    internal bool IsSortPresented => SortMenu.Visibility == Visibility.Visible;
     internal bool GlobalSortHandlersAttached => sortEventRoot is not null;
 
     private bool CanAnimate => active && IsLoaded && window.IsActive && Motion.IsActive(this) &&
@@ -140,14 +139,13 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
         active = false;
         RequestSortOpen(false, animate: false, restoreFocus: false);
         SettleMotion();
-        sortTransition.Dispose();
         resultsInput.Dispose();
         filterInput.Dispose();
         sortInput.Dispose();
+        sortTransition.Dispose();
         filterClip.Dispose();
         resultsClip.Dispose();
         filterMotion.Dispose();
-        SortSurface.RemoveHandler(KeyDownEvent, sortKeyHandler);
         ClearSortOptions();
         window.ActiveChanged -= OnWindowActiveChanged;
         motionObserver?.Dispose();
@@ -156,11 +154,8 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
         Unloaded -= OnUnloaded;
         BodyHost.SizeChanged -= OnBodySizeChanged;
         FilterPanel.SizeChanged -= OnFilterSizeChanged;
-        SortPopup.Opened -= OnSortPopupOpened;
-        SortPopup.Closed -= OnSortPopupClosed;
         FilterButton.Click -= OnFilterClick;
         SortButton.Click -= OnSortButtonClick;
-        SortHeader.Click -= OnSortHeaderClick;
         observedCards.PropertyChanged -= OnCardsChanged;
         ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
         ViewModel.ResultsReplaced -= OnResultsReplaced;
@@ -278,21 +273,29 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
     /// <summary>筛选按钮在面板打开或已有筛选条件时保持加深。</summary>
     private void ApplyFilterState() => FilterButton.IsChecked = ViewModel.FiltersOpen || ViewModel.HasFilters;
 
-    /// <summary>弹出面第一行是当前排序（点它收起），下面列出全部选项，当前项左边打勾。</summary>
+    /// <summary>悬浮菜单列出全部排序选项，当前项左侧打勾并以中等字重强调。</summary>
     private void ApplySortState()
     {
         AutomationProperties.SetName(SortButton, $"排序：{ViewModel.SortLabel}");
-        AutomationProperties.SetName(SortHeader, $"排序：{ViewModel.SortLabel}");
         ClearSortOptions();
         var resources = Application.Current.Resources;
         var style = XamlResources.Style(resources, "PopupItemButtonStyle");
         var glyph = (string)resources["IconCheck"];
+        var regularFont = (FontFamily)resources["MiSansRegularFontFamily"];
+        var mediumFont = (FontFamily)resources["MiSansMediumFontFamily"];
         foreach (var option in ViewModel.Sorts)
         {
             // 没选中的项也保留勾的位置，文字才能对齐。
             var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
             content.Children.Add(new LineIcon { Glyph = glyph, Width = 14, Height = 14, StrokeWidth = 2, Opacity = option.IsSelected ? 1 : 0 });
-            content.Children.Add(new TextBlock { Text = option.Label, VerticalAlignment = VerticalAlignment.Center, TextLineBounds = TextLineBounds.Full });
+            content.Children.Add(new TextBlock
+            {
+                Text = option.Label,
+                FontFamily = option.IsSelected ? mediumFont : regularFont,
+                FontWeight = option.IsSelected ? FontWeights.Medium : FontWeights.Normal,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextLineBounds = TextLineBounds.Full,
+            });
             var item = new Button { Style = style, Content = content, Tag = option };
             AutomationProperties.SetName(item, option.IsSelected ? $"{option.Label}，当前排序" : option.Label);
             item.Click += OnSortOptionClick;
@@ -497,31 +500,37 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
             return;
         }
 
-        var version = ++sortGeneration;
+        var restoreSortFocus = !open && restoreFocus && sortInput.CaptureFocus();
         sortOpen = open;
-        var focusInPopup = SortSurface.XamlRoot is { } root &&
-            FocusManager.GetFocusedElement(root) is DependencyObject focused && PageInputScope.Contains(SortSurface, focused);
-        SortButton.Opacity = open ? 0 : 1;
-        SortButton.IsHitTestVisible = !open;
-        SortButton.IsTabStop = !open;
-        sortInput.SetEnabled(open);
+        var useAnimation = animate && CanAnimate;
+        VisualStateManager.GoToState(this, open ? "SortOpen" : "SortClosed", true);
+        if (useAnimation) Motion.AnimateRotation(SortChevron, open ? 180f : 0f, open ? Motion.Feedback : Motion.Exit);
+        else Motion.SetRotation(SortChevron, open ? 180f : 0f);
         try
         {
             if (open)
             {
                 AttachSortHandlers();
-                var wasPresented = SortPopup.IsOpen;
-                var transition = sortTransition.OpenAsync(animate);
-                SortPopup.IsOpen = true;
-                if (wasPresented) FocusSortOption();
-                pendingSortTransition = CompleteSortTransitionAsync(transition, version);
+                SortOptions.Measure(new Size(Math.Max(0, SortMenu.Width - 2), double.PositiveInfinity));
+                var rowHeight = (double)Application.Current.Resources["MenuItemHeight"];
+                var fallbackHeight = 10 + SortOptions.Children.Count * rowHeight + Math.Max(0, SortOptions.Children.Count - 1) * 2;
+                var height = Math.Max(Math.Ceiling(SortOptions.DesiredSize.Height) + 2, fallbackHeight);
+                SortMenu.Height = height;
+                sortInput.SetEnabled(true);
+                _ = sortTransition.OpenAsync(SortMenu.Width, height, opensUp: false, useAnimation);
+                if (window.IsActive && SortButton.FocusState != FocusState.Unfocused)
+                {
+                    SortMenu.UpdateLayout();
+                    (SortOptions.Children.FirstOrDefault() as Control)?.Focus(FocusState.Programmatic);
+                }
             }
             else
             {
                 DetachSortHandlers();
-                if (restoreFocus && focusInPopup && active && !disposed && IsLoaded && Motion.IsActive(this))
+                sortInput.SetEnabled(false);
+                if (restoreSortFocus && active && !disposed && IsLoaded && Motion.IsActive(this))
                     SortButton.Focus(FocusState.Programmatic);
-                pendingSortTransition = CompleteSortTransitionAsync(sortTransition.CloseAsync(animate), version);
+                _ = sortTransition.CloseAsync(useAnimation);
             }
         }
         catch
@@ -531,20 +540,12 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
         }
     }
 
-    private async Task CompleteSortTransitionAsync(Task transition, long version)
-    {
-        await transition;
-        if (version != sortGeneration || sortOpen) return;
-        SortPopup.IsOpen = false;
-    }
-
     private void SettleSort()
     {
-        sortGeneration++;
-        sortTransition.Settle(sortOpen);
         if (!sortOpen) DetachSortHandlers();
-        SortPopup.IsOpen = sortOpen;
-        pendingSortTransition = Task.CompletedTask;
+        Motion.SetRotation(SortChevron, sortOpen ? 180f : 0f);
+        sortInput.SetEnabled(sortOpen);
+        sortTransition.Settle(sortOpen);
     }
 
     private void AttachSortHandlers()
@@ -569,7 +570,7 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
     private void OnSortRootPointerPressed(object sender, PointerRoutedEventArgs e)
     {
         if (!sortOpen || e.OriginalSource is not DependencyObject source ||
-            PageInputScope.Contains(SortSurface, source) || PageInputScope.Contains(SortButton, source)) return;
+            PageInputScope.Contains(SortAnchor, source)) return;
         // Never handle an outside press: the same gesture may navigate or open another control.
         RequestSortOpen(false, animate: CanAnimate, restoreFocus: false);
     }
@@ -581,22 +582,7 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
         e.Handled = true;
     }
 
-    private void OnSortButtonClick(object sender, RoutedEventArgs e) => RequestSortOpen(true);
-    private void OnSortHeaderClick(object sender, RoutedEventArgs e) => RequestSortOpen(false);
-
-    private void OnSortPopupOpened(object? sender, object e)
-    {
-        if (SortPopup.IsOpen && sortOpen && active && !disposed) FocusSortOption();
-    }
-
-    private void FocusSortOption() =>
-        (SortOptions.Children.FirstOrDefault() as Control ?? SortHeader).Focus(FocusState.Programmatic);
-
-    private void OnSortPopupClosed(object? sender, object e)
-    {
-        // Popup events can arrive after a close has already been reversed.
-        if (!SortPopup.IsOpen && sortOpen) RequestSortOpen(false, animate: false, restoreFocus: false);
-    }
+    private void OnSortButtonClick(object sender, RoutedEventArgs e) => RequestSortOpen(!sortOpen);
 
     private void OnSortOptionClick(object sender, RoutedEventArgs e)
     {

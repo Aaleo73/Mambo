@@ -36,6 +36,7 @@ public static partial class SoftShadow
         // 按钮、胶囊和筛选片不再带投影，见 docs/decisions/visual-lightening.md
         // 0 18px 44px rgba(15,23,42,.16)：对话框、通知、菜单
         "Popup" => new Spec(44, 18, Color.FromArgb(41, 15, 23, 42), Color.FromArgb(115, 0, 0, 0)),
+        "Dropdown" => new Spec(24, 8, Color.FromArgb(38, 15, 23, 42), Color.FromArgb(110, 0, 0, 0)),
         // 0 6px 18px rgba(0,0,0,.32)：卡片上的玻璃播放钮
         "Glass" => new Spec(18, 6, Color.FromArgb(82, 0, 0, 0), Color.FromArgb(82, 0, 0, 0)),
         // 0 8px 24px rgba(0,0,0,.45)：详情页 72px 播放钮

@@ -43,8 +43,6 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     private readonly PopupTransition episodeTransition;
     private readonly long episodeVisibilityToken;
     private bool episodesAvailable;
-    private readonly List<FlyoutBase> openFlyouts = [];
-    private FlyoutBase[] panelFlyouts = [];
     private readonly List<WeakReference<Button>> episodeButtons = [];
     private readonly List<(UIElement Element, RoutedEvent Event, object Handler)> routedHandlers = [];
     private ScalarKeyFrameAnimation? chromeAnimation;
@@ -78,7 +76,6 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     private bool presentationFrozen;
     private bool closing;
     private bool attached;
-    private int openMenus;
     private string? previousErrorCode;
     private AppError? previousVideoQualityError;
     private bool dragVolume;
@@ -143,17 +140,6 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         settings.Changed += OnBulletChatSettingsChanged;
         BulletChatPanel.PreviewChanged += OnBulletChatPreview;
         BulletChatPanel.Completed += OnBulletChatPanelCompleted;
-        // 面板随播放层存活，可以反复打开；打开与收起统一记账，供控制层显隐和 Esc 使用。
-        panelFlyouts = [RateFlyout, VideoQualityFlyout, BulletChatFlyout, SubtitlesFlyout, AudioFlyout];
-        foreach (var flyout in panelFlyouts)
-        {
-            flyout.Opened += OnMenuOpened;
-            flyout.Closed += OnMenuClosed;
-        }
-        RateFlyout.Opening += OnRateOpening;
-        VideoQualityFlyout.Opening += OnVideoQualityOpening;
-        SubtitlesFlyout.Opening += OnSubtitlesOpening;
-        AudioFlyout.Opening += OnAudioOpening;
         window.PresentationChanged += OnPresentationChanged;
         window.ActiveChanged += OnWindowActiveChanged;
         Loaded += OnLoaded;
@@ -175,7 +161,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     internal bool KeyHintVisible => KeyHint.Visibility == Visibility.Visible;
     internal string KeyHintText => KeyHintLabel.Text;
     internal double SeekTipSeconds => seekTipSeconds;
-    internal bool HasOpenMenu => openMenus > 0;
+    internal bool HasOpenMenu => openMenuContent is not null;
     internal bool EpisodeGridVisible => EpisodeGridScroll.Visibility == Visibility.Visible;
     internal bool ErrorPanelVisible => ErrorPanel.Visibility == Visibility.Visible;
     internal bool OpeningPanelVisible => OpeningPanel.Visibility == Visibility.Visible;
@@ -190,7 +176,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     internal Mambo.App.BulletChat.BulletChatLayer BulletChatLayer => BulletChatView;
     internal BulletChatPanel BulletChatPanelView => BulletChatPanel;
     internal bool BulletChatButtonDimmed => BulletChatGlyph.Opacity < 1;
-    internal void ShowBulletChatPanelForSmoke() => BulletChatFlyout.ShowAt(BulletChatButton);
+    internal void ShowBulletChatPanelForSmoke() => ShowMenu(BulletChatButton);
     internal bool IsClockRunning => clock.IsRunning;
     internal bool IsSingleClickPending => singleClick.IsRunning;
     internal bool StateAnimationsRunning => openingAnimationRunning || bufferingAnimationRunning;
@@ -220,17 +206,17 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
 
     internal PlayerChoicePanel ShowMenuForSmoke(bool tracks)
     {
-        (tracks ? SubtitlesFlyout : RateFlyout).ShowAt(tracks ? SubtitlesButton : RateButton);
+        ShowMenu(tracks ? SubtitlesButton : RateButton);
         return tracks ? SubtitlesPanel : RatePanel;
     }
     internal PlayerChoicePanel ShowAudioMenuForSmoke()
     {
-        AudioFlyout.ShowAt(AudioButton);
+        ShowMenu(AudioButton);
         return AudioPanel;
     }
     internal PlayerChoicePanel ShowVideoQualityMenuForSmoke()
     {
-        VideoQualityFlyout.ShowAt(VideoQualityButton);
+        ShowMenu(VideoQualityButton);
         return VideoQualityPanel;
     }
 
@@ -334,7 +320,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
             UpdateBulletChat();
             clock.Stop();
             singleClick.Stop();
-            HideMenus();
+            HideMenus(restoreFocus: false, animate: false);
             // The fold presents this XAML, not the detached video. Keep the existing
             // controls readable without starting a second entrance animation.
             SetChrome(true, animate: false);
@@ -356,7 +342,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         closing = true;
         singleClick.Stop();
         CloseVolume();
-        HideMenus();
+        HideMenus(restoreFocus: false, animate: false);
         window.SetPlaybackActive(false);
         Surface.Detach();
         attached = false;
@@ -440,7 +426,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         SettleOverlays();
         SettleHint();
         StopStateAnimations();
-        DisposeMenus();
+        DisposeMenuTransition();
         IsHitTestVisible = false;
         DisableFrozenInput(this);
         draggingSeek = false;
@@ -531,10 +517,17 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         VolumePopup.LostFocus -= OnVolumeLostFocus;
         VolumeCanvas.SizeChanged -= OnVolumeLayoutChanged;
         PlaybackActions.SizeChanged -= OnVolumeLayoutChanged;
+        MenuCanvas.SizeChanged -= OnMenuLayoutChanged;
+        MenuContent.SizeChanged -= OnMenuLayoutChanged;
         CloseButton.Click -= OnCloseClick;
         PreviousButton.Click -= OnPreviousClick;
         PauseButton.Click -= OnPauseClick;
         NextButton.Click -= OnNextClick;
+        VideoQualityButton.Click -= OnMenuButtonClick;
+        RateButton.Click -= OnMenuButtonClick;
+        BulletChatButton.Click -= OnMenuButtonClick;
+        SubtitlesButton.Click -= OnMenuButtonClick;
+        AudioButton.Click -= OnMenuButtonClick;
         MuteButton.Click -= OnMuteClick;
         FullscreenButton.Click -= OnFullscreenClick;
         SlowOpeningCloseButton.Click -= OnCloseClick;
@@ -595,7 +588,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         Surface.Detach();
         attached = false;
         Surface.Visibility = Visibility.Collapsed;
-        DisposeMenus();
+        HideMenus(restoreFocus: false, animate: false);
         StopHintAnimation();
         KeyHint.Visibility = Visibility.Collapsed;
         StopStateAnimations();
@@ -624,8 +617,8 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         DrawBuffers();
         UpdateEpisodePanel();
         UpdateBulletChat();
-        if (openFlyouts.Contains(SubtitlesFlyout)) OnSubtitlesOpening(null, EventArgs.Empty);
-        if (openFlyouts.Contains(AudioFlyout)) OnAudioOpening(null, EventArgs.Empty);
+        if (ReferenceEquals(openMenuContent, SubtitlesPanel)) RefreshSubtitlesMenu();
+        if (ReferenceEquals(openMenuContent, AudioPanel)) RefreshAudioMenu();
         TitleChanged?.Invoke(this, EventArgs.Empty);
         if (ViewModel.IsFailed && ViewModel.Snapshot.Error is { } error && error.Code != previousErrorCode)
         {
@@ -665,7 +658,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     {
         var focused = XamlRoot is null ? null : FocusManager.GetFocusedElement(XamlRoot) as DependencyObject;
         var focusInControls = IsWithin(focused, Chrome) || IsWithin(focused, UpNext);
-        return ViewModel.IsFailed || pointerPressed || openMenus > 0 || focusInControls
+        return ViewModel.IsFailed || pointerPressed || HasOpenMenu || focusInControls
             || volumePointerInside || volumePopupPointerInside || dragVolume
             || pointerInside && Environment.TickCount64 - lastActivity < 3000;
     }
@@ -748,6 +741,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
             SettleChrome();
             SettleOverlays();
             SettleHint();
+            SettleMenuReveal();
         }
         UpdateStateAnimations();
     }
@@ -758,6 +752,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         if (!window.IsActive)
         {
             CloseVolume();
+            SettleMenuReveal();
             SettleChrome();
             SettleOverlays();
             SettleHint();
@@ -822,6 +817,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     {
         if (disposed || presentationFrozen) return;
         CloseVolume();
+        HideMenus(restoreFocus: false);
         TopBar.Visibility = window.IsFullscreen ? Visibility.Visible : Visibility.Collapsed;
         FullscreenGlyph.Glyph = (string)Application.Current.Resources[window.IsFullscreen ? "IconFullscreenExit" : "IconFullscreen"];
         // 全屏、最大化这类切换直接落终态，不带着半透明的选集栏过去
@@ -908,6 +904,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     }
     private void OnSurfaceDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
+        if (Environment.TickCount64 < ignoreTapUntil) { e.Handled = true; return; }
         HandleSurfaceDoubleTap();
         e.Handled = true;
     }
@@ -931,6 +928,8 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (disposed || presentationFrozen || closing || transitionActive) return;
+        if (e.Key == VirtualKey.Space && e.OriginalSource is DependencyObject source &&
+            (HasOpenMenu && IsWithin(source, MenuContent) || IsMenuButton(source))) return;
         // Tab reveals the controls before normal focus navigation; the episode panel is not a focus trap.
         if (e.Key == VirtualKey.Tab)
         {
@@ -947,10 +946,13 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     {
         if (disposed || presentationFrozen || closing || transitionActive) return false;
         lastCommand = Task.CompletedTask;
-        if (key == VirtualKey.F11) { HideMenus(); window.ToggleFullscreen(); return true; }
+        if (key == VirtualKey.F11) { HideMenus(restoreFocus: false, animate: false); window.ToggleFullscreen(); return true; }
         if (key == VirtualKey.Escape)
         {
-            if (openMenus > 0) HideMenus();
+            if (HasOpenMenu)
+            {
+                if (!ReferenceEquals(openMenuContent, SubtitlesPanel) || !SubtitlesPanel.CloseFontDropdown()) HideMenus();
+            }
             else if (VolumePopup.Visibility == Visibility.Visible) CloseVolume();
             else if (window.IsFullscreen) window.ExitFullscreen();
             else lastCommand = CloseAsync();
@@ -995,7 +997,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         {
             // 进度条获得焦点后仍按 5 秒跳转，并允许空格暂停；Home/End 等未映射键留给 Slider。
             if (ReferenceEquals(current, SeekSlider)) return false;
-            if (current is TextBox or PasswordBox or AutoSuggestBox or ComboBox or Slider or ColorPicker or CheckBox) return true;
+            if (ReferenceEquals(current, MenuContent) || current is TextBox or PasswordBox or AutoSuggestBox or ComboBox or Slider or ColorPicker or CheckBox) return true;
             if (ReferenceEquals(current, this)) break;
         }
         return false;
@@ -1351,6 +1353,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     }
     private void SetVolumeOpen(bool open)
     {
+        if (open && HasOpenMenu) return;
         VolumePopup.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
         VolumeFill.Opacity = open ? 1 : 0;
         if (open) PositionVolumePopup();
@@ -1366,6 +1369,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     {
         if (!disposed && !presentationFrozen && VolumePopup is not null && VolumePopup.Visibility == Visibility.Visible)
             PositionVolumePopup();
+        if (HasOpenMenu) PositionMenu();
     }
     private void PositionVolumePopup()
     {
@@ -1507,7 +1511,10 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     {
         if (!disposed && !presentationFrozen) BulletChatView.Apply(preview);
     }
-    private void OnBulletChatPanelCompleted(object? sender, EventArgs e) => BulletChatFlyout.Hide();
+    private void OnBulletChatPanelCompleted(object? sender, EventArgs e)
+    {
+        if (ReferenceEquals(openMenuContent, BulletChatPanel)) HideMenus();
+    }
 
     private void UpdateBulletChat()
     {
@@ -1528,7 +1535,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         Run(() => settings.UpdateAsync(value => value with { BulletChat = value.BulletChat with { Enabled = enabled } }, lifetime.Token));
     }
 
-    private void OnRateOpening(object? sender, object e)
+    private void RefreshRateMenu()
     {
         if (disposed || presentationFrozen || closing || transitionActive) return;
         var current = ViewModel.Snapshot.PlaybackRate;
@@ -1536,7 +1543,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
             rate == 1 ? "正常" : rate.ToString("0.##", CultureInfo.InvariantCulture) + "×", Math.Abs(current - rate) < .001, () => SelectRate(rate)))])]);
     }
 
-    private void OnSubtitlesOpening(object? sender, object e)
+    private void RefreshSubtitlesMenu()
     {
         if (disposed || presentationFrozen || closing || transitionActive) return;
         var snapshot = ViewModel.Snapshot;
@@ -1547,7 +1554,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         ]);
     }
 
-    private void OnAudioOpening(object? sender, object e)
+    private void RefreshAudioMenu()
     {
         if (disposed || presentationFrozen || closing || transitionActive) return;
         var snapshot = ViewModel.Snapshot;
@@ -1559,7 +1566,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         (subtitle ? snapshot.SelectedSubtitleTrackId : snapshot.SelectedAudioTrackId) == track.Id,
         () => SelectTrack(track.Id, subtitle, snapshot.EntryGeneration));
 
-    private void OnVideoQualityOpening(object? sender, object e)
+    private void RefreshVideoQualityMenu()
     {
         if (disposed || presentationFrozen || closing || transitionActive || !ViewModel.CanChangeVideoQuality) return;
         var current = ViewModel.VideoQualityMode;
@@ -1633,70 +1640,6 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
             // 导入全程静默；不转交普通播放 Toast，也不输出原始系统异常或源路径。
         }
         finally { deferral.Complete(); }
-    }
-    private void OnMenuOpened(object? sender, object args)
-    {
-        if (sender is null) return;
-        var menu = sender.As<FlyoutBase>();
-        if (disposed || presentationFrozen || closing || transitionActive || !IsLoaded)
-        {
-            menu.Hide();
-            return;
-        }
-        foreach (var other in openFlyouts.ToArray())
-            if (!ReferenceEquals(other, menu)) other.Hide();
-        CloseVolume();
-        if (!openFlyouts.Contains(menu)) openFlyouts.Add(menu);
-        openMenus = openFlyouts.Count;
-        Activity();
-    }
-
-    private void OnMenuClosed(object? sender, object args)
-    {
-        if (sender is null) return;
-        var menu = sender.As<FlyoutBase>();
-        var removed = openFlyouts.Remove(menu);
-        openMenus = openFlyouts.Count;
-        // 选项的回调捕获着播放层，收起后不留在弹出层里。
-        if (ReferenceEquals(menu, RateFlyout)) RatePanel.Clear();
-        else if (ReferenceEquals(menu, VideoQualityFlyout)) VideoQualityPanel.Clear();
-        else if (ReferenceEquals(menu, SubtitlesFlyout)) SubtitlesPanel.Clear();
-        else if (ReferenceEquals(menu, AudioFlyout)) AudioPanel.Clear();
-        if (disposed || presentationFrozen || closing || transitionActive || !IsLoaded) return;
-        if (removed && openMenus == 0)
-        {
-            Focus(FocusState.Programmatic);
-            lastActivity = Environment.TickCount64;
-        }
-    }
-
-    private void HideMenus()
-    {
-        foreach (var menu in openFlyouts.ToArray()) menu.Hide();
-        // Hide can animate asynchronously; only Closed removes an open instance.
-    }
-
-    private void DisposeMenus()
-    {
-        foreach (var flyout in panelFlyouts) flyout.Hide();
-        openFlyouts.Clear();
-        openMenus = 0;
-        RatePanel.Clear();
-        VideoQualityPanel.Clear();
-        SubtitlesPanel.Clear();
-        AudioPanel.Clear();
-        // 离开可视树时只需收起；播放层冻结后才解除订阅，之后不会再打开。
-        if (!presentationFrozen) return;
-        foreach (var flyout in panelFlyouts)
-        {
-            flyout.Opened -= OnMenuOpened;
-            flyout.Closed -= OnMenuClosed;
-        }
-        RateFlyout.Opening -= OnRateOpening;
-        VideoQualityFlyout.Opening -= OnVideoQualityOpening;
-        SubtitlesFlyout.Opening -= OnSubtitlesOpening;
-        AudioFlyout.Opening -= OnAudioOpening;
-        panelFlyouts = [];
     }
     private void Run(Func<Task> action, bool cancelSeekOnError = false) => lastCommand = RunAsync(action, cancelSeekOnError);
 

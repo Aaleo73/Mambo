@@ -62,6 +62,16 @@ internal static partial class UiLabSmoke
             await RunLibraryFiltersOnlyAsync(window, reportPath, token);
             return;
         }
+        if (Program.Arguments.Contains("--library-sort-only", StringComparer.Ordinal))
+        {
+            await RunLibrarySortOnlyAsync(window, reportPath, token);
+            return;
+        }
+        if (Program.Arguments.Contains("--settings-choices-only", StringComparer.Ordinal))
+        {
+            await RunSettingsChoicesOnlyAsync(window, reportPath, token);
+            return;
+        }
         var shotRoot = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(reportPath))!, Path.GetFileNameWithoutExtension(reportPath));
         using var input = new UiInputProbe(window);
         ForegroundWatch? foreground = null;

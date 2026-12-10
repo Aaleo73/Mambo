@@ -3,6 +3,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:vm="using:Mambo.App.ViewModels"
+    xmlns:controls="using:Mambo.App.Views.Controls"
     xmlns:themes="using:Mambo.App.Themes"
     RequestedTheme="Dark" Width="320">
     <UserControl.Resources>
@@ -49,7 +50,12 @@
                 <CheckBox x:Name="SubtitleOverrideToggle" Content="覆盖字幕原样式" IsChecked="{x:Bind SubtitleControls.OverrideAssStyle, Mode=TwoWay}" IsEnabled="{x:Bind SubtitleControls.CanOverrideAss, Mode=OneWay}" AutomationProperties.Name="覆盖字幕原样式"/>
                 <StackPanel Spacing="8">
                     <TextBlock Text="字体" Style="{StaticResource PlayerPanelLabel}"/>
-                    <ComboBox x:Name="SubtitleFontInput" IsEnabled="{x:Bind SubtitleControls.CanEditStyle, Mode=OneWay}" ItemsSource="{x:Bind SubtitleControls.Fonts, Mode=OneWay}" SelectedItem="{x:Bind SubtitleControls.FontFamily, Mode=TwoWay}" HorizontalAlignment="Stretch" AutomationProperties.Name="字幕字体"/>
+                    <controls:AnchoredChoice x:Name="SubtitleFontInput" IsEnabled="{x:Bind SubtitleControls.CanEditStyle, Mode=OneWay}"
+                                             ItemsSource="{x:Bind SubtitleControls.Fonts, Mode=OneWay}" Label="{x:Bind SubtitleControls.FontFamily, Mode=TwoWay}"
+                                             Height="36" CornerRadius="8"
+                                             MenuBackground="{ThemeResource PlayerElevatedSurfaceBrush}"
+                                             MenuBorderBrush="{ThemeResource PlayerElevatedStrokeBrush}"
+                                             HorizontalAlignment="Stretch" AccessibleLabel="字幕字体" MaxMenuHeight="240"/>
                     <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                         <StackPanel Spacing="4"><TextBlock Text="字号 · 18–72" Style="{StaticResource PlayerPanelLabel}"/><TextBox x:Name="SubtitleSizeInput" IsEnabled="{x:Bind SubtitleControls.CanEditStyle, Mode=OneWay}" Text="{x:Bind SubtitleControls.FontSizeText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" MaxLength="8" IsSpellCheckEnabled="False" AutomationProperties.Name="字幕字号" KeyDown="OnEditorKeyDown"/></StackPanel>

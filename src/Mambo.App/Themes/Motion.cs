@@ -121,6 +121,34 @@ public static class Motion
         visual.Opacity = target;
     }
 
+    /// <summary>绕元素中心把角度动画到目标值，供下拉箭头平滑旋转使用。</summary>
+    internal static void AnimateRotation(FrameworkElement element, float targetDegrees, TimeSpan duration)
+    {
+        var visual = ElementCompositionPreview.GetElementVisual(element);
+        var width = element.ActualWidth > 0 ? element.ActualWidth : element.Width;
+        var height = element.ActualHeight > 0 ? element.ActualHeight : element.Height;
+        visual.CenterPoint = new Vector3((float)width / 2, (float)height / 2, 0);
+        visual.RotationAxis = Vector3.UnitZ;
+        var compositor = visual.Compositor;
+        using var easing = CreateEasing(compositor, EaseOut);
+        using var animation = compositor.CreateScalarKeyFrameAnimation();
+        animation.InsertKeyFrame(1, targetDegrees, easing);
+        animation.Duration = duration;
+        visual.StartAnimation("RotationAngleInDegrees", animation);
+    }
+
+    /// <summary>停掉旋转动画并直接落到目标角度。</summary>
+    internal static void SetRotation(FrameworkElement element, float targetDegrees)
+    {
+        var visual = ElementCompositionPreview.GetElementVisual(element);
+        var width = element.ActualWidth > 0 ? element.ActualWidth : element.Width;
+        var height = element.ActualHeight > 0 ? element.ActualHeight : element.Height;
+        visual.CenterPoint = new Vector3((float)width / 2, (float)height / 2, 0);
+        visual.RotationAxis = Vector3.UnitZ;
+        visual.StopAnimation("RotationAngleInDegrees");
+        visual.RotationAngleInDegrees = targetDegrees;
+    }
+
     public static CubicBezierEasingFunction CreateEasing(Compositor compositor, (Vector2 P1, Vector2 P2) spline)
     {
         ArgumentNullException.ThrowIfNull(compositor);

@@ -33,6 +33,7 @@ public sealed partial class PlayerChoicePanel : UserControl
     public void DisposeSubtitleControls()
     {
         SubtitleControls.PropertyChanged -= OnSubtitlePropertyChanged;
+        SubtitleFontInput.Dispose();
         SubtitleControls.Dispose();
     }
 
@@ -66,9 +67,14 @@ public sealed partial class PlayerChoicePanel : UserControl
     /// <summary>收起后放掉选项：它们的回调捕获着播放层，不能留在缓存的弹出层里。</summary>
     public void Clear()
     {
+        CloseFontDropdown(restoreFocus: false);
         SubtitleControls.FlushPending();
         SetGroups([]);
     }
+
+    internal bool CloseFontDropdown(bool restoreFocus = true) => SubtitleFontInput.Close(restoreFocus, animate: false);
+
+    internal void ResetScroll() => PanelScroller.ChangeView(null, 0, null, disableAnimation: true);
 
     private void OnDelayEarlier(object sender, RoutedEventArgs args) => SubtitleControls.AdjustDelay(-.1);
     private void OnDelayLater(object sender, RoutedEventArgs args) => SubtitleControls.AdjustDelay(.1);

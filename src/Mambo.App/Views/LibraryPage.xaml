@@ -26,11 +26,23 @@
     </UserControl.Resources>
     <!-- 页头固定，只有网格滚动；滚动区在内容区底边上方 32 处结束 -->
     <Grid Padding="0,20,0,32">
+        <VisualStateManager.VisualStateGroups>
+            <VisualStateGroup x:Name="SortMenuStates">
+                <VisualState x:Name="SortClosed"/>
+                <VisualState x:Name="SortOpen">
+                    <VisualState.Setters>
+                        <Setter Target="SortButton.Background" Value="{ThemeResource ControlFillHoverBrush}"/>
+                        <Setter Target="SortButton.BorderBrush" Value="{ThemeResource ControlStrokeStrongBrush}"/>
+                        <Setter Target="SortButton.Foreground" Value="{ThemeResource TextPrimaryBrush}"/>
+                    </VisualState.Setters>
+                </VisualState>
+            </VisualStateGroup>
+        </VisualStateManager.VisualStateGroups>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
-        <StackPanel Margin="24,0">
+        <StackPanel Margin="24,0" Canvas.ZIndex="1">
             <controls:PageHeader Title="{x:Bind ViewModel.Title}" Count="{x:Bind ViewModel.CountText, Mode=OneWay}">
                 <controls:PageHeader.Actions>
                     <StackPanel Orientation="Horizontal" Spacing="8">
@@ -38,10 +50,11 @@
                                       ToolTipService.ToolTip="筛选">
                             <themes:LineIcon Glyph="{StaticResource IconFilter}" Width="16" Height="16" StrokeWidth="2"/>
                         </ToggleButton>
-                        <!-- 排序：胶囊在原位展开成弹出面，第一行就是当前排序 -->
-                        <Grid Width="144" Height="{StaticResource PillHeight}">
-                            <Button x:Name="SortButton" Style="{StaticResource PillButtonStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                                    Click="OnSortButtonClick">
+                        <!-- 固定页头占位；按钮与左侧筛选钮同材质，菜单留 6 DIP 间距悬浮展开并覆盖结果区。 -->
+                        <Grid x:Name="SortAnchor" Width="144" Height="{StaticResource PillHeight}">
+                            <Button x:Name="SortButton" Style="{StaticResource SoftButtonStyle}" Height="{StaticResource PillHeight}" Padding="12,0,11,0"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" CornerRadius="18"
+                                    UseSystemFocusVisuals="True" Click="OnSortButtonClick">
                                 <Grid ColumnSpacing="6">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto"/>
@@ -51,34 +64,19 @@
                                     <themes:LineIcon Glyph="{StaticResource IconSort}" Width="14" Height="14" StrokeWidth="2"/>
                                     <TextBlock Grid.Column="1" Style="{StaticResource ButtonLabelTextStyle}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                                Text="{x:Bind ViewModel.SortLabel, Mode=OneWay}"/>
-                                    <themes:LineIcon Grid.Column="2" Glyph="{StaticResource IconChevronDown}" Width="12" Height="12" StrokeWidth="2"/>
+                                    <themes:LineIcon x:Name="SortChevron" Grid.Column="2" Glyph="{StaticResource IconChevronDown}" Width="12" Height="12" StrokeWidth="2"/>
                                 </Grid>
                             </Button>
-                            <Popup x:Name="SortPopup" IsLightDismissEnabled="False" LightDismissOverlayMode="Off" Opened="OnSortPopupOpened" Closed="OnSortPopupClosed">
-                                <Grid x:Name="SortSurface" Width="144">
-                                    <Border CornerRadius="{StaticResource PopupCornerRadius}" themes:SoftShadow.Kind="Popup"/>
-                                    <Border Style="{StaticResource PopupSurfaceStyle}">
-                                        <StackPanel>
-                                            <Button x:Name="SortHeader" Style="{StaticResource CardButtonStyle}" Height="{StaticResource PillHeight}" Click="OnSortHeaderClick">
-                                                <Grid ColumnSpacing="6" Padding="11,0">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="Auto"/>
-                                                        <ColumnDefinition Width="*"/>
-                                                        <ColumnDefinition Width="Auto"/>
-                                                    </Grid.ColumnDefinitions>
-                                                    <themes:LineIcon Glyph="{StaticResource IconSort}" Width="14" Height="14" StrokeWidth="2" Foreground="{ThemeResource TextSecondaryBrush}"/>
-                                                    <TextBlock Grid.Column="1" Style="{StaticResource ButtonLabelTextStyle}" Foreground="{ThemeResource TextSecondaryBrush}"
-                                                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Text="{x:Bind ViewModel.SortLabel, Mode=OneWay}"/>
-                                                    <themes:LineIcon Grid.Column="2" Glyph="{StaticResource IconChevronUp}" Width="12" Height="12" StrokeWidth="2"
-                                                                     Foreground="{ThemeResource TextSecondaryBrush}"/>
-                                                </Grid>
-                                            </Button>
-                                            <Border Height="1" Background="{ThemeResource PopupDividerBrush}"/>
-                                            <StackPanel x:Name="SortOptions" Padding="4"/>
-                                        </StackPanel>
+                            <Canvas x:Name="SortPopupCanvas">
+                                <Grid x:Name="SortMenu" Width="144" Canvas.Top="42" Visibility="Collapsed">
+                                    <Border x:Name="SortShadow" CornerRadius="{StaticResource MenuCornerRadius}" IsHitTestVisible="False"
+                                            themes:SoftShadow.Kind="Dropdown"/>
+                                    <Border x:Name="SortSurface" CornerRadius="{StaticResource MenuCornerRadius}" BorderThickness="1"
+                                            BorderBrush="{ThemeResource PopupStrokeBrush}" Background="{ThemeResource DropdownSurfaceBrush}">
+                                        <StackPanel x:Name="SortOptions" Padding="4" Spacing="2"/>
                                     </Border>
                                 </Grid>
-                            </Popup>
+                            </Canvas>
                         </Grid>
                     </StackPanel>
                 </controls:PageHeader.Actions>

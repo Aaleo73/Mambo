@@ -151,13 +151,6 @@
         <Setter Property="Foreground" Value="{ThemeResource DangerBrush}"/>
         <Setter Property="Template" Value="{StaticResource SoftButtonFixedTextTemplate}"/>
     </Style>
-    <!-- 胶囊按钮：排序 -->
-    <Style x:Key="PillButtonStyle" TargetType="Button" BasedOn="{StaticResource SoftButtonStyle}">
-        <Setter Property="Height" Value="{StaticResource PillHeight}"/>
-        <Setter Property="Padding" Value="11,0"/>
-        <Setter Property="CornerRadius" Value="18"/>
-    </Style>
-
     <!-- 无底的文字按钮 -->
     <Style x:Key="SoftSubtleButtonStyle" TargetType="Button">
         <Setter Property="Height" Value="{StaticResource ControlHeight}"/>
