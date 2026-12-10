@@ -287,8 +287,8 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
         var resources = Application.Current.Resources;
         var style = XamlResources.Style(resources, "PopupItemButtonStyle");
         var glyph = (string)resources["IconCheck"];
-        var regularFont = (FontFamily)resources["MiSansRegularFontFamily"];
-        var mediumFont = (FontFamily)resources["MiSansMediumFontFamily"];
+        var regularFont = XamlResources.FontFamily(resources, "MiSansRegularFontFamily");
+        var mediumFont = XamlResources.FontFamily(resources, "MiSansMediumFontFamily");
         foreach (var option in ViewModel.Sorts)
         {
             // 没选中的项也保留勾的位置，文字才能对齐。

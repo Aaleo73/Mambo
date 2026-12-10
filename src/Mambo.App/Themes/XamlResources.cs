@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using WinRT;
 
 namespace Mambo.App.Themes;
@@ -9,5 +10,8 @@ internal static class XamlResources
 {
     public static Style Style(ResourceDictionary resources, string key) => resources[key].As<Style>();
     public static DataTemplate Template(ResourceDictionary resources, string key) => resources[key].As<DataTemplate>();
+    public static FontFamily FontFamily(ResourceDictionary resources, string key) => resources[key].As<FontFamily>();
+    public static Brush Brush(ResourceDictionary resources, string key) => resources[key].As<Brush>();
+    public static SolidColorBrush SolidColorBrush(ResourceDictionary resources, string key) => resources[key].As<SolidColorBrush>();
     public static Border Border(DataTemplate template) => template.LoadContent().As<Border>();
 }

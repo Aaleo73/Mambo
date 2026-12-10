@@ -137,6 +137,14 @@
 - **资料库筛选轻量化与计数精简**：在筛选图标钮右上角加 5.5px 激活指示点及数量提示；撤除筛选面板分组间的硬横线、芯片未选描边以及会引起列表跳动的「正在加载筛选项…」「正在筛选…」转圈提示行（筛选在后台静默应用、新结果就绪后再替换），标签上对齐首行芯片；页头数量在未返回总数时直接显示 `xx 项` 而不再显示 `已加载 xx 项`。
 - **搜索页上下文补齐**：`SearchViewModel` 暴露 `QueryTag`，`SearchPage` 改为与资料库/最近播放一致的固定页头 + 滚动网格布局，页头展示当前搜索词，各媒体库分组旁展示灰色等宽计数并预留首行卡片悬停上浮空间。
 
+## 阶段 5：去除白底胶囊块、设置/弹窗收尾与 Native AOT 全量验证
+
+2026-12-11，完成全站最后一批视觉收口、三主题核对与 Release Native AOT 实机验证：
+
+- **去除浅色白底胶囊块**：将浅色主题的 `SegmentThumbBrush` 由纯白实底（`#FFFFFFFF` + 描边）改为无边框中性轻雾底（`#1A000000`），轨道收轻至 `#08000000`，深色主题同步去掉滑块描边；设置页分段选择与播放页选集栏的网格/列表切换同步消除生硬白底块，与侧栏选中和筛选芯片保持同一套中性轻透材质。
+- **设置页、弹窗与高对比度补全**：`SettingsPage` 改为顶部固定 `PageHeader`，外框与分区线统一收轻为 `RuleBrush`；`DialogHost` 与 `ToastHost` 的 `PopupCornerRadius` 由 18 收敛至 14；`PosterCard` 右上角评分胶囊补齐 `PosterRatingBackgroundBrush` / `BorderBrush` / `ForegroundBrush` 三主题令牌，高对比度下完全跟随系统色。
+- **Native AOT 运行期资源强转修复**：在 Release Native AOT 实机冒烟中捕获 CsWinRT 下对 `ResourceDictionary` 直接强转 WinRT 引用类型（`FontFamily`、`Brush`、`SolidColorBrush`）会抛 `InvalidCastException` 的问题；在 `XamlResources` 补齐 `FontFamily`、`Brush`、`SolidColorBrush` 的 `.As<T>()` 入口并修复 `AnchoredChoice`、`LibraryPage`、`PlayerOverlay` 与诊断代码中的全部 5 处调用。修复后 Release Native AOT 发布编译 0 裁剪告警，799 项单元测试与全部 10 项 Native AOT 界面/播放专项冒烟全部通过。
+
 ## 限制
 
 - 第一批的取值是按 Salt Player「歌曲」页的观感定的，第二批参照了连拍截图，都不是逐项量出来的。

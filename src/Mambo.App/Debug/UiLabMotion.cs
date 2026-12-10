@@ -509,6 +509,81 @@ internal static partial class UiLabSmoke
         }
     }
 
+    private static async Task RunStage5AuditOnlyAsync(MainWindow window, string reportPath, CancellationToken token)
+    {
+        var report = new MotionReport();
+        var path = Path.GetFullPath(reportPath);
+        var directory = Path.GetDirectoryName(path)!;
+        try
+        {
+            await WaitAsync(() => window.Shell.IsLoaded && window.Shell.ActualWidth > 0, token);
+            var services = window.Services;
+            var settings = services.GetRequiredService<ISettingsService>();
+            var navigation = services.GetRequiredService<Navigator>();
+            var dialogs = services.GetRequiredService<DialogService>();
+            var toasts = services.GetRequiredService<ToastService>();
+            var playback = services.GetRequiredService<IPlaybackService>();
+
+            await settings.UpdateAsync(value => value with { ThemeMode = SettingsThemeMode.Light, EpisodePanelCollapsed = false, UseEpisodeGrid = true }, token);
+            await MotionUntilAsync(() => window.Shell.ActualTheme == ElementTheme.Light, token);
+            navigation.Navigate(Route.Settings);
+            await window.Shell.PageHost.PendingTransition.WaitAsync(token);
+            await MotionUntilAsync(() => window.Shell.PageHost.CurrentPage is SettingsPage, token);
+            await Task.Delay(260, token);
+            var settingsPage = window.Shell.PageHost.CurrentPage.As<SettingsPage>();
+            var thumbBrush = XamlResources.SolidColorBrush(Application.Current.Resources, "SegmentThumbBrush");
+            MotionCheck(report, "LightSegmentThumbIsSoftNeutralNotSolidWhite", thumbBrush.Color != Windows.UI.Color.FromArgb(255, 255, 255, 255));
+            MotionCheck(report, "PopupCornerRadiusRefinedTo14", ((CornerRadius)Application.Current.Resources["PopupCornerRadius"]).TopLeft == 14);
+            await ShotAsync(window, directory, "stage5-settings-light", new UiLabReport(), token);
+
+            // 弹窗与通知浅色预览
+            var confirmTask = dialogs.ConfirmAsync(new ConfirmRequest("断开当前服务器？", "断开后可随时重新登录其他 Emby 服务器。", "断开连接", danger: true));
+            toasts.Show(ToastKind.Info, "设置已保存", "知道了");
+            var dialogHost = window.Shell.FindName("Dialogs").As<DialogHost>();
+            await dialogHost.PendingTransition.WaitAsync(token);
+            await Task.Delay(220, token);
+            await ShotAsync(window, directory, "stage5-dialog-toast-light", new UiLabReport(), token);
+            InvokeMotionButton(dialogHost.FindName("CancelButton").As<Button>());
+            await confirmTask.WaitAsync(token);
+            foreach (var item in toasts.Items.ToArray()) toasts.Dismiss(item);
+
+            // 设置页深色预览
+            await settings.UpdateAsync(value => value with { ThemeMode = SettingsThemeMode.Dark }, token);
+            await MotionUntilAsync(() => settingsPage.ActualTheme == ElementTheme.Dark, token);
+            await Task.Delay(260, token);
+            await ShotAsync(window, directory, "stage5-settings-dark", new UiLabReport(), token);
+
+            // 播放页浅色选集切格（验证无白底胶囊块）
+            await settings.UpdateAsync(value => value with { ThemeMode = SettingsThemeMode.Light }, token);
+            await MotionUntilAsync(() => window.Shell.ActualTheme == ElementTheme.Light, token);
+            var session = await playback.PlayAsync(new PlayRequest("demo-series-001"), token);
+            await MotionUntilAsync(() => !window.Shell.IsTransitioning && window.Shell.ActivePlayer is { IsLoaded: true } active &&
+                ReferenceEquals(active.Session, session) && active.ViewModel.CanControl, token);
+            var player = window.Shell.ActivePlayer!;
+            if (!session.Snapshot.IsPaused) await session.TogglePauseAsync(token);
+            await MotionUntilAsync(() => player.ViewModel.IsPaused, token);
+            player.ShowControlsForSmoke();
+            await Task.Delay(260, token);
+            await ShotAsync(window, directory, "stage5-player-light-segment", new UiLabReport(), token);
+            await session.CloseAsync(cancellationToken: token);
+            await MotionUntilAsync(() => playback.Current is null && window.Shell.ActivePlayer is null && !window.Shell.IsTransitioning, token);
+
+            report.Passed = report.Checks.Values.All(value => value);
+            report.Stage = "Completed";
+        }
+        catch (Exception error)
+        {
+            report.FailureKind = error.GetType().Name;
+        }
+        finally
+        {
+            Directory.CreateDirectory(directory);
+            await File.WriteAllTextAsync(path, JsonSerializer.Serialize(report, UiLabJsonContext.Default.MotionReport), CancellationToken.None);
+            await window.CloseForSmokeAsync();
+            window.Close();
+        }
+    }
+
     private static double ReadSwitchKnobX(ToggleSwitch toggle)
     {
         var area = FindDescendant<FrameworkElement>(toggle, "SwitchAreaGrid");

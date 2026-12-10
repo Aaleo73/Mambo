@@ -5,11 +5,11 @@
     xmlns:controls="using:Mambo.App.Views.Controls"
     xmlns:themes="using:Mambo.App.Themes">
     <UserControl.Resources>
-        <!-- 分区：左栏 220 放分区名，中栏是表单、到 700 封顶，多出的宽度留在右边；分区之间一条细线 -->
+        <!-- 分区：左栏 220 放分区名，中栏是表单、到 700 封顶，多出的宽度留在右边；分区之间轻细线 -->
         <Style x:Key="SectionStyle" TargetType="Grid">
             <Setter Property="Padding" Value="0,24"/>
             <Setter Property="ColumnSpacing" Value="20"/>
-            <Setter Property="BorderBrush" Value="{ThemeResource DividerBrush}"/>
+            <Setter Property="BorderBrush" Value="{ThemeResource RuleBrush}"/>
             <Setter Property="BorderThickness" Value="0,0,0,1"/>
         </Style>
         <!-- 表单的一行：左 112 放名称，右边放控件；所有行的控件从同一条竖线开始 -->
@@ -33,12 +33,16 @@
             <Setter Property="Width" Value="84"/>
         </Style>
     </UserControl.Resources>
-    <!-- 设置页整页滚动，滚动条不显示 -->
-    <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Hidden" HorizontalScrollMode="Disabled">
-        <StackPanel Padding="{StaticResource PagePadding}">
-            <controls:PageHeader Title="设置"/>
-
-            <Border BorderBrush="{ThemeResource RuleStrongBrush}" BorderThickness="0,1,0,1">
+    <!-- 与资料库、最近播放、搜索页统一：页头固定，下方表单滚动 -->
+    <Grid Padding="0,20,0,32">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+        <controls:PageHeader Margin="24,0" Title="设置"/>
+        <ScrollViewer x:Name="Scroller" Grid.Row="1" VerticalScrollBarVisibility="Hidden" HorizontalScrollMode="Disabled">
+            <StackPanel Padding="24,0">
+                <Border BorderBrush="{ThemeResource RuleBrush}" BorderThickness="0,1,0,0">
                 <StackPanel>
                     <!-- 服务器 -->
                     <Grid Style="{StaticResource SectionStyle}">
@@ -271,7 +275,8 @@
                         </StackPanel>
                     </Grid>
                 </StackPanel>
-            </Border>
-        </StackPanel>
-    </ScrollViewer>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
 </UserControl>

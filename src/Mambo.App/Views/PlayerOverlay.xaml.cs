@@ -1360,7 +1360,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         VolumePopup.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
         if (open)
         {
-            MuteButton.Background = (Brush)Application.Current.Resources["PlayerHoverBrush"];
+            MuteButton.Background = XamlResources.Brush(Application.Current.Resources, "PlayerHoverBrush");
             PositionVolumePopup();
             if (!wasOpen) AnimateVolumeCard(CanAnimate);
         }

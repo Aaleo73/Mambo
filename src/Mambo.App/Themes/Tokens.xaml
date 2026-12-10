@@ -73,10 +73,13 @@
             <SolidColorBrush x:Key="RuleStrongBrush" Color="#26000000"/>
             <SolidColorBrush x:Key="PersonStrokeBrush" Color="#0F000000"/>
             <SolidColorBrush x:Key="RailArrowFillBrush" Color="#A6FFFFFF"/>
-            <SolidColorBrush x:Key="SegmentTrackBrush" Color="#0F000000"/>
-            <SolidColorBrush x:Key="SegmentThumbBrush" Color="#FFFFFFFF"/>
-            <SolidColorBrush x:Key="SegmentThumbStrokeBrush" Color="#14000000"/>
+            <SolidColorBrush x:Key="SegmentTrackBrush" Color="#08000000"/>
+            <SolidColorBrush x:Key="SegmentThumbBrush" Color="#1A000000"/>
+            <SolidColorBrush x:Key="SegmentThumbStrokeBrush" Color="Transparent"/>
             <SolidColorBrush x:Key="SegmentSelectedTextBrush" Color="#E6181818"/>
+            <SolidColorBrush x:Key="PosterRatingBackgroundBrush" Color="#7A0C0E12"/>
+            <SolidColorBrush x:Key="PosterRatingBorderBrush" Color="Transparent"/>
+            <SolidColorBrush x:Key="PosterRatingForegroundBrush" Color="#FFFFFFFF"/>
             <SolidColorBrush x:Key="PopupItemHoverBrush" Color="#0F000000"/>
             <SolidColorBrush x:Key="PopupItemPressedBrush" Color="#1A000000"/>
             <SolidColorBrush x:Key="PopupDividerBrush" Color="#14000000"/>
@@ -294,10 +297,13 @@
             <SolidColorBrush x:Key="RuleStrongBrush" Color="#26FFFFFF"/>
             <SolidColorBrush x:Key="PersonStrokeBrush" Color="#14FFFFFF"/>
             <SolidColorBrush x:Key="RailArrowFillBrush" Color="#66000000"/>
-            <SolidColorBrush x:Key="SegmentTrackBrush" Color="#14FFFFFF"/>
-            <SolidColorBrush x:Key="SegmentThumbBrush" Color="#2EFFFFFF"/>
-            <SolidColorBrush x:Key="SegmentThumbStrokeBrush" Color="#14FFFFFF"/>
+            <SolidColorBrush x:Key="SegmentTrackBrush" Color="#0DFFFFFF"/>
+            <SolidColorBrush x:Key="SegmentThumbBrush" Color="#26FFFFFF"/>
+            <SolidColorBrush x:Key="SegmentThumbStrokeBrush" Color="Transparent"/>
             <SolidColorBrush x:Key="SegmentSelectedTextBrush" Color="#EBFFFFFF"/>
+            <SolidColorBrush x:Key="PosterRatingBackgroundBrush" Color="#7A0C0E12"/>
+            <SolidColorBrush x:Key="PosterRatingBorderBrush" Color="Transparent"/>
+            <SolidColorBrush x:Key="PosterRatingForegroundBrush" Color="#FFFFFFFF"/>
             <SolidColorBrush x:Key="PopupItemHoverBrush" Color="#17FFFFFF"/>
             <SolidColorBrush x:Key="PopupItemPressedBrush" Color="#24FFFFFF"/>
             <SolidColorBrush x:Key="PopupDividerBrush" Color="#1AFFFFFF"/>
@@ -520,6 +526,9 @@
             <SolidColorBrush x:Key="SegmentThumbBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
             <SolidColorBrush x:Key="SegmentThumbStrokeBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
             <SolidColorBrush x:Key="SegmentSelectedTextBrush" Color="{ThemeResource SystemColorHighlightTextColor}"/>
+            <SolidColorBrush x:Key="PosterRatingBackgroundBrush" Color="{ThemeResource SystemColorWindowColor}"/>
+            <SolidColorBrush x:Key="PosterRatingBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+            <SolidColorBrush x:Key="PosterRatingForegroundBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
             <SolidColorBrush x:Key="PopupItemHoverBrush" Color="{ThemeResource SystemColorWindowColor}"/>
             <SolidColorBrush x:Key="PopupItemPressedBrush" Color="{ThemeResource SystemColorWindowColor}"/>
             <SolidColorBrush x:Key="PopupDividerBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
@@ -693,7 +702,7 @@
     <CornerRadius x:Key="CornerRadiusPill">999</CornerRadius>
     <CornerRadius x:Key="SoftControlCornerRadius">12</CornerRadius>
     <CornerRadius x:Key="ItemCornerRadius">8</CornerRadius>
-    <CornerRadius x:Key="PopupCornerRadius">18</CornerRadius>
+    <CornerRadius x:Key="PopupCornerRadius">14</CornerRadius>
     <CornerRadius x:Key="MenuCornerRadius">10</CornerRadius>
     <CornerRadius x:Key="MenuItemCornerRadius">6</CornerRadius>
     <CornerRadius x:Key="SegmentThumbCornerRadius">9</CornerRadius>

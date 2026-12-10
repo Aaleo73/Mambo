@@ -97,8 +97,8 @@ public sealed partial class AnchoredChoice : UserControl, IMotionParticipant, ID
         ChoiceLabel.Text = Label;
         AutomationProperties.SetName(ChoiceTrigger, string.IsNullOrEmpty(AccessibleLabel) ? Label : $"{AccessibleLabel}：{Label}");
         var resources = Application.Current.Resources;
-        var regularFont = (FontFamily)resources["MiSansRegularFontFamily"];
-        var mediumFont = (FontFamily)resources["MiSansMediumFontFamily"];
+        var regularFont = XamlResources.FontFamily(resources, "MiSansRegularFontFamily");
+        var mediumFont = XamlResources.FontFamily(resources, "MiSansMediumFontFamily");
         foreach (var (button, check, text, option) in optionButtons)
         {
             var selected = string.Equals(option, Label, StringComparison.OrdinalIgnoreCase);

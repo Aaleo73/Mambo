@@ -61,7 +61,7 @@ public sealed partial class PlayerOverlay
         openMenuButton = button;
         openMenuContent = content;
         restoreMenuButtonFocus = button.FocusState == FocusState.Keyboard;
-        button.Background = (Brush)Application.Current.Resources["PlayerHoverBrush"];
+        button.Background = XamlResources.Brush(Application.Current.Resources, "PlayerHoverBrush");
         if (XamlRoot?.Content is UIElement root)
         {
             menuEventRoot = root;
