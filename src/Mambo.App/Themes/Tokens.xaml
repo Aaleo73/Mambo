@@ -170,44 +170,59 @@
             <SolidColorBrush x:Key="ScrollBarButtonBackgroundPressed" Color="Transparent"/>
             <SolidColorBrush x:Key="WindowBackgroundBrush" Color="Transparent"/>
             <SolidColorBrush x:Key="WindowOpaqueFallbackBrush" Color="#FFF3F6FA"/>
-            <!-- 播放层：常规主题使用深色，高对比度另行映射系统颜色。浮层一律是不透明深灰实底、没有描边 -->
+            <!-- 播放层：画面内控制层保持轻盈无框暗透，外壳与选集栏随浅色/深色主题自然融入窗口亚克力 -->
             <SolidColorBrush x:Key="PlayerCanvasBrush" Color="#FF000000"/>
             <SolidColorBrush x:Key="PlayerTextPrimaryBrush" Color="#F5FFFFFF"/>
-            <SolidColorBrush x:Key="PlayerTextSecondaryBrush" Color="#B8FFFFFF"/>
-            <SolidColorBrush x:Key="PlayerTextTertiaryBrush" Color="#80FFFFFF"/>
-            <SolidColorBrush x:Key="PlayerPanelBrush" Color="#FF1C1D21"/>
-            <SolidColorBrush x:Key="PlayerPanelStrokeBrush" Color="Transparent"/>
-            <SolidColorBrush x:Key="PlayerMenuStrokeBrush" Color="#1AFFFFFF"/>
-            <SolidColorBrush x:Key="PlayerElevatedSurfaceBrush" Color="#FF26282E"/>
-            <SolidColorBrush x:Key="PlayerElevatedStrokeBrush" Color="#24FFFFFF"/>
-            <SolidColorBrush x:Key="PlayerMenuSelectedBrush" Color="#26FFFFFF"/>
-            <SolidColorBrush x:Key="PlayerHoverBrush" Color="#26FFFFFF"/>
-            <SolidColorBrush x:Key="PlayerPressedBrush" Color="#0FFFFFFF"/>
-            <SolidColorBrush x:Key="PlayerTrackBrush" Color="#33FFFFFF"/>
-            <SolidColorBrush x:Key="PlayerBufferBrush" Color="#70FFFFFF"/>
-            <SolidColorBrush x:Key="PlayerFillBrush" Color="#FFFFFFFF"/>
-            <SolidColorBrush x:Key="PlayerPillBrush" Color="#FF1C1D21"/>
-            <SolidColorBrush x:Key="PlayerFailureBrush" Color="#FF1C1D21"/>
-            <SolidColorBrush x:Key="PlayerSeekGlowBrush" Color="#26FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerTextSecondaryBrush" Color="#B0FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerTextTertiaryBrush" Color="#70FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerPanelBrush" Color="#EB181A1F"/>
+            <SolidColorBrush x:Key="PlayerPanelStrokeBrush" Color="#12FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerMenuStrokeBrush" Color="#14FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerElevatedSurfaceBrush" Color="#FF24272E"/>
+            <SolidColorBrush x:Key="PlayerElevatedStrokeBrush" Color="#1AFFFFFF"/>
+            <SolidColorBrush x:Key="PlayerModePillBrush" Color="#17FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerModePillStrokeBrush" Color="Transparent"/>
+            <SolidColorBrush x:Key="PlayerHairlineBrush" Color="#24FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerMenuSelectedBrush" Color="#1FFFFFFF"/>
+            <SolidColorBrush x:Key="PlayerHoverBrush" Color="#24FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerPressedBrush" Color="#14FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerTrackBrush" Color="#38FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerBufferBrush" Color="#66FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerFillBrush" Color="#F5FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerPillBrush" Color="#E616181D"/>
+            <SolidColorBrush x:Key="PlayerFailureBrush" Color="#EB181A1F"/>
+            <SolidColorBrush x:Key="PlayerSeekGlowBrush" Color="#2EFFFFFF"/>
             <LinearGradientBrush x:Key="PlayerScrimBottomBrush" StartPoint="0,1" EndPoint="0,0">
-                <GradientStop Color="#E6000000" Offset="0"/>
-                <GradientStop Color="#73000000" Offset="0.5"/>
+                <GradientStop Color="#B3000000" Offset="0"/>
+                <GradientStop Color="#6E000000" Offset="0.34"/>
+                <GradientStop Color="#24000000" Offset="0.72"/>
                 <GradientStop Color="#00000000" Offset="1"/>
             </LinearGradientBrush>
             <LinearGradientBrush x:Key="PlayerScrimTopBrush" StartPoint="0,0" EndPoint="0,1">
-                <GradientStop Color="#9E000000" Offset="0"/>
+                <GradientStop Color="#7A000000" Offset="0"/>
+                <GradientStop Color="#24000000" Offset="0.5"/>
                 <GradientStop Color="#00000000" Offset="1"/>
             </LinearGradientBrush>
-            <SolidColorBrush x:Key="PlayerButtonForegroundBrush" Color="#F5FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerButtonForegroundBrush" Color="#F2FFFFFF"/>
             <SolidColorBrush x:Key="PlayerButtonBackgroundBrush" Color="#00000000"/>
+            <SolidColorBrush x:Key="PlayerTransportPlayBackgroundBrush" Color="#26FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerTransportPlayHoverBrush" Color="#3DFFFFFF"/>
+            <SolidColorBrush x:Key="PlayerTransportPlayPressedBrush" Color="#1AFFFFFF"/>
             <SolidColorBrush x:Key="PlayerPlayBackgroundBrush" Color="#FFFFFFFF"/>
-            <SolidColorBrush x:Key="PlayerPlayForegroundBrush" Color="#FF0B0B0D"/>
-            <SolidColorBrush x:Key="PlayerPlayHoverBrush" Color="#FFE4E6EA"/>
-            <SolidColorBrush x:Key="PlayerPlayPressedBrush" Color="#FFD3D6DB"/>
-            <SolidColorBrush x:Key="PlayerBigPlayBackgroundBrush" Color="#73000000"/>
-            <SolidColorBrush x:Key="PlayerBigPlayStrokeBrush" Color="#40FFFFFF"/>
-            <SolidColorBrush x:Key="PlayerEpisodeHoverBrush" Color="#0A000000"/>
-            <SolidColorBrush x:Key="PlayerEpisodeCurrentBrush" Color="#1F000000"/>
+            <SolidColorBrush x:Key="PlayerPlayForegroundBrush" Color="#FF121317"/>
+            <SolidColorBrush x:Key="PlayerPlayHoverBrush" Color="#FFE8EAEE"/>
+            <SolidColorBrush x:Key="PlayerPlayPressedBrush" Color="#FFD6D8DD"/>
+            <SolidColorBrush x:Key="PlayerBigPlayBackgroundBrush" Color="#6B000000"/>
+            <SolidColorBrush x:Key="PlayerBigPlayHoverBrush" Color="#8C000000"/>
+            <SolidColorBrush x:Key="PlayerBigPlayPressedBrush" Color="#A6000000"/>
+            <SolidColorBrush x:Key="PlayerBigPlayStrokeBrush" Color="#22FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerBigPlayForegroundBrush" Color="#F5FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerEpisodeTileBrush" Color="#0A000000"/>
+            <SolidColorBrush x:Key="PlayerEpisodeTileStrokeBrush" Color="Transparent"/>
+            <SolidColorBrush x:Key="PlayerEpisodeHoverBrush" Color="#14000000"/>
+            <SolidColorBrush x:Key="PlayerEpisodeCurrentBrush" Color="#FF202124"/>
+            <SolidColorBrush x:Key="PlayerEpisodeCurrentListBrush" Color="#14000000"/>
+            <SolidColorBrush x:Key="PlayerEpisodeCurrentForegroundBrush" Color="#FFFFFFFF"/>
             <SolidColorBrush x:Key="PlayerEpisodeSelectedStrokeBrush" Color="Transparent"/>
         </ResourceDictionary>
         <ResourceDictionary x:Key="Default">
@@ -376,44 +391,59 @@
             <SolidColorBrush x:Key="ScrollBarButtonBackgroundPressed" Color="Transparent"/>
             <SolidColorBrush x:Key="WindowBackgroundBrush" Color="Transparent"/>
             <SolidColorBrush x:Key="WindowOpaqueFallbackBrush" Color="#FF1E2024"/>
-            <!-- 播放层：常规主题使用深色，高对比度另行映射系统颜色。浮层一律是不透明深灰实底、没有描边 -->
+            <!-- 播放层：画面内控制层保持轻盈无框暗透，外壳与选集栏随浅色/深色主题自然融入窗口亚克力 -->
             <SolidColorBrush x:Key="PlayerCanvasBrush" Color="#FF000000"/>
             <SolidColorBrush x:Key="PlayerTextPrimaryBrush" Color="#F5FFFFFF"/>
-            <SolidColorBrush x:Key="PlayerTextSecondaryBrush" Color="#B8FFFFFF"/>
-            <SolidColorBrush x:Key="PlayerTextTertiaryBrush" Color="#80FFFFFF"/>
-            <SolidColorBrush x:Key="PlayerPanelBrush" Color="#FF1C1D21"/>
-            <SolidColorBrush x:Key="PlayerPanelStrokeBrush" Color="Transparent"/>
-            <SolidColorBrush x:Key="PlayerMenuStrokeBrush" Color="#1AFFFFFF"/>
-            <SolidColorBrush x:Key="PlayerElevatedSurfaceBrush" Color="#FF26282E"/>
-            <SolidColorBrush x:Key="PlayerElevatedStrokeBrush" Color="#24FFFFFF"/>
-            <SolidColorBrush x:Key="PlayerMenuSelectedBrush" Color="#26FFFFFF"/>
-            <SolidColorBrush x:Key="PlayerHoverBrush" Color="#26FFFFFF"/>
-            <SolidColorBrush x:Key="PlayerPressedBrush" Color="#0FFFFFFF"/>
-            <SolidColorBrush x:Key="PlayerTrackBrush" Color="#33FFFFFF"/>
-            <SolidColorBrush x:Key="PlayerBufferBrush" Color="#70FFFFFF"/>
-            <SolidColorBrush x:Key="PlayerFillBrush" Color="#FFFFFFFF"/>
-            <SolidColorBrush x:Key="PlayerPillBrush" Color="#FF1C1D21"/>
-            <SolidColorBrush x:Key="PlayerFailureBrush" Color="#FF1C1D21"/>
-            <SolidColorBrush x:Key="PlayerSeekGlowBrush" Color="#26FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerTextSecondaryBrush" Color="#B0FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerTextTertiaryBrush" Color="#70FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerPanelBrush" Color="#EB181A1F"/>
+            <SolidColorBrush x:Key="PlayerPanelStrokeBrush" Color="#12FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerMenuStrokeBrush" Color="#14FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerElevatedSurfaceBrush" Color="#FF24272E"/>
+            <SolidColorBrush x:Key="PlayerElevatedStrokeBrush" Color="#1AFFFFFF"/>
+            <SolidColorBrush x:Key="PlayerModePillBrush" Color="#17FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerModePillStrokeBrush" Color="Transparent"/>
+            <SolidColorBrush x:Key="PlayerHairlineBrush" Color="#24FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerMenuSelectedBrush" Color="#1FFFFFFF"/>
+            <SolidColorBrush x:Key="PlayerHoverBrush" Color="#24FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerPressedBrush" Color="#14FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerTrackBrush" Color="#38FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerBufferBrush" Color="#66FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerFillBrush" Color="#F5FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerPillBrush" Color="#E616181D"/>
+            <SolidColorBrush x:Key="PlayerFailureBrush" Color="#EB181A1F"/>
+            <SolidColorBrush x:Key="PlayerSeekGlowBrush" Color="#2EFFFFFF"/>
             <LinearGradientBrush x:Key="PlayerScrimBottomBrush" StartPoint="0,1" EndPoint="0,0">
-                <GradientStop Color="#E6000000" Offset="0"/>
-                <GradientStop Color="#73000000" Offset="0.5"/>
+                <GradientStop Color="#B3000000" Offset="0"/>
+                <GradientStop Color="#6E000000" Offset="0.34"/>
+                <GradientStop Color="#24000000" Offset="0.72"/>
                 <GradientStop Color="#00000000" Offset="1"/>
             </LinearGradientBrush>
             <LinearGradientBrush x:Key="PlayerScrimTopBrush" StartPoint="0,0" EndPoint="0,1">
-                <GradientStop Color="#9E000000" Offset="0"/>
+                <GradientStop Color="#7A000000" Offset="0"/>
+                <GradientStop Color="#24000000" Offset="0.5"/>
                 <GradientStop Color="#00000000" Offset="1"/>
             </LinearGradientBrush>
-            <SolidColorBrush x:Key="PlayerButtonForegroundBrush" Color="#F5FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerButtonForegroundBrush" Color="#F2FFFFFF"/>
             <SolidColorBrush x:Key="PlayerButtonBackgroundBrush" Color="#00000000"/>
+            <SolidColorBrush x:Key="PlayerTransportPlayBackgroundBrush" Color="#26FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerTransportPlayHoverBrush" Color="#3DFFFFFF"/>
+            <SolidColorBrush x:Key="PlayerTransportPlayPressedBrush" Color="#1AFFFFFF"/>
             <SolidColorBrush x:Key="PlayerPlayBackgroundBrush" Color="#FFFFFFFF"/>
-            <SolidColorBrush x:Key="PlayerPlayForegroundBrush" Color="#FF0B0B0D"/>
-            <SolidColorBrush x:Key="PlayerPlayHoverBrush" Color="#FFE4E6EA"/>
-            <SolidColorBrush x:Key="PlayerPlayPressedBrush" Color="#FFD3D6DB"/>
-            <SolidColorBrush x:Key="PlayerBigPlayBackgroundBrush" Color="#73000000"/>
-            <SolidColorBrush x:Key="PlayerBigPlayStrokeBrush" Color="#40FFFFFF"/>
-            <SolidColorBrush x:Key="PlayerEpisodeHoverBrush" Color="#0AFFFFFF"/>
-            <SolidColorBrush x:Key="PlayerEpisodeCurrentBrush" Color="#1FFFFFFF"/>
+            <SolidColorBrush x:Key="PlayerPlayForegroundBrush" Color="#FF121317"/>
+            <SolidColorBrush x:Key="PlayerPlayHoverBrush" Color="#FFE8EAEE"/>
+            <SolidColorBrush x:Key="PlayerPlayPressedBrush" Color="#FFD6D8DD"/>
+            <SolidColorBrush x:Key="PlayerBigPlayBackgroundBrush" Color="#6B000000"/>
+            <SolidColorBrush x:Key="PlayerBigPlayHoverBrush" Color="#8C000000"/>
+            <SolidColorBrush x:Key="PlayerBigPlayPressedBrush" Color="#A6000000"/>
+            <SolidColorBrush x:Key="PlayerBigPlayStrokeBrush" Color="#22FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerBigPlayForegroundBrush" Color="#F5FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerEpisodeTileBrush" Color="#0DFFFFFF"/>
+            <SolidColorBrush x:Key="PlayerEpisodeTileStrokeBrush" Color="Transparent"/>
+            <SolidColorBrush x:Key="PlayerEpisodeHoverBrush" Color="#1AFFFFFF"/>
+            <SolidColorBrush x:Key="PlayerEpisodeCurrentBrush" Color="#FFF2F2F2"/>
+            <SolidColorBrush x:Key="PlayerEpisodeCurrentListBrush" Color="#1CFFFFFF"/>
+            <SolidColorBrush x:Key="PlayerEpisodeCurrentForegroundBrush" Color="#FF181A1F"/>
             <SolidColorBrush x:Key="PlayerEpisodeSelectedStrokeBrush" Color="Transparent"/>
         </ResourceDictionary>
         <!-- P6：所有对比度主题使用用户选择的系统颜色，不退回品牌色或亚克力。 -->
@@ -510,6 +540,9 @@
             <SolidColorBrush x:Key="PlayerMenuStrokeBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
             <SolidColorBrush x:Key="PlayerElevatedSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}"/>
             <SolidColorBrush x:Key="PlayerElevatedStrokeBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+            <SolidColorBrush x:Key="PlayerModePillBrush" Color="{ThemeResource SystemColorButtonFaceColor}"/>
+            <SolidColorBrush x:Key="PlayerModePillStrokeBrush" Color="{ThemeResource SystemColorButtonTextColor}"/>
+            <SolidColorBrush x:Key="PlayerHairlineBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
             <SolidColorBrush x:Key="PlayerHoverBrush" Color="{ThemeResource SystemColorButtonFaceColor}"/>
             <SolidColorBrush x:Key="PlayerPressedBrush" Color="{ThemeResource SystemColorButtonFaceColor}"/>
             <SolidColorBrush x:Key="PlayerTrackBrush" Color="{ThemeResource SystemColorGrayTextColor}"/>
@@ -522,14 +555,24 @@
             <SolidColorBrush x:Key="PlayerScrimTopBrush" Color="{ThemeResource SystemColorWindowColor}"/>
             <SolidColorBrush x:Key="PlayerButtonForegroundBrush" Color="{ThemeResource SystemColorButtonTextColor}"/>
             <SolidColorBrush x:Key="PlayerButtonBackgroundBrush" Color="{ThemeResource SystemColorButtonFaceColor}"/>
+            <SolidColorBrush x:Key="PlayerTransportPlayBackgroundBrush" Color="{ThemeResource SystemColorButtonFaceColor}"/>
+            <SolidColorBrush x:Key="PlayerTransportPlayHoverBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
+            <SolidColorBrush x:Key="PlayerTransportPlayPressedBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
             <SolidColorBrush x:Key="PlayerPlayBackgroundBrush" Color="{ThemeResource SystemColorButtonFaceColor}"/>
             <SolidColorBrush x:Key="PlayerPlayForegroundBrush" Color="{ThemeResource SystemColorButtonTextColor}"/>
             <SolidColorBrush x:Key="PlayerPlayHoverBrush" Color="{ThemeResource SystemColorButtonFaceColor}"/>
             <SolidColorBrush x:Key="PlayerPlayPressedBrush" Color="{ThemeResource SystemColorButtonFaceColor}"/>
             <SolidColorBrush x:Key="PlayerBigPlayBackgroundBrush" Color="{ThemeResource SystemColorButtonFaceColor}"/>
+            <SolidColorBrush x:Key="PlayerBigPlayHoverBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
+            <SolidColorBrush x:Key="PlayerBigPlayPressedBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
             <SolidColorBrush x:Key="PlayerBigPlayStrokeBrush" Color="{ThemeResource SystemColorButtonTextColor}"/>
+            <SolidColorBrush x:Key="PlayerBigPlayForegroundBrush" Color="{ThemeResource SystemColorButtonTextColor}"/>
+            <SolidColorBrush x:Key="PlayerEpisodeTileBrush" Color="{ThemeResource SystemColorWindowColor}"/>
+            <SolidColorBrush x:Key="PlayerEpisodeTileStrokeBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
             <SolidColorBrush x:Key="PlayerEpisodeHoverBrush" Color="{ThemeResource SystemColorWindowColor}"/>
-            <SolidColorBrush x:Key="PlayerEpisodeCurrentBrush" Color="{ThemeResource SystemColorWindowColor}"/>
+            <SolidColorBrush x:Key="PlayerEpisodeCurrentBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
+            <SolidColorBrush x:Key="PlayerEpisodeCurrentListBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
+            <SolidColorBrush x:Key="PlayerEpisodeCurrentForegroundBrush" Color="{ThemeResource SystemColorHighlightTextColor}"/>
             <SolidColorBrush x:Key="PlayerEpisodeSelectedStrokeBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
             <SolidColorBrush x:Key="PlayerMenuSelectedBrush" Color="{ThemeResource SystemColorWindowColor}"/>
             <Color x:Key="PopupShadowColor">Transparent</Color>

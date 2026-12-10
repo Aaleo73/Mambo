@@ -93,6 +93,13 @@ public sealed partial class PlayerChoicePanel : UserControl
         SubtitleControls.TextColor = $"#{args.NewColor.R:X2}{args.NewColor.G:X2}{args.NewColor.B:X2}";
     }
 
+    private void OnColorPresetClick(object sender, RoutedEventArgs args)
+    {
+        if (!SubtitleControls.CanEditStyle || sender is not Button { Tag: string hex }) return;
+        SubtitleControls.TextColor = hex;
+        SubtitleControls.FlushPending();
+    }
+
     private void OnSubtitlePropertyChanged(object? sender, PropertyChangedEventArgs args)
     {
         if (args.PropertyName == nameof(SubtitleControlsViewModel.TextColor)) UpdateColor();

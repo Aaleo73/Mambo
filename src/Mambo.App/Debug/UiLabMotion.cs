@@ -278,6 +278,77 @@ internal static partial class UiLabSmoke
         }
     }
 
+    private static async Task RunPlayerRedesignOnlyAsync(MainWindow window, string reportPath, CancellationToken token)
+    {
+        var report = new MotionReport();
+        var path = Path.GetFullPath(reportPath);
+        var directory = Path.GetDirectoryName(path)!;
+        try
+        {
+            await WaitAsync(() => window.Shell.IsLoaded && window.Shell.ActualWidth > 0, token);
+            var services = window.Services;
+            var settings = services.GetRequiredService<ISettingsService>();
+            var playback = services.GetRequiredService<IPlaybackService>();
+            await settings.UpdateAsync(value => value with { ThemeMode = SettingsThemeMode.Light, EpisodePanelCollapsed = false, UseEpisodeGrid = true }, token);
+            await MotionUntilAsync(() => window.Shell.ActualTheme == ElementTheme.Light, token);
+            await AwaitNextRenderingAsync(token);
+
+            var session = await playback.PlayAsync(new PlayRequest("demo-series-001"), token);
+            await MotionUntilAsync(() => !window.Shell.IsTransitioning && window.Shell.ActivePlayer is { IsLoaded: true } active &&
+                ReferenceEquals(active.Session, session) && active.ViewModel.CanControl, token);
+            var player = window.Shell.ActivePlayer!;
+            await AwaitNextRenderingAsync(token);
+            MotionCheck(report, "PlaybackKeepsLightShellTheme", window.Shell.IsPlayerFacing && window.Shell.ActualTheme == ElementTheme.Light);
+
+            if (!session.Snapshot.IsPaused) await session.TogglePauseAsync(token);
+            await MotionUntilAsync(() => player.ViewModel.IsPaused, token);
+            player.ShowControlsForSmoke();
+            await Task.Delay(320, token);
+            await ShotAsync(window, directory, "player-light-grid", new UiLabReport(), token);
+
+            player.SetEpisodeGridForSmoke(false);
+            player.SetVolumePointerInside(popup: false, inside: true);
+            await Task.Delay(260, token);
+            var volumePopup = player.FindName("VolumePopup").As<Border>();
+            MotionCheck(report, "VolumePopupOpensWithList", volumePopup.Visibility == Visibility.Visible && !player.EpisodeGridVisible);
+            await ShotAsync(window, directory, "player-light-list-volume", new UiLabReport(), token);
+            player.SetVolumePointerInside(popup: false, inside: false);
+            await Task.Delay(120, token);
+
+            var subPanel = player.ShowMenuForSmoke(tracks: true);
+            await MotionUntilAsync(() => player.HasOpenMenu && subPanel.SubtitleControls.IsVisible, token);
+            await Task.Delay(260, token);
+            await ShotAsync(window, directory, "player-light-subtitles", new UiLabReport(), token);
+
+            await settings.UpdateAsync(value => value with { ThemeMode = SettingsThemeMode.Dark }, token);
+            await MotionUntilAsync(() => window.Shell.ActualTheme == ElementTheme.Dark, token);
+            player.SetEpisodeGridForSmoke(true);
+            player.ShowBulletChatPanelForSmoke();
+            await Task.Delay(260, token);
+            await ShotAsync(window, directory, "player-dark-bulletchat", new UiLabReport(), token);
+
+            await settings.UpdateAsync(value => value with { ThemeMode = SettingsThemeMode.Light }, token);
+            await session.CloseAsync(cancellationToken: token);
+            await MotionUntilAsync(() => playback.Current is null && window.Shell.ActivePlayer is null && !window.Shell.IsTransitioning, token);
+            await MotionUntilAsync(() => window.Shell.ActualTheme == ElementTheme.Light, token);
+            MotionCheck(report, "PlaybackExitKeepsLightTheme", !window.Shell.IsPlayerFacing && window.Shell.ActualTheme == ElementTheme.Light);
+
+            report.Passed = report.Checks.Values.All(value => value);
+            report.Stage = "Completed";
+        }
+        catch (Exception error)
+        {
+            report.FailureKind = error.GetType().Name;
+        }
+        finally
+        {
+            Directory.CreateDirectory(directory);
+            await File.WriteAllTextAsync(path, JsonSerializer.Serialize(report, UiLabJsonContext.Default.MotionReport), CancellationToken.None);
+            await window.CloseForSmokeAsync();
+            window.Close();
+        }
+    }
+
     private static double ReadSwitchKnobX(ToggleSwitch toggle)
     {
         var area = FindDescendant<FrameworkElement>(toggle, "SwitchAreaGrid");

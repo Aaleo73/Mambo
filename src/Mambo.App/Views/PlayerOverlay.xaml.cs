@@ -108,6 +108,8 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         episodeVisibilityToken = EpisodePanel.RegisterPropertyChangedCallback(VisibilityProperty, OnEpisodePanelVisibilityChanged);
         EpisodeListScroll.Visibility = settings.Current.UseEpisodeGrid ? Visibility.Collapsed : Visibility.Visible;
         EpisodeGridScroll.Visibility = settings.Current.UseEpisodeGrid ? Visibility.Visible : Visibility.Collapsed;
+        ApplyEpisodeLayoutVisuals(settings.Current.UseEpisodeGrid);
+        ElementCompositionPreview.SetIsTranslationEnabled(VolumeCardHost, true);
         clock = DispatcherQueue.CreateTimer();
         clock.Interval = TimeSpan.FromMilliseconds(100);
         clock.Tick += OnClock;
@@ -1128,7 +1130,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
             pingFadeAnimation.Duration = TimeSpan.FromMilliseconds(1200);
             pingFadeAnimation.IterationBehavior = AnimationIterationBehavior.Forever;
             ping.StartAnimation("Opacity", pingFadeAnimation);
-            ping.CenterPoint = new Vector3(20, 20, 0);
+            ping.CenterPoint = new Vector3(22, 22, 0);
             pingAnimation = ping.Compositor.CreateVector3KeyFrameAnimation();
             pingAnimation.InsertKeyFrame(0, Vector3.One);
             pingAnimation.InsertKeyFrame(1, new Vector3(1.65f, 1.65f, 1));
@@ -1277,7 +1279,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         var width = SeekTipText.DesiredSize.Width + SeekTip.Padding.Left + SeekTip.Padding.Right +
             SeekTip.BorderThickness.Left + SeekTip.BorderThickness.Right;
         var x = 7 + (SeekSlider.Maximum > 0 ? seekTipSeconds / SeekSlider.Maximum : 0) * Math.Max(0, SeekHost.ActualWidth - 14);
-        SeekTip.Margin = new(Math.Clamp(x - width / 2, 0, Math.Max(0, SeekHost.ActualWidth - width)), -28, 0, 0);
+        SeekTip.Margin = new(Math.Clamp(x - width / 2, 0, Math.Max(0, SeekHost.ActualWidth - width)), -30, 0, 0);
     }
     private void OnSeekHostSizeChanged(object sender, SizeChangedEventArgs e)
     {
@@ -1354,9 +1356,45 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     private void SetVolumeOpen(bool open)
     {
         if (open && HasOpenMenu) return;
+        var wasOpen = VolumePopup.Visibility == Visibility.Visible;
         VolumePopup.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-        VolumeFill.Opacity = open ? 1 : 0;
-        if (open) PositionVolumePopup();
+        if (open)
+        {
+            MuteButton.Background = (Brush)Application.Current.Resources["PlayerHoverBrush"];
+            PositionVolumePopup();
+            if (!wasOpen) AnimateVolumeCard(CanAnimate);
+        }
+        else
+        {
+            MuteButton.ClearValue(Button.BackgroundProperty);
+            var visual = ElementCompositionPreview.GetElementVisual(VolumeCardHost);
+            visual.StopAnimation("Opacity");
+            visual.Properties.StopAnimation("Translation");
+        }
+    }
+    private void AnimateVolumeCard(bool animate)
+    {
+        var visual = ElementCompositionPreview.GetElementVisual(VolumeCardHost);
+        visual.StopAnimation("Opacity");
+        visual.Properties.StopAnimation("Translation");
+        if (!animate)
+        {
+            visual.Opacity = 1f;
+            visual.Properties.InsertVector3("Translation", Vector3.Zero);
+            return;
+        }
+        visual.Opacity = 0f;
+        visual.Properties.InsertVector3("Translation", new Vector3(0, 6f, 0));
+        var compositor = visual.Compositor;
+        using var ease = Motion.CreateEasing(compositor, Motion.EaseOut);
+        using var fade = compositor.CreateScalarKeyFrameAnimation();
+        fade.Duration = Motion.Feedback;
+        fade.InsertKeyFrame(1f, 1f, ease);
+        using var rise = compositor.CreateVector3KeyFrameAnimation();
+        rise.Duration = Motion.Feedback;
+        rise.InsertKeyFrame(1f, Vector3.Zero, ease);
+        visual.StartAnimation("Opacity", fade);
+        visual.Properties.StartAnimation("Translation", rise);
     }
     private void CloseVolume()
     {
@@ -1464,8 +1502,16 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         if (disposed || presentationFrozen || closing || transitionActive) return;
         EpisodeListScroll.Visibility = grid ? Visibility.Collapsed : Visibility.Visible;
         EpisodeGridScroll.Visibility = grid ? Visibility.Visible : Visibility.Collapsed;
+        ApplyEpisodeLayoutVisuals(grid);
         // 写入按点击次序串行；原子变换保留同时修改的其他设置。关闭播放页不取消已确认的偏好。
         layoutSave = SaveEpisodePreferenceAsync(grid, null, layoutSave);
+    }
+    private void ApplyEpisodeLayoutVisuals(bool grid)
+    {
+        EpisodeGridActiveBg.Opacity = grid ? 1 : 0;
+        EpisodeGridButton.Opacity = grid ? 1 : 0.58;
+        EpisodeListActiveBg.Opacity = grid ? 0 : 1;
+        EpisodeListButton.Opacity = grid ? 0.58 : 1;
     }
     private async Task SaveEpisodePreferenceAsync(bool? grid, bool? collapsed, Task previousSave)
     {

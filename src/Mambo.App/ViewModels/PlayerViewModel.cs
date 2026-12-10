@@ -48,6 +48,7 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
     public bool CanPrevious => CanControl && snapshot.CanPrevious;
     public bool CanNext => CanControl && snapshot.CanNext;
     public bool HasEpisodes => Episodes.Count > 1;
+    public string EpisodeCountText => Episodes.Count > 0 ? $"{Episodes.Count} 集" : "";
     public bool IsPaused => snapshot.IsPaused && CanControl;
     public string PauseGlyph => (string)Application.Current.Resources[snapshot.IsPaused ? "IconPlay" : "IconPause"];
     public string PauseAccessibleName => snapshot.IsPaused ? "继续播放" : "暂停播放";
@@ -58,6 +59,7 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
     public string DurationText => FormatTicks(snapshot.DurationTicks);
     public double DurationSeconds => Math.Max(1, TimeSpan.FromTicks(Math.Max(0, snapshot.DurationTicks)).TotalSeconds);
     public double Volume => Math.Clamp(snapshot.Volume, 0, 100);
+    public string VolumeText => Math.Round(Volume).ToString("0", CultureInfo.InvariantCulture);
     public string ErrorText => snapshot.Error?.Message ?? "这部片子暂时打不开";
     public string Title => snapshot.Entry is { SeriesName: { Length: > 0 } seriesName } ? seriesName : snapshot.Entry?.Title ?? "播放";
     public string Subtitle => snapshot.Entry is { } entry && !string.IsNullOrEmpty(entry.SeriesName)
@@ -182,8 +184,8 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
 
     private static readonly string[] ProjectionProperties =
     [nameof(Snapshot), nameof(CanControl), nameof(CanChangeVideoQuality), nameof(VideoQualityMode), nameof(VideoQualityText), nameof(VideoQualityAccessibleName), nameof(IsOpening), nameof(IsFailed), nameof(IsExternal), nameof(IsSlowOpening), nameof(IsBuffering),
-        nameof(CanPrevious), nameof(CanNext), nameof(HasEpisodes), nameof(IsPaused), nameof(PauseGlyph), nameof(PauseAccessibleName), nameof(MuteAccessibleName), nameof(VolumeGlyph), nameof(RateAccessibleName), nameof(RateToolTip),
-        nameof(DurationText), nameof(DurationSeconds), nameof(Volume), nameof(ErrorText), nameof(Title), nameof(Subtitle), nameof(ShellTitle), nameof(NextTitle)];
+        nameof(CanPrevious), nameof(CanNext), nameof(HasEpisodes), nameof(EpisodeCountText), nameof(IsPaused), nameof(PauseGlyph), nameof(PauseAccessibleName), nameof(MuteAccessibleName), nameof(VolumeGlyph), nameof(RateAccessibleName), nameof(RateToolTip),
+        nameof(DurationText), nameof(DurationSeconds), nameof(Volume), nameof(VolumeText), nameof(ErrorText), nameof(Title), nameof(Subtitle), nameof(ShellTitle), nameof(NextTitle)];
 
     public static string FormatTicks(long ticks)
     {
@@ -200,11 +202,14 @@ public sealed partial class PlayerEpisodeViewModel : ObservableObject
     {
         ItemId = entry.ItemId;
         Title = entry.EpisodeName ?? entry.Title;
-        Number = GetEpisodeNumber(entry, index).ToString(CultureInfo.InvariantCulture);
+        var number = GetEpisodeNumber(entry, index);
+        Number = number.ToString(CultureInfo.InvariantCulture);
+        PaddedNumber = number < 100 ? number.ToString("00", CultureInfo.InvariantCulture) : Number;
     }
     public string ItemId { get; }
     public string Title { get; }
     public string Number { get; }
+    public string PaddedNumber { get; }
     public string AccessibleName => $"第 {Number} 集，{Title}" + (IsCurrent ? "，正在播放" : "");
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(AccessibleName))]

@@ -12,17 +12,17 @@
         <ResourceDictionary>
         <ResourceDictionary.ThemeDictionaries>
             <ResourceDictionary x:Key="Default">
-                <SolidColorBrush x:Key="SliderThumbBackground" Color="#FFFFFFFF"/>
+                <SolidColorBrush x:Key="SliderThumbBackground" Color="#F5FFFFFF"/>
                 <SolidColorBrush x:Key="SliderThumbBackgroundPointerOver" Color="#FFFFFFFF"/>
                 <SolidColorBrush x:Key="SliderThumbBackgroundPressed" Color="#FFFFFFFF"/>
                 <SolidColorBrush x:Key="SliderThumbBackgroundDisabled" Color="#80FFFFFF"/>
-                <SolidColorBrush x:Key="SliderTrackValueFill" Color="#FFFFFFFF"/>
+                <SolidColorBrush x:Key="SliderTrackValueFill" Color="#F5FFFFFF"/>
                 <SolidColorBrush x:Key="SliderTrackValueFillPointerOver" Color="#FFFFFFFF"/>
                 <SolidColorBrush x:Key="SliderTrackValueFillPressed" Color="#FFFFFFFF"/>
                 <SolidColorBrush x:Key="SliderTrackValueFillDisabled" Color="#80FFFFFF"/>
-                <SolidColorBrush x:Key="SliderTrackFill" Color="#33FFFFFF"/>
-                <SolidColorBrush x:Key="SliderTrackFillPointerOver" Color="#4DFFFFFF"/>
-                <SolidColorBrush x:Key="SliderTrackFillPressed" Color="#33FFFFFF"/>
+                <SolidColorBrush x:Key="SliderTrackFill" Color="#38FFFFFF"/>
+                <SolidColorBrush x:Key="SliderTrackFillPointerOver" Color="#52FFFFFF"/>
+                <SolidColorBrush x:Key="SliderTrackFillPressed" Color="#38FFFFFF"/>
                 <SolidColorBrush x:Key="SliderTrackFillDisabled" Color="#1AFFFFFF"/>
             </ResourceDictionary>
             <ResourceDictionary x:Key="HighContrast">
@@ -46,12 +46,13 @@
             <Setter Property="UseSystemFocusVisuals" Value="True"/>
             <Setter Property="Height" Value="36"/>
             <Setter Property="MinWidth" Value="36"/>
-            <Setter Property="Padding" Value="10,0"/>
+            <Setter Property="Padding" Value="0"/>
             <Setter Property="CornerRadius" Value="18"/>
             <Setter Property="AllowFocusOnInteraction" Value="False"/>
-            <Setter Property="FontFamily" Value="{StaticResource MiSansSemiboldFontFamily}"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontFamily" Value="{StaticResource MiSansMediumFontFamily}"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="themes:PressMotion.Scale" Value="0.92"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -78,11 +79,53 @@
                 </Setter.Value>
             </Setter>
         </Style>
-        <!-- 白色实心圆钮（播放 / 暂停、中央大播放钮）：悬停和按下让白底变灰，而不是叠一层看不见的白 -->
+        <!-- 模式与次要文字胶囊钮：无硬边框，轻透白洗底 -->
+        <Style x:Key="PlayerPillButton" TargetType="Button" BasedOn="{StaticResource PlayerButton}">
+            <Setter Property="Background" Value="{ThemeResource PlayerModePillBrush}"/>
+            <Setter Property="BorderBrush" Value="{ThemeResource PlayerModePillStrokeBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Height" Value="30"/>
+            <Setter Property="MinWidth" Value="46"/>
+            <Setter Property="Padding" Value="12,0"/>
+            <Setter Property="CornerRadius" Value="15"/>
+            <Setter Property="FontSize" Value="12.5"/>
+        </Style>
+        <!-- 画面内底栏播放/暂停主钮：通透柔光玻璃圆钮 + 白色图标，去掉刺眼实心大白球 -->
+        <Style x:Key="PlayerTransportPlayButton" TargetType="Button" BasedOn="{StaticResource PlayerButton}">
+            <Setter Property="Width" Value="38"/>
+            <Setter Property="Height" Value="38"/>
+            <Setter Property="CornerRadius" Value="19"/>
+            <Setter Property="Background" Value="{ThemeResource PlayerTransportPlayBackgroundBrush}"/>
+            <Setter Property="Foreground" Value="{ThemeResource PlayerButtonForegroundBrush}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal"/>
+                                    <VisualState x:Name="PointerOver"><VisualState.Setters><Setter Target="ButtonRoot.Background" Value="{ThemeResource PlayerTransportPlayHoverBrush}"/></VisualState.Setters></VisualState>
+                                    <VisualState x:Name="Pressed"><VisualState.Setters><Setter Target="ButtonRoot.Background" Value="{ThemeResource PlayerTransportPlayPressedBrush}"/></VisualState.Setters></VisualState>
+                                    <VisualState x:Name="Disabled"><VisualState.Setters><Setter Target="ButtonRoot.Opacity" Value=".45"/></VisualState.Setters></VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                            <Border x:Name="ButtonRoot" Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}">
+                                <Border.BackgroundTransition><BrushTransition Duration="0:0:0.16"/></Border.BackgroundTransition>
+                            </Border>
+                            <ContentPresenter x:Name="ButtonContent" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" Foreground="{TemplateBinding Foreground}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- 亮底主按钮（立即播放、重试） -->
         <Style x:Key="PlayerSolidButton" TargetType="Button" BasedOn="{StaticResource PlayerButton}">
             <Setter Property="Background" Value="{ThemeResource PlayerPlayBackgroundBrush}"/>
             <Setter Property="Foreground" Value="{ThemeResource PlayerPlayForegroundBrush}"/>
             <Setter Property="Padding" Value="0"/>
+            <Setter Property="FontFamily" Value="{StaticResource MiSansSemiboldFontFamily}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="FontSize" Value="13"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -105,35 +148,87 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <!-- 中央暂停轻烟圆章：轻盈半透黑底 + 极轻高光边 + 白色三角 -->
+        <Style x:Key="PlayerBigPlayButton" TargetType="Button" BasedOn="{StaticResource PlayerButton}">
+            <Setter Property="Width" Value="60"/>
+            <Setter Property="Height" Value="60"/>
+            <Setter Property="CornerRadius" Value="30"/>
+            <Setter Property="Background" Value="{ThemeResource PlayerBigPlayBackgroundBrush}"/>
+            <Setter Property="BorderBrush" Value="{ThemeResource PlayerBigPlayStrokeBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Foreground" Value="{ThemeResource PlayerBigPlayForegroundBrush}"/>
+            <Setter Property="themes:PressMotion.Scale" Value="0.92"/>
+            <Setter Property="themes:PressMotion.HoverScale" Value="1.06"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal"/>
+                                    <VisualState x:Name="PointerOver"><VisualState.Setters><Setter Target="ButtonRoot.Background" Value="{ThemeResource PlayerBigPlayHoverBrush}"/></VisualState.Setters></VisualState>
+                                    <VisualState x:Name="Pressed"><VisualState.Setters><Setter Target="ButtonRoot.Background" Value="{ThemeResource PlayerBigPlayPressedBrush}"/></VisualState.Setters></VisualState>
+                                    <VisualState x:Name="Disabled"><VisualState.Setters><Setter Target="ButtonRoot.Opacity" Value=".45"/></VisualState.Setters></VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                            <Border CornerRadius="{TemplateBinding CornerRadius}" themes:SoftShadow.Kind="{TemplateBinding Tag}" IsHitTestVisible="False"/>
+                            <Border x:Name="ButtonRoot" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}">
+                                <Border.BackgroundTransition><BrushTransition Duration="0:0:0.16"/></Border.BackgroundTransition>
+                            </Border>
+                            <ContentPresenter x:Name="ButtonContent" Margin="{TemplateBinding Padding}" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" Foreground="{TemplateBinding Foreground}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="EpisodeButton" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
-            <Setter Property="Height" Value="36"/>
+            <Setter Property="Height" Value="38"/>
             <Setter Property="MinWidth" Value="0"/>
             <Setter Property="Padding" Value="0"/>
             <Setter Property="CornerRadius" Value="8"/>
             <Setter Property="HorizontalAlignment" Value="Stretch"/>
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
             <Setter Property="Foreground" Value="{ThemeResource TextPrimaryBrush}"/>
+            <Setter Property="themes:PressMotion.Scale" Value="0.98"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Grid x:Name="EpisodeButtonRoot" CornerRadius="8" Background="Transparent">
+                        <Grid x:Name="EpisodeButtonRoot" CornerRadius="{TemplateBinding CornerRadius}" Background="{TemplateBinding Background}"
+                              BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
                             <Grid.BackgroundTransition><BrushTransition Duration="0:0:0.16"/></Grid.BackgroundTransition>
                             <VisualStateManager.VisualStateGroups>
                                 <VisualStateGroup x:Name="CommonStates">
                                     <VisualState x:Name="Normal"/>
-                                    <VisualState x:Name="PointerOver"><VisualState.Setters><Setter Target="EpisodeButtonRoot.Background" Value="{ThemeResource PlayerEpisodeHoverBrush}"/></VisualState.Setters></VisualState>
-                                    <VisualState x:Name="Pressed"><VisualState.Setters><Setter Target="EpisodeButtonRoot.Background" Value="{ThemeResource PlayerEpisodeCurrentBrush}"/></VisualState.Setters></VisualState>
+                                    <VisualState x:Name="PointerOver"><VisualState.Setters><Setter Target="EpisodeHover.Background" Value="{ThemeResource PlayerEpisodeHoverBrush}"/></VisualState.Setters></VisualState>
+                                    <VisualState x:Name="Pressed"><VisualState.Setters><Setter Target="EpisodeHover.Background" Value="{ThemeResource PlayerEpisodeCurrentListBrush}"/></VisualState.Setters></VisualState>
                                     <VisualState x:Name="Disabled"><VisualState.Setters><Setter Target="EpisodeButtonRoot.Opacity" Value=".45"/></VisualState.Setters></VisualState>
                                 </VisualStateGroup>
                             </VisualStateManager.VisualStateGroups>
+                            <Border x:Name="EpisodeHover" CornerRadius="{TemplateBinding CornerRadius}" Background="Transparent" IsHitTestVisible="False">
+                                <Border.BackgroundTransition><BrushTransition Duration="0:0:0.16"/></Border.BackgroundTransition>
+                            </Border>
                             <ContentPresenter Content="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalContentAlignment="Stretch"/>
                         </Grid>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="EpisodeTileButton" TargetType="Button" BasedOn="{StaticResource EpisodeButton}">
+            <Setter Property="CornerRadius" Value="9"/>
+            <Setter Property="Background" Value="{ThemeResource PlayerEpisodeTileBrush}"/>
+            <Setter Property="BorderBrush" Value="{ThemeResource PlayerEpisodeTileStrokeBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="themes:PressMotion.Scale" Value="0.94"/>
+        </Style>
+        <Style x:Key="EpisodeLayoutToggleButton" TargetType="Button" BasedOn="{StaticResource EpisodeButton}">
+            <Setter Property="Width" Value="28"/>
+            <Setter Property="Height" Value="24"/>
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="themes:PressMotion.Scale" Value="0.92"/>
+        </Style>
         <Style x:Key="PlayerSeek" TargetType="Slider">
-            <Setter Property="MinHeight" Value="32"/>
+            <Setter Property="MinHeight" Value="26"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Slider">
@@ -141,21 +236,43 @@
                             <VisualStateManager.VisualStateGroups>
                                 <VisualStateGroup x:Name="CommonStates">
                                     <VisualState x:Name="Normal"/>
-                                    <VisualState x:Name="PointerOver"><VisualState.Setters><Setter Target="HorizontalTrackRect.Height" Value="6"/><Setter Target="HorizontalDecreaseRect.Height" Value="6"/></VisualState.Setters></VisualState>
-                                    <VisualState x:Name="Pressed"><VisualState.Setters><Setter Target="HorizontalTrackRect.Height" Value="6"/><Setter Target="HorizontalDecreaseRect.Height" Value="6"/></VisualState.Setters></VisualState>
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="HorizontalTrackRect.Height" Value="5"/>
+                                            <Setter Target="HorizontalTrackRect.RadiusX" Value="2.5"/>
+                                            <Setter Target="HorizontalTrackRect.RadiusY" Value="2.5"/>
+                                            <Setter Target="HorizontalDecreaseRect.Height" Value="5"/>
+                                            <Setter Target="HorizontalDecreaseRect.RadiusX" Value="2.5"/>
+                                            <Setter Target="HorizontalDecreaseRect.RadiusY" Value="2.5"/>
+                                            <Setter Target="HorizontalThumb.Width" Value="14"/>
+                                            <Setter Target="HorizontalThumb.Height" Value="14"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="HorizontalTrackRect.Height" Value="5"/>
+                                            <Setter Target="HorizontalTrackRect.RadiusX" Value="2.5"/>
+                                            <Setter Target="HorizontalTrackRect.RadiusY" Value="2.5"/>
+                                            <Setter Target="HorizontalDecreaseRect.Height" Value="5"/>
+                                            <Setter Target="HorizontalDecreaseRect.RadiusX" Value="2.5"/>
+                                            <Setter Target="HorizontalDecreaseRect.RadiusY" Value="2.5"/>
+                                            <Setter Target="HorizontalThumb.Width" Value="14"/>
+                                            <Setter Target="HorizontalThumb.Height" Value="14"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
                                     <VisualState x:Name="Disabled"><VisualState.Setters><Setter Target="HorizontalTemplate.Opacity" Value=".45"/></VisualState.Setters></VisualState>
                                 </VisualStateGroup>
                             </VisualStateManager.VisualStateGroups>
                             <Grid x:Name="HorizontalTemplate" Background="Transparent">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                <Rectangle x:Name="HorizontalTrackRect" Grid.ColumnSpan="3" Height="4" RadiusX="3" RadiusY="3" Fill="{ThemeResource PlayerTrackBrush}" VerticalAlignment="Center"/>
-                                <Rectangle x:Name="HorizontalDecreaseRect" Height="4" RadiusX="3" RadiusY="3" Fill="{ThemeResource PlayerFillBrush}" VerticalAlignment="Center"/>
-                                <Thumb x:Name="HorizontalThumb" Grid.Column="1" Width="14" Height="14">
+                                <Rectangle x:Name="HorizontalTrackRect" Grid.ColumnSpan="3" Height="3" RadiusX="1.5" RadiusY="1.5" Fill="{ThemeResource PlayerTrackBrush}" VerticalAlignment="Center"/>
+                                <Rectangle x:Name="HorizontalDecreaseRect" Height="3" RadiusX="1.5" RadiusY="1.5" Fill="{ThemeResource PlayerFillBrush}" VerticalAlignment="Center"/>
+                                <Thumb x:Name="HorizontalThumb" Grid.Column="1" Width="12" Height="12">
                                     <Thumb.Template><ControlTemplate TargetType="Thumb">
                                         <Grid>
                                             <Border CornerRadius="7" themes:SoftShadow.Kind="Thumb"/>
                                             <Border Margin="-3" CornerRadius="10" Background="{ThemeResource PlayerSeekGlowBrush}"/>
-                                            <Border CornerRadius="7" BorderThickness="2" BorderBrush="{ThemeResource PlayerFillBrush}" Background="{ThemeResource PlayerFillBrush}"/>
+                                            <Border CornerRadius="7" Background="{ThemeResource PlayerFillBrush}"/>
                                         </Grid>
                                     </ControlTemplate></Thumb.Template>
                                 </Thumb>
@@ -165,7 +282,7 @@
                 </Setter.Value>
             </Setter>
         </Style>
-        <DataTemplate x:Key="BufferedRangeTemplate"><Border Height="4" CornerRadius="2" Background="{ThemeResource PlayerBufferBrush}"/></DataTemplate>
+        <DataTemplate x:Key="BufferedRangeTemplate"><Border Height="3" CornerRadius="1.5" Background="{ThemeResource PlayerBufferBrush}"/></DataTemplate>
         </ResourceDictionary>
     </UserControl.Resources>
     <Grid x:Name="Root" Background="Transparent">
@@ -178,86 +295,105 @@
               PointerPressed="OnSurfacePointerPressed" PointerReleased="OnSurfacePointerReleased" PointerCanceled="OnSurfacePointerReleased"/>
 
         <Grid x:Name="Chrome" IsHitTestVisible="False" Opacity="0">
-            <Grid x:Name="TopBar" VerticalAlignment="Top" Background="{ThemeResource PlayerScrimTopBrush}" Padding="24,18,24,48">
+            <Grid x:Name="TopBar" VerticalAlignment="Top" Background="{ThemeResource PlayerScrimTopBrush}" Padding="24,18,24,44">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <StackPanel x:Name="FullscreenTitles" Spacing="2">
-                    <TextBlock FontFamily="{StaticResource MiSansSemiboldFontFamily}" Text="{x:Bind ViewModel.Title, Mode=OneWay}" FontSize="18" FontWeight="SemiBold" Foreground="{ThemeResource PlayerTextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
-                    <TextBlock FontFamily="{StaticResource MiSansRegularFontFamily}" Text="{x:Bind ViewModel.Subtitle, Mode=OneWay}" FontSize="13" Foreground="{ThemeResource PlayerTextSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
+                <StackPanel x:Name="FullscreenTitles" Spacing="3">
+                    <TextBlock FontFamily="{StaticResource MiSansSemiboldFontFamily}" Text="{x:Bind ViewModel.Title, Mode=OneWay}" FontSize="17" FontWeight="SemiBold" Foreground="{ThemeResource PlayerTextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock FontFamily="{StaticResource MiSansRegularFontFamily}" Text="{x:Bind ViewModel.Subtitle, Mode=OneWay}" FontSize="12.5" Foreground="{ThemeResource PlayerTextSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
-                <Button x:Name="CloseButton" Grid.Column="1" Style="{ThemeResource PlayerButton}" Click="OnCloseClick" AutomationProperties.Name="关闭播放" ToolTipService.ToolTip="关闭播放（Esc）">
-                    <themes:LineIcon Glyph="{StaticResource IconClose}" Width="18" Height="18"/>
+                <Button x:Name="CloseButton" Grid.Column="1" Style="{ThemeResource PlayerButton}" Background="{ThemeResource PlayerModePillBrush}"
+                        Click="OnCloseClick" AutomationProperties.Name="关闭播放" ToolTipService.ToolTip="关闭播放（Esc）">
+                    <themes:LineIcon Glyph="{StaticResource IconClose}" Width="16" Height="16"/>
                 </Button>
             </Grid>
-            <Grid x:Name="BottomBar" VerticalAlignment="Bottom" Background="{ThemeResource PlayerScrimBottomBrush}" Padding="24,80,24,20" RowSpacing="8">
+            <Grid x:Name="BottomBar" VerticalAlignment="Bottom" Background="{ThemeResource PlayerScrimBottomBrush}" Padding="24,48,24,12" RowSpacing="4">
                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                    <Grid x:Name="SeekHost" Height="32" Background="Transparent" SizeChanged="OnSeekHostSizeChanged">
-                        <Canvas x:Name="BufferedCanvas" Height="4" Margin="0,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
-                        <Slider x:Name="SeekSlider" Style="{StaticResource PlayerSeek}" Minimum="0" Maximum="{x:Bind ViewModel.DurationSeconds, Mode=OneWay}"
-                                IsEnabled="{x:Bind ViewModel.CanControl, Mode=OneWay}" ValueChanged="OnSeekValueChanged" AllowFocusOnInteraction="False"
-                                AutomationProperties.Name="播放进度" ThumbToolTipValueConverter="{x:Null}"/>
-                        <Border x:Name="SeekTip" Background="{ThemeResource PlayerPanelBrush}" BorderBrush="{ThemeResource PlayerPanelStrokeBrush}" BorderThickness="1"
-                                CornerRadius="8" Padding="8,4" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="0,-28,0,0" Visibility="Collapsed" IsHitTestVisible="False">
-                            <TextBlock FontFamily="{StaticResource MiSansRegularFontFamily}" x:Name="SeekTipText" FontSize="12" Foreground="{ThemeResource PlayerTextPrimaryBrush}"/>
+                <Grid Grid.Row="0" MinHeight="38">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                        <Button x:Name="PreviousButton" Style="{ThemeResource PlayerButton}" Width="34" Height="34" CornerRadius="17" Click="OnPreviousClick" IsEnabled="{x:Bind ViewModel.CanPrevious, Mode=OneWay}"
+                                Visibility="{x:Bind ViewModel.HasEpisodes, Mode=OneWay}" AutomationProperties.Name="上一集" ToolTipService.ToolTip="上一集">
+                            <themes:LineIcon Glyph="{StaticResource IconSkipPrevious}" Width="16" Height="16" Filled="True"/>
+                        </Button>
+                        <Button x:Name="PauseButton" Style="{StaticResource PlayerTransportPlayButton}" AllowFocusOnInteraction="False"
+                                Click="OnPauseClick" IsEnabled="{x:Bind ViewModel.CanControl, Mode=OneWay}" AutomationProperties.Name="{x:Bind ViewModel.PauseAccessibleName, Mode=OneWay}" ToolTipService.ToolTip="播放 / 暂停（空格）">
+                            <themes:LineIcon Glyph="{x:Bind ViewModel.PauseGlyph, Mode=OneWay}" Width="18" Height="18" Filled="True"/>
+                        </Button>
+                        <Button x:Name="NextButton" Style="{ThemeResource PlayerButton}" Width="34" Height="34" CornerRadius="17" Click="OnNextClick" IsEnabled="{x:Bind ViewModel.CanNext, Mode=OneWay}"
+                                Visibility="{x:Bind ViewModel.HasEpisodes, Mode=OneWay}" AutomationProperties.Name="下一集" ToolTipService.ToolTip="下一集">
+                            <themes:LineIcon Glyph="{StaticResource IconSkipNext}" Width="16" Height="16" Filled="True"/>
+                        </Button>
+                        <StackPanel Orientation="Horizontal" Spacing="5" Margin="14,0,0,0" VerticalAlignment="Center">
+                            <TextBlock FontFamily="{StaticResource MiSansMediumFontFamily}" Text="{x:Bind ViewModel.PositionText, Mode=OneWay}" Foreground="{ThemeResource PlayerTextPrimaryBrush}" FontSize="13" FontWeight="Medium" Typography.NumeralAlignment="Tabular"/>
+                            <TextBlock FontFamily="{StaticResource MiSansRegularFontFamily}" Text="/" Foreground="{ThemeResource PlayerTextTertiaryBrush}" FontSize="12"/>
+                            <TextBlock FontFamily="{StaticResource MiSansRegularFontFamily}" Text="{x:Bind ViewModel.DurationText, Mode=OneWay}" Foreground="{ThemeResource PlayerTextSecondaryBrush}" FontSize="13" Typography.NumeralAlignment="Tabular"/>
+                        </StackPanel>
+                    </StackPanel>
+                    <StackPanel x:Name="PlaybackActions" Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" SizeChanged="OnVolumeLayoutChanged">
+                        <Button x:Name="VideoQualityButton" Style="{ThemeResource PlayerPillButton}" Margin="0,0,4,0" Content="{x:Bind ViewModel.VideoQualityText, Mode=OneWay}" Click="OnMenuButtonClick"
+                                IsEnabled="{x:Bind ViewModel.CanChangeVideoQuality, Mode=OneWay}" AutomationProperties.Name="{x:Bind ViewModel.VideoQualityAccessibleName, Mode=OneWay}" ToolTipService.ToolTip="模式"/>
+                        <Button x:Name="RateButton" Style="{ThemeResource PlayerButton}" Click="OnMenuButtonClick"
+                                IsEnabled="{x:Bind ViewModel.CanControl, Mode=OneWay}" AutomationProperties.Name="{x:Bind ViewModel.RateAccessibleName, Mode=OneWay}" ToolTipService.ToolTip="{x:Bind ViewModel.RateToolTip, Mode=OneWay}">
+                            <themes:LineIcon Glyph="{StaticResource IconPlaybackSpeed}" Width="18" Height="18"/>
+                        </Button>
+                        <Button x:Name="BulletChatButton" Style="{ThemeResource PlayerButton}" Click="OnMenuButtonClick" AllowFocusOnInteraction="True" IsEnabled="{x:Bind ViewModel.CanControl, Mode=OneWay}"
+                                AutomationProperties.Name="弹幕" ToolTipService.ToolTip="弹幕（D）">
+                            <themes:LineIcon x:Name="BulletChatGlyph" Glyph="{StaticResource IconBulletChat}" Width="18" Height="18"/>
+                        </Button>
+                        <Button x:Name="SubtitlesButton" Style="{ThemeResource PlayerButton}" Click="OnMenuButtonClick" AllowFocusOnInteraction="True" IsEnabled="{x:Bind ViewModel.CanControl, Mode=OneWay}"
+                                AutomationProperties.Name="字幕" ToolTipService.ToolTip="字幕（C）">
+                            <themes:LineIcon Glyph="{StaticResource IconSubtitles}" Width="18" Height="18"/>
+                        </Button>
+                        <Button x:Name="AudioButton" Style="{ThemeResource PlayerButton}" Click="OnMenuButtonClick" AllowFocusOnInteraction="True" IsEnabled="{x:Bind ViewModel.CanControl, Mode=OneWay}"
+                                AutomationProperties.Name="音轨" ToolTipService.ToolTip="音轨（V）">
+                            <themes:LineIcon Glyph="{StaticResource IconAudioTrack}" Width="18" Height="18"/>
+                        </Button>
+                        <Border Width="1" Height="14" Margin="4,0" Background="{ThemeResource PlayerHairlineBrush}" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                        <!-- 固定按钮占位；竖向音量浮层在按钮上方 8 DIP 浮起，底部保留透明桥接区避免跨缝误收起。 -->
+                        <Grid x:Name="VolumeHost" Width="36" Height="36" Background="Transparent" PointerEntered="OnVolumeEntered" PointerExited="OnVolumeExited" GotFocus="OnVolumeGotFocus" LostFocus="OnVolumeLostFocus">
+                            <Button x:Name="MuteButton" Style="{ThemeResource PlayerButton}" Click="OnMuteClick" IsEnabled="{x:Bind ViewModel.CanControl, Mode=OneWay}"
+                                    AutomationProperties.Name="{x:Bind ViewModel.MuteAccessibleName, Mode=OneWay}" ToolTipService.ToolTip="静音（M）">
+                                <Grid Width="19" Height="19"><themes:LineIcon Glyph="{StaticResource IconVolumeBody}" Filled="True"/><themes:LineIcon Glyph="{x:Bind ViewModel.VolumeGlyph, Mode=OneWay}"/></Grid>
+                            </Button>
+                        </Grid>
+                        <Button x:Name="FullscreenButton" Style="{ThemeResource PlayerButton}" Click="OnFullscreenClick" AutomationProperties.Name="切换全屏" ToolTipService.ToolTip="全屏（F11）">
+                            <themes:LineIcon x:Name="FullscreenGlyph" Glyph="{StaticResource IconFullscreen}" Width="18" Height="18"/>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+                <Grid x:Name="SeekHost" Grid.Row="1" Height="24" Background="Transparent" SizeChanged="OnSeekHostSizeChanged">
+                    <Canvas x:Name="BufferedCanvas" Height="3" Margin="0,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                    <Slider x:Name="SeekSlider" Style="{StaticResource PlayerSeek}" Minimum="0" Maximum="{x:Bind ViewModel.DurationSeconds, Mode=OneWay}"
+                            IsEnabled="{x:Bind ViewModel.CanControl, Mode=OneWay}" ValueChanged="OnSeekValueChanged" AllowFocusOnInteraction="False"
+                            AutomationProperties.Name="播放进度" ThumbToolTipValueConverter="{x:Null}"/>
+                    <Border x:Name="SeekTip" Background="{ThemeResource PlayerPillBrush}" BorderBrush="{ThemeResource PlayerMenuStrokeBrush}" BorderThickness="1"
+                            CornerRadius="8" Padding="9,4" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="0,-30,0,0" Visibility="Collapsed" IsHitTestVisible="False">
+                        <TextBlock FontFamily="{StaticResource MiSansMediumFontFamily}" x:Name="SeekTipText" FontSize="12" FontWeight="Medium"
+                                   Foreground="{ThemeResource PlayerTextPrimaryBrush}" Typography.NumeralAlignment="Tabular"/>
+                    </Border>
+                </Grid>
+            </Grid>
+            <Button x:Name="BigPlay" Style="{StaticResource PlayerBigPlayButton}" Tag="Center"
+                    AllowFocusOnInteraction="False" HorizontalAlignment="Center" VerticalAlignment="Center" Click="OnPauseClick"
+                    Visibility="Collapsed" IsHitTestVisible="True" AutomationProperties.Name="继续播放">
+                <themes:LineIcon Glyph="{StaticResource IconPlay}" Width="24" Height="24" Filled="True" Margin="3,0,0,0"/>
+            </Button>
+            <Canvas x:Name="VolumeCanvas" SizeChanged="OnVolumeLayoutChanged">
+                <!-- 外层透明桥接 8 DIP 间距保证跨入滑块不闪退，内层为独立 14 圆角悬浮胶囊卡片，与其余 5 个面板同高度齐平 -->
+                <Border x:Name="VolumePopup" Width="46" Height="170" Padding="0,0,0,8" Background="Transparent" Visibility="Collapsed"
+                        PointerEntered="OnVolumeEntered" PointerExited="OnVolumeExited" GotFocus="OnVolumeGotFocus" LostFocus="OnVolumeLostFocus">
+                    <Grid x:Name="VolumeCardHost">
+                        <Border CornerRadius="14" themes:SoftShadow.Kind="Dropdown" IsHitTestVisible="False"/>
+                        <Border Background="{ThemeResource PlayerPanelBrush}" BorderBrush="{ThemeResource PlayerMenuStrokeBrush}" BorderThickness="1" CornerRadius="14" Padding="4,10">
+                            <StackPanel Spacing="4" HorizontalAlignment="Center">
+                                <TextBlock FontFamily="{StaticResource MiSansMediumFontFamily}" Text="{x:Bind ViewModel.VolumeText, Mode=OneWay}" FontSize="11" FontWeight="Medium"
+                                           Foreground="{ThemeResource PlayerTextSecondaryBrush}" HorizontalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
+                                <Slider x:Name="VolumeSlider" Orientation="Vertical" IsThumbToolTipEnabled="False" Width="32" MinWidth="0" Height="116"
+                                        Minimum="0" Maximum="100" SmallChange="5" LargeChange="10" AllowFocusOnInteraction="False"
+                                        ValueChanged="OnVolumeChanged" IsEnabled="{x:Bind ViewModel.CanControl, Mode=OneWay}" AutomationProperties.Name="音量"/>
+                            </StackPanel>
                         </Border>
                     </Grid>
-                    <Grid Grid.Row="1">
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                            <Button x:Name="PreviousButton" Style="{ThemeResource PlayerButton}" Click="OnPreviousClick" IsEnabled="{x:Bind ViewModel.CanPrevious, Mode=OneWay}"
-                                    Visibility="{x:Bind ViewModel.HasEpisodes, Mode=OneWay}" AutomationProperties.Name="上一集" ToolTipService.ToolTip="上一集"><themes:LineIcon Glyph="{StaticResource IconSkipPrevious}" Width="18" Height="18" Filled="True"/></Button>
-                            <Button x:Name="PauseButton" Style="{StaticResource PlayerSolidButton}" Tag="Solid" Width="44" Height="44" CornerRadius="22" AllowFocusOnInteraction="False"
-                                    Click="OnPauseClick" IsEnabled="{x:Bind ViewModel.CanControl, Mode=OneWay}" AutomationProperties.Name="{x:Bind ViewModel.PauseAccessibleName, Mode=OneWay}" ToolTipService.ToolTip="播放 / 暂停（空格）">
-                                <themes:LineIcon Glyph="{x:Bind ViewModel.PauseGlyph, Mode=OneWay}" Width="20" Height="20" Filled="True"/>
-                            </Button>
-                            <Button x:Name="NextButton" Style="{ThemeResource PlayerButton}" Click="OnNextClick" IsEnabled="{x:Bind ViewModel.CanNext, Mode=OneWay}"
-                                    Visibility="{x:Bind ViewModel.HasEpisodes, Mode=OneWay}" AutomationProperties.Name="下一集" ToolTipService.ToolTip="下一集"><themes:LineIcon Glyph="{StaticResource IconSkipNext}" Width="18" Height="18" Filled="True"/></Button>
-                            <StackPanel Orientation="Horizontal" Spacing="4" Margin="10,0,0,0" VerticalAlignment="Center">
-                                <TextBlock FontFamily="{StaticResource MiSansMediumFontFamily}" Text="{x:Bind ViewModel.PositionText, Mode=OneWay}" Foreground="{ThemeResource PlayerTextPrimaryBrush}" FontSize="12" FontWeight="Medium" Typography.NumeralAlignment="Tabular"/>
-                                <TextBlock FontFamily="{StaticResource MiSansRegularFontFamily}" Text="/" Foreground="{ThemeResource PlayerTextSecondaryBrush}" FontSize="12"/>
-                                <TextBlock FontFamily="{StaticResource MiSansMediumFontFamily}" Text="{x:Bind ViewModel.DurationText, Mode=OneWay}" Foreground="{ThemeResource PlayerTextSecondaryBrush}" FontSize="12" FontWeight="Medium" Typography.NumeralAlignment="Tabular"/>
-                            </StackPanel>
-                        </StackPanel>
-                        <StackPanel x:Name="PlaybackActions" Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" SizeChanged="OnVolumeLayoutChanged">
-                            <Button x:Name="VideoQualityButton" Style="{ThemeResource PlayerButton}" Content="{x:Bind ViewModel.VideoQualityText, Mode=OneWay}" Click="OnMenuButtonClick"
-                                    IsEnabled="{x:Bind ViewModel.CanChangeVideoQuality, Mode=OneWay}" AutomationProperties.Name="{x:Bind ViewModel.VideoQualityAccessibleName, Mode=OneWay}" ToolTipService.ToolTip="模式"/>
-                            <Button x:Name="RateButton" Style="{ThemeResource PlayerButton}" Click="OnMenuButtonClick"
-                                    IsEnabled="{x:Bind ViewModel.CanControl, Mode=OneWay}" AutomationProperties.Name="{x:Bind ViewModel.RateAccessibleName, Mode=OneWay}" ToolTipService.ToolTip="{x:Bind ViewModel.RateToolTip, Mode=OneWay}">
-                                <themes:LineIcon Glyph="{StaticResource IconPlaybackSpeed}" Width="18" Height="18"/>
-                            </Button>
-                            <Button x:Name="BulletChatButton" Style="{ThemeResource PlayerButton}" Click="OnMenuButtonClick" AllowFocusOnInteraction="True" IsEnabled="{x:Bind ViewModel.CanControl, Mode=OneWay}"
-                                    AutomationProperties.Name="弹幕" ToolTipService.ToolTip="弹幕（D）">
-                                <themes:LineIcon x:Name="BulletChatGlyph" Glyph="{StaticResource IconBulletChat}" Width="18" Height="18"/>
-                            </Button>
-                            <Button x:Name="SubtitlesButton" Style="{ThemeResource PlayerButton}" Click="OnMenuButtonClick" AllowFocusOnInteraction="True" IsEnabled="{x:Bind ViewModel.CanControl, Mode=OneWay}"
-                                    AutomationProperties.Name="字幕" ToolTipService.ToolTip="字幕（C）">
-                                <themes:LineIcon Glyph="{StaticResource IconSubtitles}" Width="18" Height="18"/>
-                            </Button>
-                            <Button x:Name="AudioButton" Style="{ThemeResource PlayerButton}" Click="OnMenuButtonClick" AllowFocusOnInteraction="True" IsEnabled="{x:Bind ViewModel.CanControl, Mode=OneWay}"
-                                    AutomationProperties.Name="音轨" ToolTipService.ToolTip="音轨（V）">
-                                <themes:LineIcon Glyph="{StaticResource IconAudioTrack}" Width="18" Height="18"/>
-                            </Button>
-                            <!-- 固定按钮占位；竖向音量层在 Chrome 内覆盖显示，不挤动控制条。 -->
-                            <Grid x:Name="VolumeHost" Width="40" Height="36" Background="Transparent" PointerEntered="OnVolumeEntered" PointerExited="OnVolumeExited" GotFocus="OnVolumeGotFocus" LostFocus="OnVolumeLostFocus">
-                                <Border x:Name="VolumeFill" Background="{ThemeResource PlayerPanelBrush}" CornerRadius="0,0,18,18" Opacity="0" IsHitTestVisible="False"/>
-                                <Button x:Name="MuteButton" Style="{ThemeResource PlayerButton}" Click="OnMuteClick" IsEnabled="{x:Bind ViewModel.CanControl, Mode=OneWay}"
-                                        AutomationProperties.Name="{x:Bind ViewModel.MuteAccessibleName, Mode=OneWay}" ToolTipService.ToolTip="静音（M）"><Grid Width="20" Height="20"><themes:LineIcon Glyph="{StaticResource IconVolumeBody}" Filled="True"/><themes:LineIcon Glyph="{x:Bind ViewModel.VolumeGlyph, Mode=OneWay}"/></Grid></Button>
-                            </Grid>
-                            <Button x:Name="FullscreenButton" Style="{ThemeResource PlayerButton}" Click="OnFullscreenClick" AutomationProperties.Name="切换全屏" ToolTipService.ToolTip="全屏（F11）"><themes:LineIcon x:Name="FullscreenGlyph" Glyph="{StaticResource IconFullscreen}" Width="18" Height="18"/></Button>
-                        </StackPanel>
-                    </Grid>
-            </Grid>
-            <Button x:Name="BigPlay" Style="{StaticResource PlayerSolidButton}" Tag="Center" Width="80" Height="80" CornerRadius="40"
-                    AllowFocusOnInteraction="False" HorizontalAlignment="Center" VerticalAlignment="Center" Click="OnPauseClick"
-                    Visibility="Collapsed" IsHitTestVisible="True" AutomationProperties.Name="继续播放"><themes:LineIcon Glyph="{StaticResource IconPlay}" Width="32" Height="32" Filled="True"/></Button>
-            <Canvas x:Name="VolumeCanvas" SizeChanged="OnVolumeLayoutChanged">
-                <!-- 滑块面与下方按钮连在一起，保留两者原有的指针区域。 -->
-                <Border x:Name="VolumePopup" Width="40" Height="144" Background="Transparent" Visibility="Collapsed"
-                        PointerEntered="OnVolumeEntered" PointerExited="OnVolumeExited" GotFocus="OnVolumeGotFocus" LostFocus="OnVolumeLostFocus">
-                    <Border Background="{ThemeResource PlayerPanelBrush}" BorderBrush="{ThemeResource PlayerPanelStrokeBrush}" BorderThickness="1,1,1,0" CornerRadius="18,18,0,0" Padding="3,9" VerticalAlignment="Stretch">
-                        <Slider x:Name="VolumeSlider" Orientation="Vertical" IsThumbToolTipEnabled="False" Width="32" MinWidth="0" Height="116"
-                                Minimum="0" Maximum="100" SmallChange="5" LargeChange="10" AllowFocusOnInteraction="False"
-                                ValueChanged="OnVolumeChanged" IsEnabled="{x:Bind ViewModel.CanControl, Mode=OneWay}" AutomationProperties.Name="音量"/>
-                    </Border>
                 </Border>
             </Canvas>
             <Canvas x:Name="MenuCanvas" SizeChanged="OnMenuLayoutChanged">
@@ -279,76 +415,115 @@
 
         <Grid x:Name="StateLayer">
             <StackPanel x:Name="OpeningPanel" Spacing="14" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{x:Bind ViewModel.IsOpening, Mode=OneWay}">
-                <Grid Width="40" Height="40">
-                    <Border x:Name="OpeningPing" CornerRadius="20" BorderThickness="1" BorderBrush="{ThemeResource PlayerBigPlayStrokeBrush}" IsHitTestVisible="False"/>
+                <Grid Width="44" Height="44">
+                    <Border x:Name="OpeningPing" CornerRadius="22" BorderThickness="1" BorderBrush="{ThemeResource PlayerBigPlayStrokeBrush}" IsHitTestVisible="False"/>
                     <ProgressRing x:Name="OpeningSpinner" IsActive="False" Width="24" Height="24" Foreground="{ThemeResource PlayerTextPrimaryBrush}"/>
                 </Grid>
-                <TextBlock FontFamily="{StaticResource MiSansRegularFontFamily}" Text="正在打开" Foreground="{ThemeResource PlayerTextPrimaryBrush}" FontSize="18" HorizontalAlignment="Center"/>
-                <TextBlock FontFamily="{StaticResource MiSansRegularFontFamily}" x:Name="SlowOpeningHint" Text="片源响应较慢" Foreground="{ThemeResource PlayerTextSecondaryBrush}" Visibility="{x:Bind ViewModel.IsSlowOpening, Mode=OneWay}"/>
-                <Button x:Name="SlowOpeningCloseButton" Content="关闭播放页" AutomationProperties.Name="关闭播放页" Style="{ThemeResource PlayerButton}" Click="OnCloseClick" HorizontalAlignment="Center" IsHitTestVisible="True" Visibility="{x:Bind ViewModel.IsSlowOpening, Mode=OneWay}"/>
+                <TextBlock FontFamily="{StaticResource MiSansMediumFontFamily}" Text="正在打开" Foreground="{ThemeResource PlayerTextPrimaryBrush}" FontSize="15" FontWeight="Medium" HorizontalAlignment="Center"/>
+                <TextBlock FontFamily="{StaticResource MiSansRegularFontFamily}" x:Name="SlowOpeningHint" Text="片源响应较慢" FontSize="13" Foreground="{ThemeResource PlayerTextSecondaryBrush}" HorizontalAlignment="Center" Visibility="{x:Bind ViewModel.IsSlowOpening, Mode=OneWay}"/>
+                <Button x:Name="SlowOpeningCloseButton" Content="关闭播放页" AutomationProperties.Name="关闭播放页" Style="{ThemeResource PlayerPillButton}" Height="34" Padding="16,0" CornerRadius="17" Click="OnCloseClick" HorizontalAlignment="Center" IsHitTestVisible="True" Visibility="{x:Bind ViewModel.IsSlowOpening, Mode=OneWay}"/>
             </StackPanel>
-            <Border x:Name="BufferingPill" Background="{ThemeResource PlayerPillBrush}" BorderBrush="{ThemeResource PlayerPanelStrokeBrush}" BorderThickness="1" CornerRadius="18" Padding="16,8" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,32,0,0"
-                    Visibility="{x:Bind ViewModel.IsBuffering, Mode=OneWay}">
-                <StackPanel Orientation="Horizontal" Spacing="10"><Ellipse x:Name="BufferingDot" Width="6" Height="6" Fill="{ThemeResource PlayerFillBrush}"/><TextBlock FontFamily="{StaticResource MiSansRegularFontFamily}" Text="缓冲中…" Foreground="{ThemeResource PlayerTextPrimaryBrush}"/></StackPanel>
-            </Border>
-            <Border x:Name="KeyHint" Background="{ThemeResource PlayerPillBrush}" BorderBrush="{ThemeResource PlayerPanelStrokeBrush}" BorderThickness="1" CornerRadius="18" Padding="16,8" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,32,0,0" Visibility="Collapsed" IsHitTestVisible="False">
-                <TextBlock FontFamily="{StaticResource MiSansRegularFontFamily}" x:Name="KeyHintLabel" Foreground="{ThemeResource PlayerTextPrimaryBrush}" AutomationProperties.LiveSetting="Polite"/>
+            <Grid x:Name="BufferingPill" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,24,0,0" Visibility="{x:Bind ViewModel.IsBuffering, Mode=OneWay}">
+                <Border CornerRadius="18" themes:SoftShadow.Kind="Dropdown" IsHitTestVisible="False"/>
+                <Border Background="{ThemeResource PlayerPillBrush}" BorderBrush="{ThemeResource PlayerMenuStrokeBrush}" BorderThickness="1" CornerRadius="18" Padding="16,8">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <Ellipse x:Name="BufferingDot" Width="6" Height="6" Fill="{ThemeResource PlayerFillBrush}"/>
+                        <TextBlock FontFamily="{StaticResource MiSansMediumFontFamily}" FontSize="13" FontWeight="Medium" Text="缓冲中…" Foreground="{ThemeResource PlayerTextPrimaryBrush}"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+            <Border x:Name="KeyHint" Background="{ThemeResource PlayerPillBrush}" BorderBrush="{ThemeResource PlayerMenuStrokeBrush}" BorderThickness="1" CornerRadius="18" Padding="16,8" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,24,0,0" Visibility="Collapsed" IsHitTestVisible="False">
+                <TextBlock FontFamily="{StaticResource MiSansMediumFontFamily}" FontSize="13" FontWeight="Medium" x:Name="KeyHintLabel" Foreground="{ThemeResource PlayerTextPrimaryBrush}" AutomationProperties.LiveSetting="Polite"/>
             </Border>
             <Grid x:Name="ErrorPanel" Width="380" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{x:Bind ViewModel.IsFailed, Mode=OneWay}">
-                <Border CornerRadius="18" themes:SoftShadow.Kind="Popup" IsHitTestVisible="False"/>
-                <Border Padding="26" Background="{ThemeResource PlayerFailureBrush}" BorderBrush="{ThemeResource PlayerPanelStrokeBrush}" BorderThickness="1" CornerRadius="18">
+                <Border CornerRadius="16" themes:SoftShadow.Kind="Popup" IsHitTestVisible="False"/>
+                <Border Padding="26" Background="{ThemeResource PlayerFailureBrush}" BorderBrush="{ThemeResource PlayerMenuStrokeBrush}" BorderThickness="1" CornerRadius="16">
                 <StackPanel Spacing="14" IsHitTestVisible="True">
-                    <themes:LineIcon Glyph="{StaticResource IconAlertCircle}" Width="32" Height="32" Foreground="{ThemeResource PlayerTextPrimaryBrush}"/>
-                    <TextBlock FontFamily="{StaticResource MiSansSemiboldFontFamily}" Text="这部片子暂时打不开" Foreground="{ThemeResource PlayerTextPrimaryBrush}" FontSize="18" FontWeight="SemiBold" TextAlignment="Center"/>
-                    <TextBlock FontFamily="{StaticResource MiSansRegularFontFamily}" Text="{x:Bind ViewModel.ErrorText, Mode=OneWay}" TextWrapping="Wrap" TextAlignment="Center" Foreground="{ThemeResource PlayerTextSecondaryBrush}"/>
-                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
-                        <Button x:Name="RetryButton" Style="{ThemeResource PlayerButton}" Content="从断点重试" AutomationProperties.Name="从断点重试" Click="OnRetryClick"/>
-                        <Button x:Name="ErrorCloseButton" Style="{ThemeResource PlayerButton}" Content="关闭" AutomationProperties.Name="关闭播放" Click="OnCloseClick"/>
+                    <themes:LineIcon Glyph="{StaticResource IconAlertCircle}" Width="30" Height="30" Foreground="{ThemeResource PlayerTextPrimaryBrush}"/>
+                    <TextBlock FontFamily="{StaticResource MiSansSemiboldFontFamily}" Text="这部片子暂时打不开" Foreground="{ThemeResource PlayerTextPrimaryBrush}" FontSize="17" FontWeight="SemiBold" TextAlignment="Center"/>
+                    <TextBlock FontFamily="{StaticResource MiSansRegularFontFamily}" Text="{x:Bind ViewModel.ErrorText, Mode=OneWay}" FontSize="13" TextWrapping="Wrap" TextAlignment="Center" Foreground="{ThemeResource PlayerTextSecondaryBrush}"/>
+                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,4,0,0">
+                        <Button x:Name="RetryButton" Style="{StaticResource PlayerSolidButton}" Height="36" Padding="18,0" CornerRadius="18" Content="从断点重试" AutomationProperties.Name="从断点重试" Click="OnRetryClick"/>
+                        <Button x:Name="ErrorCloseButton" Style="{ThemeResource PlayerPillButton}" Height="36" Padding="18,0" CornerRadius="18" Content="关闭" AutomationProperties.Name="关闭播放" Click="OnCloseClick"/>
                     </StackPanel>
                 </StackPanel>
                 </Border>
             </Grid>
         </Grid>
 
-        <Grid x:Name="UpNext" Width="360" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,112" Visibility="Collapsed">
-            <Border CornerRadius="18" themes:SoftShadow.Kind="Popup" IsHitTestVisible="False"/>
-            <Border Padding="16" CornerRadius="18" Background="{ThemeResource PlayerPanelBrush}" BorderBrush="{ThemeResource PlayerPanelStrokeBrush}" BorderThickness="1">
-            <StackPanel Spacing="8">
-                <TextBlock FontFamily="{StaticResource MiSansRegularFontFamily}" Text="即将播放" Foreground="{ThemeResource PlayerTextSecondaryBrush}" FontSize="12"/>
-                <TextBlock FontFamily="{StaticResource MiSansSemiboldFontFamily}" Text="{x:Bind ViewModel.NextTitle, Mode=OneWay}" Foreground="{ThemeResource PlayerTextPrimaryBrush}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                <StackPanel Orientation="Horizontal" Spacing="8"><Button x:Name="UpNextPlayButton" Content="立即播放" AutomationProperties.Name="立即播放下一集" Style="{ThemeResource PlayerButton}" Click="OnNextClick"/><Button x:Name="UpNextCancelButton" Content="取消" AutomationProperties.Name="取消即将播放提示" Style="{ThemeResource PlayerButton}" Click="OnDismissUpNextClick"/><TextBlock FontFamily="{StaticResource MiSansRegularFontFamily}" Text="{x:Bind ViewModel.RemainingText, Mode=OneWay}" Foreground="{ThemeResource PlayerTextSecondaryBrush}" VerticalAlignment="Center"/></StackPanel>
+        <Grid x:Name="UpNext" Width="340" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,104" Visibility="Collapsed">
+            <Border CornerRadius="16" themes:SoftShadow.Kind="Popup" IsHitTestVisible="False"/>
+            <Border Padding="16,14" CornerRadius="16" Background="{ThemeResource PlayerPanelBrush}" BorderBrush="{ThemeResource PlayerMenuStrokeBrush}" BorderThickness="1">
+            <StackPanel Spacing="10">
+                <Grid>
+                    <TextBlock FontFamily="{StaticResource MiSansMediumFontFamily}" Text="即将播放" Foreground="{ThemeResource PlayerTextSecondaryBrush}" FontSize="12" FontWeight="Medium" VerticalAlignment="Center"/>
+                    <TextBlock FontFamily="{StaticResource MiSansMediumFontFamily}" Text="{x:Bind ViewModel.RemainingText, Mode=OneWay}" Foreground="{ThemeResource PlayerTextTertiaryBrush}" FontSize="12" FontWeight="Medium" HorizontalAlignment="Right" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
+                </Grid>
+                <TextBlock FontFamily="{StaticResource MiSansSemiboldFontFamily}" Text="{x:Bind ViewModel.NextTitle, Mode=OneWay}" Foreground="{ThemeResource PlayerTextPrimaryBrush}" FontSize="14.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
+                    <Button x:Name="UpNextPlayButton" Content="立即播放" AutomationProperties.Name="立即播放下一集" Style="{StaticResource PlayerSolidButton}" Height="34" Padding="16,0" CornerRadius="17" Click="OnNextClick"/>
+                    <Button x:Name="UpNextCancelButton" Content="取消" AutomationProperties.Name="取消即将播放提示" Style="{ThemeResource PlayerPillButton}" Height="34" Padding="16,0" CornerRadius="17" Click="OnDismissUpNextClick"/>
+                </StackPanel>
             </StackPanel>
             </Border>
         </Grid>
 
         </Grid>
-        <Grid x:Name="EpisodePanel" Grid.Column="1" Width="208" Margin="0,12,0,0" Background="Transparent" Visibility="Collapsed">
+        <!-- 选集侧栏：不加硬外框，直接落在窗口通透亚克力上，与左侧导航栏保持一致的轻盈呼吸感 -->
+        <Grid x:Name="EpisodePanel" Grid.Column="1" Width="228" Margin="0,12,8,12" Background="Transparent" Visibility="Collapsed">
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-            <Grid Padding="12,8,12,12">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <TextBlock FontFamily="{StaticResource MiSansSemiboldFontFamily}" Text="选集" Foreground="{ThemeResource TextPrimaryBrush}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                <Button x:Name="EpisodeListButton" Grid.Column="1" Style="{StaticResource EpisodeButton}" Width="32" Click="OnEpisodeListClick" ToolTipService.ToolTip="列表" AutomationProperties.Name="选集列表"><themes:LineIcon Glyph="{StaticResource IconList}" Width="16" Height="16"/></Button>
-                <Button x:Name="EpisodeGridButton" Grid.Column="2" Style="{StaticResource EpisodeButton}" Width="32" Click="OnEpisodeGridClick" ToolTipService.ToolTip="集号" AutomationProperties.Name="选集网格"><themes:LineIcon Glyph="{StaticResource IconGrid}" Width="16" Height="16"/></Button>
+            <Grid Padding="14,6,8,10">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <TextBlock FontFamily="{StaticResource MiSansSemiboldFontFamily}" Text="选集" Foreground="{ThemeResource TextPrimaryBrush}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    <TextBlock FontFamily="{StaticResource MiSansRegularFontFamily}" Text="{x:Bind ViewModel.EpisodeCountText, Mode=OneWay}" Foreground="{ThemeResource TextTertiaryBrush}" FontSize="12" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
+                </StackPanel>
+                <Border Grid.Column="1" Background="{ThemeResource SegmentTrackBrush}" CornerRadius="8" Padding="2">
+                    <StackPanel Orientation="Horizontal" Spacing="2">
+                        <Grid>
+                            <Border x:Name="EpisodeGridActiveBg" Background="{ThemeResource SegmentThumbBrush}" BorderBrush="{ThemeResource SegmentThumbStrokeBrush}" BorderThickness="1" CornerRadius="6" IsHitTestVisible="False"/>
+                            <Button x:Name="EpisodeGridButton" Style="{StaticResource EpisodeLayoutToggleButton}" Click="OnEpisodeGridClick" ToolTipService.ToolTip="集号" AutomationProperties.Name="选集网格">
+                                <themes:LineIcon Glyph="{StaticResource IconGrid}" Width="14" Height="14"/>
+                            </Button>
+                        </Grid>
+                        <Grid>
+                            <Border x:Name="EpisodeListActiveBg" Background="{ThemeResource SegmentThumbBrush}" BorderBrush="{ThemeResource SegmentThumbStrokeBrush}" BorderThickness="1" CornerRadius="6" Opacity="0" IsHitTestVisible="False"/>
+                            <Button x:Name="EpisodeListButton" Style="{StaticResource EpisodeLayoutToggleButton}" Click="OnEpisodeListClick" ToolTipService.ToolTip="列表" AutomationProperties.Name="选集列表">
+                                <themes:LineIcon Glyph="{StaticResource IconList}" Width="14" Height="14"/>
+                            </Button>
+                        </Grid>
+                    </StackPanel>
+                </Border>
             </Grid>
             <ScrollViewer x:Name="EpisodeListScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
-                <ItemsRepeater x:Name="EpisodeList" ItemsSource="{x:Bind ViewModel.Episodes}" Margin="12,0,12,16">
+                <ItemsRepeater x:Name="EpisodeList" ItemsSource="{x:Bind ViewModel.Episodes}" Margin="10,2,6,14">
                     <ItemsRepeater.Layout><StackLayout Spacing="2"/></ItemsRepeater.Layout>
                     <ItemsRepeater.ItemTemplate><DataTemplate x:DataType="vm:PlayerEpisodeViewModel">
                         <Button Style="{StaticResource EpisodeButton}" IsEnabled="{x:Bind CanSelect, Mode=OneWay}" HorizontalAlignment="Stretch" Tag="{x:Bind ItemId}" Click="OnEpisodeClick" AutomationProperties.Name="{x:Bind AccessibleName, Mode=OneWay}">
                             <Grid>
-                                <Border Visibility="{x:Bind IsCurrent, Mode=OneWay}" Background="{ThemeResource PlayerEpisodeCurrentBrush}" BorderBrush="{ThemeResource PlayerEpisodeSelectedStrokeBrush}" BorderThickness="1" CornerRadius="8"/>
-                                <TextBlock FontFamily="{StaticResource MiSansRegularFontFamily}" Text="{x:Bind Title}" Margin="10,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" FontSize="13"/>
+                                <Border Visibility="{x:Bind IsCurrent, Mode=OneWay}" Background="{ThemeResource PlayerEpisodeCurrentListBrush}" BorderBrush="{ThemeResource PlayerEpisodeSelectedStrokeBrush}" BorderThickness="1" CornerRadius="8"/>
+                                <Border Visibility="{x:Bind IsCurrent, Mode=OneWay}" Width="3" Height="16" CornerRadius="1.5" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="4,0,0,0" Background="{ThemeResource AccentBrush}"/>
+                                <Grid Margin="13,0,10,0" ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="22"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                    <TextBlock FontFamily="{StaticResource MiSansMediumFontFamily}" Text="{x:Bind PaddedNumber}" Foreground="{ThemeResource TextTertiaryBrush}" FontSize="12" FontWeight="Medium" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
+                                    <TextBlock Grid.Column="1" FontFamily="{StaticResource MiSansRegularFontFamily}" Text="{x:Bind Title}" Foreground="{ThemeResource TextPrimaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" FontSize="13"/>
+                                </Grid>
                             </Grid>
                         </Button>
                     </DataTemplate></ItemsRepeater.ItemTemplate>
                 </ItemsRepeater>
             </ScrollViewer>
             <ScrollViewer x:Name="EpisodeGridScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <ItemsRepeater x:Name="EpisodeGrid" ItemsSource="{x:Bind ViewModel.Episodes}" Margin="12,0,12,16">
-                    <ItemsRepeater.Layout><UniformGridLayout MinItemWidth="40" MinItemHeight="40" MaximumRowsOrColumns="4" MinColumnSpacing="6" MinRowSpacing="6" ItemsStretch="Fill"/></ItemsRepeater.Layout>
+                <ItemsRepeater x:Name="EpisodeGrid" ItemsSource="{x:Bind ViewModel.Episodes}" Margin="12,4,8,14">
+                    <ItemsRepeater.Layout><UniformGridLayout MinItemWidth="44" MinItemHeight="38" MaximumRowsOrColumns="4" MinColumnSpacing="6" MinRowSpacing="6" ItemsStretch="Fill"/></ItemsRepeater.Layout>
                     <ItemsRepeater.ItemTemplate><DataTemplate x:DataType="vm:PlayerEpisodeViewModel">
-                        <Button Style="{StaticResource EpisodeButton}" Height="40" IsEnabled="{x:Bind CanSelect, Mode=OneWay}" Tag="{x:Bind ItemId}" Click="OnEpisodeClick" ToolTipService.ToolTip="{x:Bind Title}" AutomationProperties.Name="{x:Bind AccessibleName, Mode=OneWay}">
-                            <Grid><Border Visibility="{x:Bind IsCurrent, Mode=OneWay}" Background="{ThemeResource PlayerEpisodeCurrentBrush}" BorderBrush="{ThemeResource PlayerEpisodeSelectedStrokeBrush}" BorderThickness="1" CornerRadius="8"/><TextBlock FontFamily="{StaticResource MiSansMediumFontFamily}" Text="{x:Bind Number}" FontSize="13" FontWeight="Medium" HorizontalAlignment="Center" VerticalAlignment="Center"/></Grid>
+                        <Button Style="{StaticResource EpisodeTileButton}" Height="38" IsEnabled="{x:Bind CanSelect, Mode=OneWay}" Tag="{x:Bind ItemId}" Click="OnEpisodeClick" ToolTipService.ToolTip="{x:Bind Title}" AutomationProperties.Name="{x:Bind AccessibleName, Mode=OneWay}">
+                            <Grid>
+                                <TextBlock FontFamily="{StaticResource MiSansMediumFontFamily}" Text="{x:Bind Number}" FontSize="13" FontWeight="Medium" Foreground="{ThemeResource TextPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
+                                <Border Visibility="{x:Bind IsCurrent, Mode=OneWay}" Background="{ThemeResource PlayerEpisodeCurrentBrush}" CornerRadius="8" Margin="-1">
+                                    <TextBlock FontFamily="{StaticResource MiSansSemiboldFontFamily}" Text="{x:Bind Number}" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource PlayerEpisodeCurrentForegroundBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
+                                </Border>
+                            </Grid>
                         </Button>
                     </DataTemplate></ItemsRepeater.ItemTemplate>
                 </ItemsRepeater>
