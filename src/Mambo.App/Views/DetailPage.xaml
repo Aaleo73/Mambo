@@ -7,14 +7,14 @@
     xmlns:themes="using:Mambo.App.Themes"
     xmlns:vm="using:Mambo.App.ViewModels">
     <UserControl.Resources>
-        <!-- hero 播放钮：白色胶囊，里面是圆角三角和"播放 第 N 集"；悬停略灰，按下再深一档并略微缩小 -->
+        <!-- hero 主播放钮：44 高亮白胶囊，内置圆角三角与播放进度环 -->
         <Style x:Key="DetailPlayButtonStyle" TargetType="Button">
-            <Setter Property="Height" Value="48"/>
+            <Setter Property="Height" Value="44"/>
             <Setter Property="MinWidth" Value="0"/>
-            <Setter Property="Padding" Value="12,0,22,0"/>
+            <Setter Property="Padding" Value="10,0,22,0"/>
             <Setter Property="Background" Value="{ThemeResource HeroPlayBackgroundBrush}"/>
             <Setter Property="Foreground" Value="{ThemeResource HeroPlayForegroundBrush}"/>
-            <Setter Property="CornerRadius" Value="24"/>
+            <Setter Property="CornerRadius" Value="22"/>
             <Setter Property="UseSystemFocusVisuals" Value="True"/>
             <Setter Property="FocusVisualMargin" Value="-3"/>
             <Setter Property="themes:PressMotion.Scale" Value="0.97"/>
@@ -46,7 +46,54 @@
                 </Setter.Value>
             </Setter>
         </Style>
-        <!-- hero 上的文字链接：白色、带下划线 -->
+        <!-- hero 次操作钮（从头播放）：44 高无框轻透磨砂白玻璃胶囊，与主白胶囊同色系呼应 -->
+        <Style x:Key="DetailSecondaryButtonStyle" TargetType="Button">
+            <Setter Property="Height" Value="44"/>
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="Padding" Value="16,0,18,0"/>
+            <Setter Property="Background" Value="{ThemeResource HeroActionBackgroundBrush}"/>
+            <Setter Property="BorderBrush" Value="{ThemeResource HeroActionStrokeBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Foreground" Value="{ThemeResource HeroActionForegroundBrush}"/>
+            <Setter Property="CornerRadius" Value="22"/>
+            <Setter Property="UseSystemFocusVisuals" Value="True"/>
+            <Setter Property="FocusVisualMargin" Value="-3"/>
+            <Setter Property="themes:PressMotion.Scale" Value="0.97"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid x:Name="Root" Background="Transparent">
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal"/>
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="Surface.Background" Value="{ThemeResource HeroActionHoverBackgroundBrush}"/>
+                                            <Setter Target="Content.Foreground" Value="{ThemeResource HeroActionHoverForegroundBrush}"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="Surface.Background" Value="{ThemeResource HeroActionPressedBackgroundBrush}"/>
+                                            <Setter Target="Content.Foreground" Value="{ThemeResource HeroActionHoverForegroundBrush}"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Disabled">
+                                        <VisualState.Setters><Setter Target="Root.Opacity" Value="0.45"/></VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                            <Border x:Name="Surface" CornerRadius="{TemplateBinding CornerRadius}" Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
+                                <Border.BackgroundTransition><BrushTransition Duration="0:0:0.16"/></Border.BackgroundTransition>
+                                <ContentPresenter x:Name="Content" Content="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                            </Border>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- hero 上的轻量展开/收起文字钮 -->
         <Style x:Key="HeroLinkButtonStyle" TargetType="Button">
             <Setter Property="Padding" Value="0"/>
             <Setter Property="Background" Value="Transparent"/>
@@ -77,60 +124,62 @@
                 </Setter.Value>
             </Setter>
         </Style>
-        <!-- 季胶囊：没选中时没有底，选中是黑 12% 底加半粗体 -->
-        <Style x:Key="SeasonPillStyle" TargetType="ToggleButton">
+        <!-- 季切换项：无外框、无白底的清爽文字页签，当前季下方以细圆角短条轻标 -->
+        <Style x:Key="SeasonTabStyle" TargetType="ToggleButton">
             <Setter Property="MinWidth" Value="0"/>
-            <Setter Property="Height" Value="28"/>
-            <Setter Property="Padding" Value="14,0"/>
+            <Setter Property="Padding" Value="0,4,0,2"/>
             <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Foreground" Value="{ThemeResource TextSecondaryBrush}"/>
             <Setter Property="FontFamily" Value="{StaticResource MiSansMediumFontFamily}"/>
             <Setter Property="FontWeight" Value="Medium"/>
-            <Setter Property="FontSize" Value="{StaticResource CaptionFontSize}"/>
-            <Setter Property="CornerRadius" Value="14"/>
+            <Setter Property="FontSize" Value="16"/>
             <Setter Property="UseSystemFocusVisuals" Value="True"/>
+            <Setter Property="FocusVisualMargin" Value="-6,-2,-6,0"/>
+            <Setter Property="themes:PressMotion.Scale" Value="0.97"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ToggleButton">
-                        <Grid x:Name="Root" Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}" Padding="{TemplateBinding Padding}">
-                            <Grid.BackgroundTransition><BrushTransition Duration="0:0:0.16"/></Grid.BackgroundTransition>
+                        <Grid x:Name="Root" Background="Transparent" Padding="{TemplateBinding Padding}">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
                             <VisualStateManager.VisualStateGroups>
                                 <VisualStateGroup x:Name="CommonStates">
                                     <VisualState x:Name="Normal"/>
                                     <VisualState x:Name="PointerOver">
                                         <VisualState.Setters>
-                                            <Setter Target="Root.Background" Value="{ThemeResource NavHoverBrush}"/>
                                             <Setter Target="Content.Foreground" Value="{ThemeResource TextPrimaryBrush}"/>
                                         </VisualState.Setters>
                                     </VisualState>
                                     <VisualState x:Name="Pressed">
                                         <VisualState.Setters>
-                                            <Setter Target="Root.Background" Value="{ThemeResource NavPressedBrush}"/>
                                             <Setter Target="Content.Foreground" Value="{ThemeResource TextPrimaryBrush}"/>
                                         </VisualState.Setters>
                                     </VisualState>
                                     <VisualState x:Name="Checked">
                                         <VisualState.Setters>
-                                            <Setter Target="Root.Background" Value="{ThemeResource NavActiveBrush}"/>
                                             <Setter Target="Content.Foreground" Value="{ThemeResource TextPrimaryBrush}"/>
                                             <Setter Target="Content.FontFamily" Value="{StaticResource MiSansSemiboldFontFamily}"/>
                                             <Setter Target="Content.FontWeight" Value="SemiBold"/>
+                                            <Setter Target="Indicator.Opacity" Value="1"/>
                                         </VisualState.Setters>
                                     </VisualState>
                                     <VisualState x:Name="CheckedPointerOver">
                                         <VisualState.Setters>
-                                            <Setter Target="Root.Background" Value="{ThemeResource NavActiveBrush}"/>
                                             <Setter Target="Content.Foreground" Value="{ThemeResource TextPrimaryBrush}"/>
                                             <Setter Target="Content.FontFamily" Value="{StaticResource MiSansSemiboldFontFamily}"/>
                                             <Setter Target="Content.FontWeight" Value="SemiBold"/>
+                                            <Setter Target="Indicator.Opacity" Value="1"/>
                                         </VisualState.Setters>
                                     </VisualState>
                                     <VisualState x:Name="CheckedPressed">
                                         <VisualState.Setters>
-                                            <Setter Target="Root.Background" Value="{ThemeResource NavActiveBrush}"/>
                                             <Setter Target="Content.Foreground" Value="{ThemeResource TextPrimaryBrush}"/>
                                             <Setter Target="Content.FontFamily" Value="{StaticResource MiSansSemiboldFontFamily}"/>
                                             <Setter Target="Content.FontWeight" Value="SemiBold"/>
+                                            <Setter Target="Indicator.Opacity" Value="1"/>
                                         </VisualState.Setters>
                                     </VisualState>
                                 </VisualStateGroup>
@@ -138,77 +187,75 @@
                             <ContentPresenter x:Name="Content" Content="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}"
                                               FontFamily="{TemplateBinding FontFamily}" FontWeight="{TemplateBinding FontWeight}"
                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            <Border x:Name="Indicator" Grid.Row="1" Width="20" Height="2.5" Margin="0,5,0,0" CornerRadius="1.25"
+                                    HorizontalAlignment="Center" Background="{ThemeResource AccentBrush}" Opacity="0" IsHitTestVisible="False"/>
                         </Grid>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
         </Style>
         <Style x:Key="HeroShadowedTextStyle" TargetType="TextBlock" BasedOn="{StaticResource HeroMetaTextStyle}">
-            <Setter Property="FontFamily" Value="{StaticResource MiSansSemiboldFontFamily}"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="FontFamily" Value="{StaticResource MiSansMediumFontFamily}"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+            <Setter Property="FontSize" Value="13.5"/>
             <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
         </Style>
     </UserControl.Resources>
     <Grid>
         <!-- 详情页的滚动条不显示，和原版一样 -->
         <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Hidden" Visibility="{x:Bind ViewModel.HasContent, Mode=OneWay}" ViewChanged="OnScrollViewChanged">
-            <StackPanel Padding="0,0,0,32">
-                <Grid x:Name="Hero" Height="560" Background="{ThemeResource HeroBackgroundBrush}">
-                    <!-- 文字块贴着 hero 底边；播放钮在右下角 -->
-                    <Grid x:Name="Info" VerticalAlignment="Bottom" Margin="32,0,32,12" MinHeight="72" ColumnSpacing="24">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <Grid x:Name="Copy" HorizontalAlignment="Left" MaxWidth="764">
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="Auto"/>
-                            </Grid.RowDefinitions>
-                            <Grid ColumnSpacing="20">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
-                                </Grid.ColumnDefinitions>
-                                <Grid x:Name="LogoArea" Width="360" Height="130">
-                                    <Border x:Name="TitleShadow"/>
-                                    <images:RemoteImage x:Name="LogoArt" Source="{x:Bind ViewModel.Logo, Mode=OneWay}" Priority="Hero" DecodeWidth="360" Stretch="Uniform"
-                                                        ImageAlignmentX="Left" Visibility="{x:Bind ViewModel.HasLogo, Mode=OneWay}" ImageOpened="OnLogoOpened"/>
-                                    <TextBlock x:Name="Heading" Style="{StaticResource HeroTitleTextStyle}" Text="{x:Bind ViewModel.Title, Mode=OneWay}"/>
-                                </Grid>
-                                <Grid x:Name="MetaArea" Grid.Column="1" VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="0,0,0,8">
-                                    <Border x:Name="MetaShadow"/>
-                                    <StackPanel x:Name="MetaRow" Orientation="Horizontal" Spacing="12"/>
-                                </Grid>
-                            </Grid>
-                            <Grid x:Name="EpisodeArea" Grid.Row="1" Margin="0,10,0,0" MaxWidth="672" HorizontalAlignment="Left"
-                                  Visibility="{x:Bind ViewModel.HasEpisodeLine, Mode=OneWay}">
-                                <Border x:Name="EpisodeShadow"/>
-                                <TextBlock x:Name="EpisodeText" Style="{StaticResource HeroShadowedTextStyle}" Text="{x:Bind ViewModel.EpisodeLine, Mode=OneWay}"/>
-                            </Grid>
-                            <Grid x:Name="OverviewArea" Grid.Row="2" Height="48" Margin="0,10,0,0" MaxWidth="672" HorizontalAlignment="Left">
-                                <Border x:Name="OverviewShadow"/>
-                                <TextBlock x:Name="OverviewText" Style="{StaticResource HeroOverviewTextStyle}" VerticalAlignment="Top" Text="{x:Bind ViewModel.Overview, Mode=OneWay}"/>
-                            </Grid>
+            <StackPanel Padding="0,0,0,36">
+                <Grid x:Name="Hero" MinHeight="500" Background="{ThemeResource HeroBackgroundBrush}">
+                    <!-- 单轴左对齐杂志排版：与下方季条、剧集、演职人员共守 24px 左网格线，右半边剧照完整呼吸 -->
+                    <StackPanel x:Name="Copy" VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="24,72,32,28" MaxWidth="620" Spacing="10">
+                        <Grid x:Name="LogoArea" MaxWidth="360" HorizontalAlignment="Left">
+                            <Border x:Name="TitleShadow"/>
+                            <images:RemoteImage x:Name="LogoArt" Source="{x:Bind ViewModel.Logo, Mode=OneWay}" Priority="Hero" DecodeWidth="360"
+                                                Width="340" Height="112" Stretch="Uniform"
+                                                ImageAlignmentX="Left" ImageAlignmentY="Bottom"
+                                                Visibility="{x:Bind ViewModel.HasLogo, Mode=OneWay}" ImageOpened="OnLogoOpened"/>
+                            <TextBlock x:Name="Heading" Style="{StaticResource HeroTitleTextStyle}" Text="{x:Bind ViewModel.Title, Mode=OneWay}"
+                                       TextWrapping="Wrap" MaxLines="2"/>
                         </Grid>
-                        <StackPanel x:Name="Actions" Grid.Column="1" Orientation="Horizontal" Spacing="16" VerticalAlignment="Bottom">
-                            <!-- 胶囊左侧：还剩多久；有进度时可以从头播放。这一块不在文字区的压暗范围里，所以自带一层半透明深底，亮画面上也看得清 -->
-                            <Border x:Name="LabelBlock" VerticalAlignment="Center" Height="32" Padding="12,0" CornerRadius="16" Background="{ThemeResource HeroBadgeFillBrush}"
-                                    Visibility="{x:Bind ViewModel.HasPlayHint, Mode=OneWay}">
-                                <StackPanel Orientation="Horizontal" Spacing="10">
-                                    <TextBlock Style="{StaticResource HeroMetaTextStyle}" Foreground="{ThemeResource HeroHintForegroundBrush}" VerticalAlignment="Center"
-                                               Text="{x:Bind ViewModel.PlayHint, Mode=OneWay}"/>
-                                    <Button x:Name="ReplayButton" Style="{StaticResource HeroLinkButtonStyle}" VerticalAlignment="Center" Click="OnReplayClick"
-                                            Visibility="{x:Bind ViewModel.CanReplay, Mode=OneWay}" AutomationProperties.Name="从头播放">
-                                        <TextBlock Style="{StaticResource HeroMetaTextStyle}" Foreground="{ThemeResource HeroHintForegroundBrush}" Text="从头播放" TextDecorations="Underline"/>
-                                    </Button>
-                                </StackPanel>
-                            </Border>
+
+                        <Grid x:Name="MetaArea" HorizontalAlignment="Left" Margin="0,2,0,0">
+                            <Border x:Name="MetaShadow"/>
+                            <StackPanel x:Name="MetaRow" Orientation="Horizontal" Spacing="12"/>
+                        </Grid>
+
+                        <StackPanel x:Name="ContextLineArea" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Left"
+                                    Visibility="{x:Bind ViewModel.HasContextLine, Mode=OneWay}">
+                            <Grid Visibility="{x:Bind ViewModel.HasEpisodeLine, Mode=OneWay}">
+                                <Border x:Name="EpisodeShadow"/>
+                                <TextBlock x:Name="EpisodeText" Style="{StaticResource HeroShadowedTextStyle}" Text="{x:Bind ViewModel.EpisodeLine, Mode=OneWay}" MaxWidth="420"/>
+                            </Grid>
+                            <TextBlock Text="·" Foreground="{ThemeResource HeroSeparatorBrush}" FontSize="13" VerticalAlignment="Center"
+                                       Visibility="{x:Bind ViewModel.HasContextDot, Mode=OneWay}" IsHitTestVisible="False"/>
+                            <Grid Visibility="{x:Bind ViewModel.HasPlayHint, Mode=OneWay}">
+                                <Border x:Name="HintShadow"/>
+                                <TextBlock x:Name="PlayHintText" Style="{StaticResource HeroMetaTextStyle}" Foreground="{ThemeResource HeroHintForegroundBrush}"
+                                           FontSize="13" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular" Text="{x:Bind ViewModel.PlayHint, Mode=OneWay}"/>
+                            </Grid>
+                        </StackPanel>
+
+                        <StackPanel x:Name="OverviewArea" MaxWidth="580" HorizontalAlignment="Left" Spacing="4">
+                            <Grid>
+                                <Border x:Name="OverviewShadow"/>
+                                <TextBlock x:Name="OverviewText" Style="{StaticResource HeroOverviewTextStyle}" FontSize="13.5" LineHeight="22"
+                                           MaxLines="2" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+                                           IsTextTrimmedChanged="OnOverviewTrimmedChanged" Text="{x:Bind ViewModel.Overview, Mode=OneWay}"/>
+                            </Grid>
+                            <Button x:Name="OverviewToggleButton" Style="{StaticResource HeroLinkButtonStyle}" HorizontalAlignment="Left"
+                                    Click="OnOverviewToggleClick" Visibility="Collapsed" AutomationProperties.Name="展开完整简介">
+                                <TextBlock x:Name="OverviewToggleText" FontFamily="{StaticResource MiSansMediumFontFamily}" FontWeight="Medium" FontSize="12" Text="展开"/>
+                            </Button>
+                        </StackPanel>
+
+                        <StackPanel x:Name="Actions" Orientation="Horizontal" Spacing="12" Margin="0,6,0,0">
                             <Button x:Name="PlayButton" Style="{StaticResource DetailPlayButtonStyle}" VerticalAlignment="Center" Click="OnPlayClick"
                                     IsEnabled="{x:Bind ViewModel.CanPlay, Mode=OneWay}" AutomationProperties.Name="{x:Bind ViewModel.PlayLabel, Mode=OneWay}">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Grid Width="28" Height="28">
+                                    <Grid Width="26" Height="26">
                                         <!-- 进度环围着三角：底圈黑 14%，已看部分近黑；没有进度时只剩三角 -->
                                         <Grid x:Name="PlayProgress" IsHitTestVisible="False" Visibility="{x:Bind ViewModel.HasProgress, Mode=OneWay}"
                                               RenderTransformOrigin="0.5,0.5">
@@ -217,33 +264,41 @@
                                             <Ellipse x:Name="PlayProgressArc" Stroke="{ThemeResource HeroProgressBrush}" StrokeThickness="2.4"
                                                      StrokeDashCap="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                                         </Grid>
-                                        <themes:LineIcon Glyph="{StaticResource IconPlay}" Filled="True" Width="18" Height="18" HorizontalAlignment="Center"/>
+                                        <themes:LineIcon Glyph="{StaticResource IconPlay}" Filled="True" Width="16" Height="16" Margin="1,0,0,0" HorizontalAlignment="Center"/>
                                     </Grid>
                                     <TextBlock Style="{StaticResource ButtonLabelTextStyle}" FontFamily="{StaticResource MiSansSemiboldFontFamily}" FontWeight="SemiBold"
                                                FontSize="{StaticResource BodyFontSize}" VerticalAlignment="Center" Text="{x:Bind ViewModel.PlayLabel, Mode=OneWay}"/>
                                 </StackPanel>
                             </Button>
+                            <Button x:Name="ReplayButton" Style="{StaticResource DetailSecondaryButtonStyle}" VerticalAlignment="Center" Click="OnReplayClick"
+                                    Visibility="{x:Bind ViewModel.CanReplay, Mode=OneWay}" AutomationProperties.Name="从头播放">
+                                <StackPanel Orientation="Horizontal" Spacing="7">
+                                    <themes:LineIcon Glyph="{StaticResource IconRefresh}" Width="14" Height="14" StrokeWidth="2.0" VerticalAlignment="Center"/>
+                                    <TextBlock Style="{StaticResource ButtonLabelTextStyle}" FontSize="13.5" VerticalAlignment="Center" Text="从头播放"/>
+                                </StackPanel>
+                            </Button>
                         </StackPanel>
-                    </Grid>
+                    </StackPanel>
                 </Grid>
+
                 <StackPanel Orientation="Horizontal" Margin="24,0,24,16" Spacing="12" Visibility="{x:Bind ViewModel.HasRefreshError, Mode=OneWay}">
                     <TextBlock Style="{StaticResource BodySmallTextStyle}" Text="内容更新失败" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center"/>
                     <Button Style="{StaticResource SoftButtonStyle}" Content="重试" Click="OnRetryClick"/>
                 </StackPanel>
 
-                <!-- 季与集：左边是季胶囊，右边是翻页箭头，下面是剧集行 -->
-                <StackPanel Margin="0,0,0,26" Visibility="{x:Bind ViewModel.ShowEpisodeSection, Mode=OneWay}">
-                    <Grid Margin="24,0,24,12" MinHeight="28" ColumnSpacing="16">
+                <!-- 季与集：左侧无框清爽文字季切换，右侧翻页箭头，下方清爽剧集行 -->
+                <StackPanel Margin="0,12,0,28" Visibility="{x:Bind ViewModel.ShowEpisodeSection, Mode=OneWay}">
+                    <Grid Margin="24,0,24,14" MinHeight="34" ColumnSpacing="16">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <ScrollViewer x:Name="SeasonScroller" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" VerticalScrollMode="Disabled">
                             <ItemsRepeater ItemsSource="{x:Bind ViewModel.Seasons}">
-                                <ItemsRepeater.Layout><StackLayout Orientation="Horizontal" Spacing="6"/></ItemsRepeater.Layout>
+                                <ItemsRepeater.Layout><StackLayout Orientation="Horizontal" Spacing="22"/></ItemsRepeater.Layout>
                                 <ItemsRepeater.ItemTemplate>
                                     <DataTemplate x:DataType="vm:DetailSeasonViewModel">
-                                        <ToggleButton Style="{StaticResource SeasonPillStyle}" Content="{x:Bind Title}" IsChecked="{x:Bind IsSelected, Mode=OneWay}" Tag="{x:Bind Id}" Click="OnSeasonClick"/>
+                                        <ToggleButton Style="{StaticResource SeasonTabStyle}" Content="{x:Bind Title}" IsChecked="{x:Bind IsSelected, Mode=OneWay}" Tag="{x:Bind Id}" Click="OnSeasonClick"/>
                                     </DataTemplate>
                                 </ItemsRepeater.ItemTemplate>
                             </ItemsRepeater>
@@ -261,7 +316,7 @@
                         <TextBlock Style="{StaticResource BodySmallTextStyle}" Foreground="{ThemeResource TextSecondaryBrush}" Text="{x:Bind ViewModel.SeriesErrorText, Mode=OneWay}" VerticalAlignment="Center" TextWrapping="Wrap"/>
                         <Button Style="{StaticResource SoftButtonStyle}" Content="重试" Click="OnRetryClick"/>
                     </StackPanel>
-                    <!-- 轨道比卡片（222）加上下留白（各 8）多 2：缩放取整后卡片会略高于 222，刚好卡满时 ItemsRepeater 会被布局裁剪，上浮的卡片顶边就被切掉 -->
+                    <!-- 轨道比卡片（222）加上下留白（各 8）多 2：保证上浮与选中框都不被裁剪 -->
                     <Grid Height="240" Margin="4,-8,4,0">
                         <ScrollView x:Name="EpisodeScroller" Height="240" ContentOrientation="Horizontal"
                                     HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"
@@ -287,8 +342,8 @@
                     <controls:StateView Title="暂无剧集" Visibility="{x:Bind ViewModel.IsEpisodesEmpty, Mode=OneWay}"/>
                 </StackPanel>
 
-                <StackPanel Margin="0,12,0,0" Visibility="{x:Bind ViewModel.HasPeople, Mode=OneWay}">
-                    <Grid Margin="24,0,24,16" ColumnSpacing="16">
+                <StackPanel Margin="0,16,0,0" Visibility="{x:Bind ViewModel.HasPeople, Mode=OneWay}">
+                    <Grid Margin="24,0,24,14" ColumnSpacing="16">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
@@ -303,23 +358,23 @@
                             </Button>
                         </StackPanel>
                     </Grid>
-                    <ScrollView x:Name="PeopleScroller" Height="228" ContentOrientation="Horizontal"
+                    <ScrollView x:Name="PeopleScroller" Height="232" ContentOrientation="Horizontal"
                                 HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"
                                 VerticalScrollMode="Disabled" IgnoredInputKinds="MouseWheel"
                                 ViewChanged="OnPeopleViewChanged" ExtentChanged="OnPeopleExtentChanged" SizeChanged="OnPeopleScrollerSizeChanged">
                         <ItemsRepeater x:Name="PeopleList" Margin="24,0,24,4" ItemsSource="{x:Bind ViewModel.People}">
-                            <ItemsRepeater.Layout><StackLayout Orientation="Horizontal" Spacing="16"/></ItemsRepeater.Layout>
+                            <ItemsRepeater.Layout><StackLayout Orientation="Horizontal" Spacing="18"/></ItemsRepeater.Layout>
                             <ItemsRepeater.ItemTemplate>
                                 <DataTemplate x:DataType="vm:DetailPersonViewModel">
                                     <StackPanel Width="132">
-                                        <Grid Height="176" Margin="0,0,0,8" CornerRadius="{StaticResource PersonCornerRadius}" Background="{ThemeResource ControlFillBrush}">
-                                            <themes:LineIcon Glyph="{StaticResource IconUser}" Width="36" Height="36" Foreground="{ThemeResource TextTertiaryBrush}" Opacity="0.6"
+                                        <Grid Height="176" Margin="0,0,0,9" CornerRadius="{StaticResource PersonCornerRadius}" Background="{ThemeResource ControlFillBrush}">
+                                            <themes:LineIcon Glyph="{StaticResource IconUser}" Width="32" Height="32" Foreground="{ThemeResource TextTertiaryBrush}" Opacity="0.45"
                                                              HorizontalAlignment="Center"/>
                                             <images:RemoteImage Source="{x:Bind Image}" DecodeWidth="132" CornerRadius="{StaticResource PersonCornerRadius}"/>
-                                            <Border CornerRadius="{StaticResource PersonCornerRadius}" BorderThickness="1" BorderBrush="{ThemeResource PersonStrokeBrush}"/>
+                                            <Border CornerRadius="{StaticResource PersonCornerRadius}" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeBrush}"/>
                                         </Grid>
-                                        <TextBlock Style="{StaticResource CardTitleTextStyle}" LineHeight="20" Text="{x:Bind Name}"/>
-                                        <TextBlock Style="{StaticResource CardSubtitleTextStyle}" Margin="0,2,0,0" Text="{x:Bind Role}"/>
+                                        <TextBlock Style="{StaticResource CardTitleTextStyle}" FontSize="13.5" LineHeight="19" Text="{x:Bind Name}"/>
+                                        <TextBlock Style="{StaticResource CardSubtitleTextStyle}" Foreground="{ThemeResource TextTertiaryBrush}" Margin="0,2,0,0" Text="{x:Bind Role}"/>
                                     </StackPanel>
                                 </DataTemplate>
                             </ItemsRepeater.ItemTemplate>
@@ -328,12 +383,13 @@
                 </StackPanel>
             </StackPanel>
         </ScrollViewer>
-        <!-- 加载中：hero 位置上三条文字条 -->
+        <!-- 加载中：hero 左对齐骨架 -->
         <Grid x:Name="LoadingSkeleton" Height="560" VerticalAlignment="Top" Visibility="{x:Bind ViewModel.IsLoading, Mode=OneWay}">
-            <StackPanel VerticalAlignment="Bottom" Margin="32,0,32,12">
-                <Border Style="{StaticResource SkeletonBlockStyle}" Width="256" Height="40" CornerRadius="20" Margin="0,0,0,12" HorizontalAlignment="Left"/>
-                <Border Style="{StaticResource SkeletonBlockStyle}" Width="384" Height="16" CornerRadius="8" Margin="0,0,0,8" HorizontalAlignment="Left"/>
-                <Border Style="{StaticResource SkeletonBlockStyle}" Width="320" Height="16" CornerRadius="8" HorizontalAlignment="Left"/>
+            <StackPanel VerticalAlignment="Bottom" Margin="24,0,32,28" Spacing="10">
+                <Border Style="{StaticResource SkeletonBlockStyle}" Width="240" Height="36" CornerRadius="18" HorizontalAlignment="Left"/>
+                <Border Style="{StaticResource SkeletonBlockStyle}" Width="180" Height="14" CornerRadius="7" HorizontalAlignment="Left"/>
+                <Border Style="{StaticResource SkeletonBlockStyle}" Width="420" Height="16" CornerRadius="8" HorizontalAlignment="Left"/>
+                <Border Style="{StaticResource SkeletonBlockStyle}" Width="136" Height="44" CornerRadius="22" Margin="0,4,0,0" HorizontalAlignment="Left"/>
             </StackPanel>
         </Grid>
         <controls:StateView Title="详情加载失败" Visibility="{x:Bind ViewModel.HasError, Mode=OneWay}">

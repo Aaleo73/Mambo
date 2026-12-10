@@ -6,6 +6,7 @@ using Mambo.App.Views.Controls;
 using Mambo.Core.Contracts;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Hosting;
@@ -15,8 +16,8 @@ namespace Mambo.App.Views;
 
 public sealed partial class DetailPage : UserControl, INavigablePage, IMotionParticipant, IDisposable
 {
-    // 进度环：直径 67、线宽 2.6。虚线长度以线宽为单位，一整圈是 π × (67 − 2.6) ÷ 2.6。
-    private const double RingDashUnits = Math.PI * (28 - 2.4) / 2.4;
+    // 进度环：直径 26、线宽 2.4。虚线长度以线宽为单位，一整圈是 π × (26 − 2.4) ÷ 2.4。
+    private const double RingDashUnits = Math.PI * (26 - 2.4) / 2.4;
     private static readonly ScrollingScrollOptions Instant = new(ScrollingAnimationMode.Disabled, ScrollingSnapPointsMode.Ignore);
     private static readonly ScrollingScrollOptions Animated = new(ScrollingAnimationMode.Enabled, ScrollingSnapPointsMode.Ignore);
     private readonly WindowContext window;
@@ -47,6 +48,7 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
     private string? positionedEpisode;
     private bool highContrast;
     private bool logoReady;
+    private bool overviewExpanded;
 
     public DetailPage(DetailViewModel viewModel, WindowContext window, BrowseTransitionCoordinator transitions)
     {
@@ -66,13 +68,14 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
         peopleRail = new RailScroller(PeopleScroller, () => PeopleScroller.HorizontalOffset, () => PeopleScroller.ScrollableWidth, () => PeopleScroller.ViewportWidth,
             (offset, animate) => PeopleScroller.ScrollTo(offset, 0, animate && Motion.AnimationsEnabled ? Animated : Instant))
         {
-            Pitch = (double)Application.Current.Resources["PersonCardWidth"] + 16,
+            Pitch = (double)Application.Current.Resources["PersonCardWidth"] + 18,
             IsWheelEnabled = false,
         };
         // 原版的文字阴影：标题 0 2px 10px .65，评分信息 0 1px 3px .65，其余 0 1px 4px .6。
         SoftShadow.AttachDrop(TitleShadow, Heading, HeroArt.TitleShadowBlur, 2, HeroArt.TitleShadowOpacity);
         SoftShadow.AttachDrop(MetaShadow, MetaRow, HeroArt.TextShadowBlur, 1, HeroArt.TextShadowOpacity);
         SoftShadow.AttachDrop(EpisodeShadow, EpisodeText, HeroArt.TextShadowBlur, 1, HeroArt.TextShadowOpacity);
+        SoftShadow.AttachDrop(HintShadow, PlayHintText, HeroArt.TextShadowBlur, 1, HeroArt.TextShadowOpacity);
         SoftShadow.AttachDrop(OverviewShadow, OverviewText, HeroArt.TextShadowBlur, 1, HeroArt.TextShadowOpacity);
         for (var i = 0; i < 4; i++) EpisodeSkeleton.Children.Add(CardSkeleton.Create(landscape: true));
         ViewModel.TargetEpisodeAvailable += OnTargetEpisodeAvailable;
@@ -80,6 +83,7 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
         SizeChanged += OnSizeChanged;
+        Hero.SizeChanged += OnHeroSizeChanged;
         ApplyMeta();
         ApplyEpisodeTrack();
         ApplyProgress();
@@ -156,6 +160,7 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
         Loaded -= OnLoaded;
         Unloaded -= OnUnloaded;
         SizeChanged -= OnSizeChanged;
+        Hero.SizeChanged -= OnHeroSizeChanged;
         DetachScrollers();
         episodeRail.Dispose();
         peopleRail?.Dispose();
@@ -234,10 +239,13 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
 
     private void OnRootChanged(XamlRoot sender, XamlRootChangedEventArgs args) => UpdateHeroHeight();
 
+    private void OnHeroSizeChanged(object sender, SizeChangedEventArgs e) => UpdateBackdropGeometry();
+
     private void UpdateHeroHeight()
     {
-        Hero.Height = HeroArt.Height(XamlRoot?.Size.Height ?? ActualHeight, ActualWidth);
-        LoadingSkeleton.Height = Hero.Height;
+        var baseHeight = HeroArt.Height(XamlRoot?.Size.Height ?? ActualHeight, ActualWidth);
+        Hero.MinHeight = baseHeight;
+        LoadingSkeleton.Height = baseHeight;
         UpdateBackdropGeometry();
         _ = LoadBackdropAsync();
     }
@@ -248,7 +256,8 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
     {
         if (!active || !IsLoaded || owner is not { } current) return;
         scrollProperties ??= ElementCompositionPreview.GetScrollViewerManipulationPropertySet(Scroller);
-        transitions.UpdateBackdropGeometry(current, Scroller.VerticalOffset, ActualWidth, Hero.Height + HeroArt.FadeExtent, scrollProperties);
+        var heroHeight = Hero.ActualHeight > 0 ? Hero.ActualHeight : Hero.MinHeight;
+        transitions.UpdateBackdropGeometry(current, Scroller.VerticalOffset, ActualWidth, heroHeight + HeroArt.FadeExtent, scrollProperties);
     }
 
     private void AttachPeopleScroller()
@@ -336,7 +345,30 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
         ApplyOverview();
     }
 
-    private void ApplyOverview() => OverviewArea.Visibility = ViewModel.Overview.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    private void ApplyOverview()
+    {
+        overviewExpanded = false;
+        OverviewText.MaxLines = 2;
+        OverviewArea.Visibility = ViewModel.Overview.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateOverviewToggle();
+    }
+
+    private void OnOverviewTrimmedChanged(TextBlock sender, IsTextTrimmedChangedEventArgs args) => UpdateOverviewToggle();
+
+    private void OnOverviewToggleClick(object sender, RoutedEventArgs e)
+    {
+        overviewExpanded = !overviewExpanded;
+        OverviewText.MaxLines = overviewExpanded ? 0 : 2;
+        UpdateOverviewToggle();
+    }
+
+    private void UpdateOverviewToggle()
+    {
+        var show = ViewModel.Overview.Length > 0 && (overviewExpanded || OverviewText.IsTextTrimmed);
+        OverviewToggleButton.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        OverviewToggleText.Text = overviewExpanded ? "收起" : "展开";
+        AutomationProperties.SetName(OverviewToggleButton, overviewExpanded ? "收起简介" : "展开完整简介");
+    }
 
     private void ApplyProgress()
     {

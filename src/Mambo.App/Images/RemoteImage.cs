@@ -53,6 +53,9 @@ public sealed partial class RemoteImage : Grid, IMotionParticipant
     /// <summary>图片不铺满时（Uniform）在水平方向靠哪边，默认居中。</summary>
     public AlignmentX ImageAlignmentX { get => brush.AlignmentX; set => brush.AlignmentX = value; }
 
+    /// <summary>图片不铺满时（Uniform）在垂直方向靠哪边，默认居中。</summary>
+    public AlignmentY ImageAlignmentY { get => brush.AlignmentY; set => brush.AlignmentY = value; }
+
     /// <summary>当前显示的位图；还没有图时为 null。</summary>
     public ImageSource? CurrentImage => brush.ImageSource;
 

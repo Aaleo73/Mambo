@@ -23,10 +23,6 @@
                 </VisualState>
             </VisualStateGroup>
         </VisualStateManager.VisualStateGroups>
-        <!-- 选中：整张卡片连同文字后面垫一块圆角底，四周各多出 6，不在剧照上画框；高对比度下这块底换成描边 -->
-        <Border x:Name="SelectedPlate" Grid.RowSpan="2" Margin="-6" CornerRadius="14" IsHitTestVisible="False"
-                Background="{ThemeResource CardSelectedFillBrush}" BorderBrush="{ThemeResource CardSelectedStrokeBrush}" BorderThickness="2"
-                Visibility="{x:Bind Episode.IsSelected, Mode=OneWay}"/>
         <Button x:Name="Root" Grid.RowSpan="2" Style="{StaticResource CardButtonStyle}" Click="OnClick" AutomationProperties.Name="{x:Bind Episode.Title, Mode=OneWay}">
             <Grid>
                 <Grid.RowDefinitions>
@@ -36,25 +32,44 @@
                 <Grid x:Name="Art" CornerRadius="{StaticResource LandscapeCornerRadius}" Background="{ThemeResource ImagePlaceholderBrush}">
                     <images:RemoteImage x:Name="Picture" Source="{x:Bind Episode.Image, Mode=OneWay}" DecodeWidth="{StaticResource LandscapeWidth}"
                                         CornerRadius="{StaticResource LandscapeCornerRadius}"/>
-                    <Grid x:Name="Progress" Margin="8" Height="4" VerticalAlignment="Bottom" Visibility="{x:Bind Episode.HasProgress, Mode=OneWay}">
+                    <!-- 已播进度：半透深底轨 + 亮白进度，清晰表达当前进度比例 -->
+                    <Grid x:Name="Progress" Margin="10,0,10,9" Height="3" VerticalAlignment="Bottom" Visibility="{x:Bind Episode.HasProgress, Mode=OneWay}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="{x:Bind Episode.ProgressDone, Mode=OneWay}"/>
                             <ColumnDefinition Width="{x:Bind Episode.ProgressRest, Mode=OneWay}"/>
                         </Grid.ColumnDefinitions>
-                        <Border Height="3" VerticalAlignment="Bottom" CornerRadius="1.5" themes:SoftShadow.Kind="Progress"/>
-                        <Border Height="3" VerticalAlignment="Bottom" CornerRadius="1.5" Background="#F5FFFFFF"/>
+                        <Border Grid.ColumnSpan="2" Height="3" CornerRadius="1.5" Background="#59000000"/>
+                        <Border Grid.ColumnSpan="2" Height="3" CornerRadius="1.5" Background="#33FFFFFF"/>
+                        <Border Height="3" CornerRadius="1.5" themes:SoftShadow.Kind="Progress"/>
+                        <Border Height="3" CornerRadius="1.5" Background="#F5FFFFFF"/>
                     </Grid>
                     <Border x:Name="Stroke" CornerRadius="{StaticResource LandscapeCornerRadius}" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeBrush}"/>
                     <Border x:Name="InnerStroke" Margin="1" CornerRadius="9" BorderThickness="1" BorderBrush="#1AFFFFFF" Opacity="0"/>
+                    <!-- 选中态：克制的剧照内轮廓环（不溢出 -6px 破坏网格边界） -->
+                    <Border x:Name="SelectedInnerKeyline" Margin="2" CornerRadius="8" BorderThickness="1" BorderBrush="#66FFFFFF"
+                            Visibility="{x:Bind Episode.IsSelected, Mode=OneWay}" IsHitTestVisible="False"/>
+                    <Border x:Name="SelectedStroke" CornerRadius="{StaticResource LandscapeCornerRadius}" BorderThickness="2" BorderBrush="{ThemeResource AccentBrush}"
+                            Visibility="{x:Bind Episode.IsSelected, Mode=OneWay}" IsHitTestVisible="False"/>
                 </Grid>
-                <StackPanel x:Name="Copy" Grid.Row="1" Height="47" Margin="0,6,0,0" Spacing="6">
-                    <TextBlock Style="{StaticResource CardTitleTextStyle}" Text="{x:Bind Episode.Title, Mode=OneWay}"/>
+                <StackPanel x:Name="Copy" Grid.Row="1" Height="47" Margin="0,7,0,0" Spacing="5">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Ellipse Width="6" Height="6" Margin="0,0,6,0" Fill="{ThemeResource AccentBrush}" VerticalAlignment="Center"
+                                 Visibility="{x:Bind Episode.IsSelected, Mode=OneWay}" IsHitTestVisible="False"/>
+                        <TextBlock Grid.Column="1" Style="{StaticResource CardTitleTextStyle}" Text="{x:Bind Episode.Title, Mode=OneWay}"/>
+                    </Grid>
                     <TextBlock Style="{StaticResource CardSubtitleTextStyle}" Text="{x:Bind Episode.Subtitle, Mode=OneWay}"/>
                 </StackPanel>
             </Grid>
         </Button>
-        <Button x:Name="PlayButton" Grid.RowSpan="2" Style="{StaticResource CardPlayButtonStyle}" Margin="0,117,8,0"
-                HorizontalAlignment="Right" VerticalAlignment="Top" Click="OnPlayClick"
-                AutomationProperties.Name="播放这一集" ToolTipService.ToolTip="播放这一集"/>
+        <!-- 悬停/聚焦时轻盈浮现的快捷播放钮，平时保持剧照完整干净 -->
+        <Grid x:Name="PlayButtonReveal" Grid.RowSpan="2" Margin="0,121,10,0" Width="36" Height="36"
+              HorizontalAlignment="Right" VerticalAlignment="Top">
+            <Button x:Name="PlayButton" Style="{StaticResource CardPlayButtonStyle}" Click="OnPlayClick"
+                    AutomationProperties.Name="播放这一集" ToolTipService.ToolTip="播放这一集"/>
+        </Grid>
     </Grid>
 </UserControl>

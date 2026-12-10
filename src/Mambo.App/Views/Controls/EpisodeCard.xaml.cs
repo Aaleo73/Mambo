@@ -1,3 +1,4 @@
+using System.Numerics;
 using Mambo.App.Themes;
 using Mambo.App.ViewModels;
 using Microsoft.UI.Xaml;
@@ -7,7 +8,7 @@ using Microsoft.UI.Xaml.Input;
 namespace Mambo.App.Views.Controls;
 
 /// <summary>
-/// 详情页剧集行里的一集：300×169 剧照、进度条、选中环，右下角常显播放钮。
+/// 详情页剧集行里的一集：300×169 剧照、带底轨进度条、克制的选中轮廓，悬停或聚焦时浮现快捷播放钮。
 /// 点卡片是选中这一集，点播放钮才开始播放。
 /// </summary>
 public sealed partial class EpisodeCard : UserControl, IMotionParticipant
@@ -15,6 +16,7 @@ public sealed partial class EpisodeCard : UserControl, IMotionParticipant
     public static readonly DependencyProperty EpisodeProperty = DependencyProperty.Register(nameof(Episode), typeof(DetailEpisodeViewModel), typeof(EpisodeCard),
         new PropertyMetadata(null, (d, _) => ((EpisodeCard)d).SettleMotion()));
 
+    private static readonly Vector3 HiddenPlayScale = new(0.86f, 0.86f, 1f);
     private bool hovering;
     private bool pressed;
     private bool active;
@@ -27,6 +29,7 @@ public sealed partial class EpisodeCard : UserControl, IMotionParticipant
     {
         InitializeComponent();
         SetRevealed(false);
+        SetPlayButtonVisual(visible: false, animate: false);
         Picture.Pending += (_, _) => SetRevealed(false);
         Picture.Settled += (_, _) => SetRevealed(true);
         Layout.AddHandler(PointerPressedEvent, new PointerEventHandler(OnPressed), true);
@@ -53,6 +56,25 @@ public sealed partial class EpisodeCard : UserControl, IMotionParticipant
         Copy.Opacity = Progress.Opacity = visible ? 1 : 0;
     }
 
+    private void SetPlayButtonVisual(bool visible, bool animate)
+    {
+        if (PlayButtonReveal is null) return;
+        PlayButtonReveal.IsHitTestVisible = visible;
+        var opacity = visible ? 1f : 0f;
+        var scale = visible ? Vector3.One : HiddenPlayScale;
+        if (animate && Motion.AnimationsEnabled && IsLoaded)
+        {
+            var duration = visible ? Motion.Feedback : Motion.Exit;
+            Motion.AnimateOpacity(PlayButtonReveal, opacity, duration);
+            Motion.AnimateScale(PlayButtonReveal, scale, duration);
+        }
+        else
+        {
+            Motion.SetOpacity(PlayButtonReveal, opacity);
+            Motion.SetScale(PlayButtonReveal, scale);
+        }
+    }
+
     private void OnLifecycleChanged(object sender, RoutedEventArgs e) => SettleMotion();
     void IMotionParticipant.SettleMotion() => SettleMotion();
 
@@ -64,6 +86,7 @@ public sealed partial class EpisodeCard : UserControl, IMotionParticipant
         if (Layout is null) return;
         CardMotion.Reset(Layout);
         VisualStateManager.GoToState(this, active ? "Hover" : "Rest", false);
+        SetPlayButtonVisual(active, animate: false);
     }
 
     private void SetActive(bool value)
@@ -71,6 +94,7 @@ public sealed partial class EpisodeCard : UserControl, IMotionParticipant
         if (!IsLoaded || !Motion.IsActive(this)) { SettleMotion(); return; }
         active = value;
         VisualStateManager.GoToState(this, value ? "Hover" : "Rest", true);
+        SetPlayButtonVisual(value, animate: true);
         if (pressed) return;
         CardMotion.Lift(Layout, value);
     }

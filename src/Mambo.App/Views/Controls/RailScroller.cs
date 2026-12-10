@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Mambo.App.Themes;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
@@ -10,21 +11,36 @@ namespace Mambo.App.Views.Controls;
 
 /// <summary>
 /// 横向卡片行的滚动行为，首页卡片行与详情页的集、演职人员共用：
-/// 竖向滚轮留给页面，横向滚轮或 Shift+滚轮滚动本行；鼠标按住拖动超过 4px 开始滚动，松开后吸附到卡片起点；
-/// 箭头每次翻行宽的 82%，滚到头的一侧禁用，内容不足一行时不显示。
+/// 竖向滚轮留给页面，横向滚轮或 Shift+滚轮滚动本行；鼠标按住拖动超过 4px 开始滚动，松开后按手速自然惯性滑行减速（不倒吸、不突兀跳位）；
+/// 箭头每次翻行宽的 82%，落点对齐卡片起点，滚到头的一侧禁用，内容不足一行时不显示。
 /// </summary>
 internal sealed class RailScroller : IDisposable
 {
     private const double DragThreshold = 4;
+    private const double MinReleaseVelocity = 80;
+    private const double MaxReleaseVelocity = 3200;
+    private const double StopVelocity = 18;
+    private const double Friction = 4.5;
+    private const double ReleasePauseThresholdSeconds = 0.075;
+    private const double VelocityWindowSeconds = 0.10;
+    private const int MaxSamples = 8;
     private readonly UIElement surface;
     private readonly Func<double> offset;
     private readonly Func<double> max;
     private readonly Func<double> viewport;
     private readonly Action<double, bool> scrollTo;
+    private readonly (double X, long Ticks)[] samples = new (double, long)[MaxSamples];
+    private int sampleCount;
+    private int sampleHead;
     private bool pressed;
     private bool dragging;
     private double pressX;
     private double pressOffset;
+    private double dragOffset;
+    private bool inertiaActive;
+    private double inertiaOffset;
+    private double inertiaVelocity;
+    private long lastInertiaTicks;
     private DependencyObject? pressSource;
     private bool attached;
     private bool disposed;
@@ -32,6 +48,7 @@ internal sealed class RailScroller : IDisposable
     internal bool IsAttached => attached;
     internal bool IsPressed => pressed;
     internal bool IsDragging => dragging;
+    internal bool IsGliding => inertiaActive;
     internal bool HasPointerCapture => surface.PointerCaptures is { Count: > 0 };
     private bool CanInteract => attached && !disposed && Motion.IsActive(surface);
 
@@ -77,7 +94,9 @@ internal sealed class RailScroller : IDisposable
 
     public void Stop()
     {
+        StopInertia();
         pressed = dragging = false;
+        sampleCount = 0;
         pressSource = null;
         surface.ReleasePointerCaptures();
         // Cancel native scrolling at the current safe position, without snapping on cancellation.
@@ -94,7 +113,53 @@ internal sealed class RailScroller : IDisposable
     private void ScrollTo(double target, bool animate) =>
         scrollTo(target, animate && Motion.AnimationsEnabled);
 
-    /// <summary>卡片宽度加间距；大于 0 时落点吸附到它的整数倍。</summary>
+    private void StopInertia()
+    {
+        if (!inertiaActive) return;
+        inertiaActive = false;
+        inertiaVelocity = 0;
+        CompositionTarget.Rendering -= OnInertiaFrame;
+    }
+
+    private void StartInertia(double startOffset, double initialVelocity)
+    {
+        StopInertia();
+        if (!CanInteract || !Motion.AnimationsEnabled) return;
+        var clampedVelocity = Math.Clamp(initialVelocity, -MaxReleaseVelocity, MaxReleaseVelocity);
+        if (Math.Abs(clampedVelocity) < MinReleaseVelocity) return;
+        var limit = max();
+        if (limit <= 1) return;
+        inertiaOffset = Math.Clamp(startOffset, 0, limit);
+        if ((inertiaOffset <= 0 && clampedVelocity < 0) || (inertiaOffset >= limit && clampedVelocity > 0)) return;
+        inertiaVelocity = clampedVelocity;
+        lastInertiaTicks = Stopwatch.GetTimestamp();
+        inertiaActive = true;
+        CompositionTarget.Rendering += OnInertiaFrame;
+    }
+
+    private void OnInertiaFrame(object? sender, object args)
+    {
+        if (!inertiaActive || !CanInteract || !Motion.AnimationsEnabled)
+        {
+            StopInertia();
+            return;
+        }
+        var now = Stopwatch.GetTimestamp();
+        var dt = Math.Clamp((now - lastInertiaTicks) / (double)Stopwatch.Frequency, 0.001, 0.05);
+        lastInertiaTicks = now;
+        var decay = Math.Exp(-Friction * dt);
+        // 精确积分指数衰减段内的位移，高刷新率与普通刷新率下滑行距离一致。
+        var step = inertiaVelocity * (1 - decay) / Friction;
+        inertiaVelocity *= decay;
+        var limit = max();
+        var next = Math.Clamp(inertiaOffset + step, 0, limit);
+        var hitEdge = (next <= 0 && inertiaVelocity < 0) || (next >= limit && inertiaVelocity > 0);
+        inertiaOffset = next;
+        ScrollTo(next, false);
+        if (hitEdge || Math.Abs(inertiaVelocity) < StopVelocity) StopInertia();
+    }
+
+    /// <summary>卡片宽度加间距；大于 0 时翻页箭头落点吸附到它的整数倍。</summary>
     public double Pitch { get; set; }
 
     /// <summary>是否允许横向或 Shift+滚轮；关闭后滚轮留给外层页面。</summary>
@@ -117,6 +182,7 @@ internal sealed class RailScroller : IDisposable
     public void Page(int direction)
     {
         if (!CanInteract) return;
+        StopInertia();
         var current = offset();
         var target = Snap(current + direction * viewport() * 0.82);
         if (Pitch > 0 && Math.Abs(target - current) < 1) target = current + direction * Pitch;
@@ -137,9 +203,36 @@ internal sealed class RailScroller : IDisposable
         var properties = e.GetCurrentPoint(surface).Properties;
         var shift = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift) & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
         if (!properties.IsHorizontalMouseWheel && !shift) return;
+        StopInertia();
         var delta = properties.IsHorizontalMouseWheel ? properties.MouseWheelDelta : -properties.MouseWheelDelta;
         ScrollTo(Math.Clamp(offset() + delta, 0, max()), false);
         e.Handled = true;
+    }
+
+    private void RecordSample(double x, long ticks)
+    {
+        samples[sampleHead] = (x, ticks);
+        sampleHead = (sampleHead + 1) % MaxSamples;
+        if (sampleCount < MaxSamples) sampleCount++;
+    }
+
+    private double ComputeReleaseVelocity(long now)
+    {
+        if (sampleCount < 2) return 0;
+        var newest = samples[(sampleHead - 1 + MaxSamples) % MaxSamples];
+        if ((now - newest.Ticks) / (double)Stopwatch.Frequency > ReleasePauseThresholdSeconds) return 0;
+        var windowTicks = (long)(VelocityWindowSeconds * Stopwatch.Frequency);
+        var oldest = newest;
+        for (var i = 1; i < sampleCount; i++)
+        {
+            var candidate = samples[(sampleHead - 1 - i + MaxSamples) % MaxSamples];
+            if (newest.Ticks - candidate.Ticks <= windowTicks) oldest = candidate;
+            else break;
+        }
+        var span = (newest.Ticks - oldest.Ticks) / (double)Stopwatch.Frequency;
+        if (span < 0.008) return 0;
+        // 手指/鼠标向左拖（X 变小）对应内容向右滚（offset 增大），取负号。
+        return -(newest.X - oldest.X) / span;
     }
 
     private void OnPressed(object sender, PointerRoutedEventArgs e)
@@ -147,10 +240,15 @@ internal sealed class RailScroller : IDisposable
         if (!CanInteract || e.Pointer.PointerDeviceType != PointerDeviceType.Mouse) return;
         var point = e.GetCurrentPoint(surface);
         if (!point.Properties.IsLeftButtonPressed || max() <= 1) return;
+        var currentOffset = inertiaActive ? inertiaOffset : offset();
+        StopInertia();
         pressed = true;
         dragging = false;
         pressX = point.Position.X;
-        pressOffset = offset();
+        pressOffset = currentOffset;
+        dragOffset = currentOffset;
+        sampleCount = sampleHead = 0;
+        RecordSample(pressX, Stopwatch.GetTimestamp());
         pressSource = e.OriginalSource as DependencyObject;
     }
 
@@ -158,7 +256,10 @@ internal sealed class RailScroller : IDisposable
     {
         if (!pressed) return;
         if (!CanInteract) { Stop(); return; }
-        var delta = e.GetCurrentPoint(surface).Position.X - pressX;
+        var currentX = e.GetCurrentPoint(surface).Position.X;
+        var now = Stopwatch.GetTimestamp();
+        RecordSample(currentX, now);
+        var delta = currentX - pressX;
         if (!dragging)
         {
             if (Math.Abs(delta) < DragThreshold) return;
@@ -170,12 +271,26 @@ internal sealed class RailScroller : IDisposable
             if (!surface.CapturePointer(e.Pointer))
             {
                 pressed = false;
+                sampleCount = 0;
                 return;
             }
             dragging = true;
         }
-        ScrollTo(Math.Clamp(pressOffset - delta, 0, max()), false);
+        dragOffset = Math.Clamp(pressOffset - delta, 0, max());
+        ScrollTo(dragOffset, false);
         e.Handled = true;
+    }
+
+    private void FinishDrag(Pointer? pointer)
+    {
+        var releaseVelocity = ComputeReleaseVelocity(Stopwatch.GetTimestamp());
+        var releaseOffset = Math.Clamp(dragOffset, 0, max());
+        pressed = dragging = false;
+        sampleCount = 0;
+        pressSource = null;
+        if (pointer is not null) surface.ReleasePointerCapture(pointer);
+        if (Math.Abs(releaseVelocity) >= MinReleaseVelocity) StartInertia(releaseOffset, releaseVelocity);
+        else ScrollTo(releaseOffset, false);
     }
 
     private void OnEnded(object sender, PointerRoutedEventArgs e)
@@ -183,11 +298,13 @@ internal sealed class RailScroller : IDisposable
         if (!pressed) return;
         if (!CanInteract) { Stop(); return; }
         var wasDragging = dragging;
-        pressed = dragging = false;
-        pressSource = null;
-        if (!wasDragging) return;
-        surface.ReleasePointerCapture(e.Pointer);
-        ScrollTo(Snap(offset()), true);
+        if (!wasDragging)
+        {
+            pressed = false;
+            pressSource = null;
+            return;
+        }
+        FinishDrag(e.Pointer);
         e.Handled = true;
     }
 
@@ -202,8 +319,7 @@ internal sealed class RailScroller : IDisposable
     {
         // 卡片放弃捕获时也会冒泡到这里；只有本行自己持有的捕获丢失才算拖动结束。
         if (!dragging || !ReferenceEquals(e.OriginalSource, surface)) return;
-        pressed = dragging = false;
-        pressSource = null;
-        if (CanInteract) ScrollTo(Snap(offset()), true);
+        if (CanInteract) FinishDrag(pointer: null);
+        else Stop();
     }
 }

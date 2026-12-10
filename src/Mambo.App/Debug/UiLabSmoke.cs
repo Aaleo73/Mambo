@@ -82,6 +82,11 @@ internal static partial class UiLabSmoke
             await RunPlayerRedesignOnlyAsync(window, reportPath, token);
             return;
         }
+        if (Program.Arguments.Contains("--detail-redesign-only", StringComparer.Ordinal))
+        {
+            await RunDetailRedesignOnlyAsync(window, reportPath, token);
+            return;
+        }
         var shotRoot = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(reportPath))!, Path.GetFileNameWithoutExtension(reportPath));
         using var input = new UiInputProbe(window);
         ForegroundWatch? foreground = null;

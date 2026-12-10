@@ -100,6 +100,8 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
     public bool HasLogo => Logo is not null;
     public bool HasTitle => Logo is null;
     public bool HasEpisodeLine => EpisodeLine.Length > 0;
+    public bool HasContextLine => HasEpisodeLine || HasPlayHint;
+    public bool HasContextDot => HasEpisodeLine && HasPlayHint;
     public bool HasPeople => People.Count > 0;
     public bool HasProgress => ProgressFraction > 0;
     public bool CanPlay => !IsStarting && PlayItemId.Length > 0;
@@ -357,7 +359,7 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
             People.Clear();
             foreach (var person in people) People.Add(new DetailPersonViewModel(person));
         }
-        foreach (var property in new[] { nameof(HasLogo), nameof(HasTitle), nameof(HasEpisodeLine), nameof(HasPeople), nameof(HasProgress), nameof(CanPlay), nameof(CanReplay), nameof(SelectedEpisodeId) })
+        foreach (var property in new[] { nameof(HasLogo), nameof(HasTitle), nameof(HasEpisodeLine), nameof(HasContextLine), nameof(HasContextDot), nameof(HasPeople), nameof(HasProgress), nameof(CanPlay), nameof(CanReplay), nameof(SelectedEpisodeId) })
             OnPropertyChanged(property);
     }
 

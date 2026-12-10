@@ -349,6 +349,87 @@ internal static partial class UiLabSmoke
         }
     }
 
+    private static async Task RunDetailRedesignOnlyAsync(MainWindow window, string reportPath, CancellationToken token)
+    {
+        var report = new MotionReport();
+        var path = Path.GetFullPath(reportPath);
+        var directory = Path.GetDirectoryName(path)!;
+        try
+        {
+            await WaitAsync(() => window.Shell.IsLoaded && window.Shell.ActualWidth > 0, token);
+            var services = window.Services;
+            var settings = services.GetRequiredService<ISettingsService>();
+            var navigation = services.GetRequiredService<Navigator>();
+            await settings.UpdateAsync(value => value with { ThemeMode = SettingsThemeMode.Light }, token);
+            await MotionUntilAsync(() => window.Shell.ActualTheme == ElementTheme.Light, token);
+            await AwaitNextRenderingAsync(token);
+
+            navigation.Navigate(Route.Detail("demo-series-001"));
+            await window.Shell.PageHost.PendingTransition.WaitAsync(token);
+            await MotionUntilAsync(() => window.Shell.PageHost.CurrentPage is DetailPage
+                { ViewModel: { HasContent: true, Seasons.Count: >= 3, Episodes.Count: >= 4 } }, token);
+            var detail = window.Shell.PageHost.CurrentPage.As<DetailPage>();
+            await Task.Delay(320, token);
+            await AwaitNextRenderingAsync(token);
+
+            var logoArea = detail.FindName("LogoArea").As<FrameworkElement>();
+            var playButton = detail.FindName("PlayButton").As<Button>();
+            var replayButton = detail.FindName("ReplayButton").As<Button>();
+            var firstCard = MotionDescendants<EpisodeCard>(detail).FirstOrDefault();
+            var playReveal = firstCard?.FindName("PlayButtonReveal") as Grid;
+            MotionCheck(report, "DetailSeriesHeroAndActionsReady",
+                logoArea.ActualWidth >= 40 && logoArea.ActualHeight >= 24 &&
+                playButton.Visibility == Visibility.Visible && replayButton.Visibility == Visibility.Visible &&
+                detail.PlayProgressVisible && detail.ViewModel.HasContextLine && detail.ViewModel.HasContextDot);
+            MotionCheck(report, "EpisodePlayButtonHiddenAtRest",
+                playReveal is not null && !playReveal.IsHitTestVisible);
+            await ShotAsync(window, directory, "detail-series-light", new UiLabReport(), token);
+
+            // 验证滚下后同时展示分段季条、选中态与进度条剧集卡，以及演职人员轨
+            var scroller = detail.FindName("Scroller").As<ScrollViewer>();
+            scroller.ChangeView(null, Math.Min(320, scroller.ScrollableHeight), null, true);
+            await Task.Delay(260, token);
+            await AwaitNextRenderingAsync(token);
+            await ShotAsync(window, directory, "detail-series-scrolled-light", new UiLabReport(), token);
+
+            // 验证深色主题下详情页整体表现
+            scroller.ChangeView(null, 0, null, true);
+            await settings.UpdateAsync(value => value with { ThemeMode = SettingsThemeMode.Dark }, token);
+            await MotionUntilAsync(() => detail.ActualTheme == ElementTheme.Dark, token);
+            await Task.Delay(300, token);
+            await AwaitNextRenderingAsync(token);
+            await ShotAsync(window, directory, "detail-series-dark", new UiLabReport(), token);
+
+            // 验证电影详情页（无季/集区块、单主按钮、下方紧接演职人员）
+            await settings.UpdateAsync(value => value with { ThemeMode = SettingsThemeMode.Light }, token);
+            await MotionUntilAsync(() => window.Shell.ActualTheme == ElementTheme.Light, token);
+            navigation.Navigate(Route.Detail("demo-movie-0001"));
+            await window.Shell.PageHost.PendingTransition.WaitAsync(token);
+            await MotionUntilAsync(() => window.Shell.PageHost.CurrentPage is DetailPage
+                { ViewModel: { HasContent: true, ShowEpisodeSection: false, HasPeople: true } }, token);
+            var movieDetail = window.Shell.PageHost.CurrentPage.As<DetailPage>();
+            await Task.Delay(320, token);
+            await AwaitNextRenderingAsync(token);
+            MotionCheck(report, "DetailMovieCleanSingleActionAndCast",
+                !movieDetail.ViewModel.ShowEpisodeSection && !movieDetail.ViewModel.CanReplay && movieDetail.ViewModel.HasPeople);
+            await ShotAsync(window, directory, "detail-movie-light", new UiLabReport(), token);
+
+            report.Passed = report.Checks.Values.All(value => value);
+            report.Stage = "Completed";
+        }
+        catch (Exception error)
+        {
+            report.FailureKind = error.GetType().Name;
+        }
+        finally
+        {
+            Directory.CreateDirectory(directory);
+            await File.WriteAllTextAsync(path, JsonSerializer.Serialize(report, UiLabJsonContext.Default.MotionReport), CancellationToken.None);
+            await window.CloseForSmokeAsync();
+            window.Close();
+        }
+    }
+
     private static double ReadSwitchKnobX(ToggleSwitch toggle)
     {
         var area = FindDescendant<FrameworkElement>(toggle, "SwitchAreaGrid");

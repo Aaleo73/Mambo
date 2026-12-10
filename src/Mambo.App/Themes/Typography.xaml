@@ -9,20 +9,20 @@
             <SolidColorBrush x:Key="HeroOverviewForegroundBrush" Color="#D9FFFFFF"/>
             <SolidColorBrush x:Key="HeroHintForegroundBrush" Color="#C2FFFFFF"/>
             <SolidColorBrush x:Key="HeroSeparatorBrush" Color="#8CFFFFFF"/>
-            <SolidColorBrush x:Key="HeroBadgeStrokeBrush" Color="#66FFFFFF"/>
-            <SolidColorBrush x:Key="HeroBadgeFillBrush" Color="#59000000"/>
-            <SolidColorBrush x:Key="HeroPlayHoverBackgroundBrush" Color="#FFE4E6EA"/>
-            <SolidColorBrush x:Key="HeroPlayPressedBackgroundBrush" Color="#FFD3D6DB"/>
+            <SolidColorBrush x:Key="HeroBadgeStrokeBrush" Color="#3DFFFFFF"/>
+            <SolidColorBrush x:Key="HeroBadgeFillBrush" Color="#42000000"/>
+            <SolidColorBrush x:Key="HeroPlayHoverBackgroundBrush" Color="#FFE8EAEE"/>
+            <SolidColorBrush x:Key="HeroPlayPressedBackgroundBrush" Color="#FFD6D8DD"/>
             <SolidColorBrush x:Key="HeroPlayBackgroundBrush" Color="#FFFFFFFF"/>
-            <SolidColorBrush x:Key="HeroPlayForegroundBrush" Color="#FF0B0B0D"/>
+            <SolidColorBrush x:Key="HeroPlayForegroundBrush" Color="#FF121317"/>
             <SolidColorBrush x:Key="HeroPlayStrokeBrush" Color="#00FFFFFF"/>
             <SolidColorBrush x:Key="HeroProgressBackgroundBrush" Color="#24000000"/>
-            <SolidColorBrush x:Key="HeroProgressBrush" Color="#FF0B0B0D"/>
-            <SolidColorBrush x:Key="HeroActionBackgroundBrush" Color="#6B101216"/>
-            <SolidColorBrush x:Key="HeroActionForegroundBrush" Color="#F2FFFFFF"/>
-            <SolidColorBrush x:Key="HeroActionStrokeBrush" Color="#38FFFFFF"/>
-            <SolidColorBrush x:Key="HeroActionHoverBackgroundBrush" Color="#9E101216"/>
-            <SolidColorBrush x:Key="HeroActionPressedBackgroundBrush" Color="#B8101216"/>
+            <SolidColorBrush x:Key="HeroProgressBrush" Color="#FF121317"/>
+            <SolidColorBrush x:Key="HeroActionBackgroundBrush" Color="#29FFFFFF"/>
+            <SolidColorBrush x:Key="HeroActionForegroundBrush" Color="#F5FFFFFF"/>
+            <SolidColorBrush x:Key="HeroActionStrokeBrush" Color="#00FFFFFF"/>
+            <SolidColorBrush x:Key="HeroActionHoverBackgroundBrush" Color="#42FFFFFF"/>
+            <SolidColorBrush x:Key="HeroActionPressedBackgroundBrush" Color="#54FFFFFF"/>
             <SolidColorBrush x:Key="HeroActionHoverForegroundBrush" Color="#FFFFFFFF"/>
         </ResourceDictionary>
         <ResourceDictionary x:Key="HighContrast">
