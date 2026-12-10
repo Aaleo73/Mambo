@@ -196,6 +196,107 @@ internal static partial class UiLabSmoke
         }
     }
 
+    private static async Task RunHeroDotsOnlyAsync(MainWindow window, string reportPath, CancellationToken token)
+    {
+        var report = new MotionReport();
+        var path = Path.GetFullPath(reportPath);
+        var directory = Path.GetDirectoryName(path)!;
+        try
+        {
+            await WaitAsync(() => window.Shell.IsLoaded && window.Shell.ActualWidth > 0, token);
+            var services = window.Services;
+            var settings = services.GetRequiredService<ISettingsService>();
+            var navigation = services.GetRequiredService<Navigator>();
+            var backdrop = window.Shell.FindName("HeroBackdrop").As<HeroBackdropPresenter>();
+            navigation.Navigate(Route.Home);
+            await window.Shell.PageHost.PendingTransition.WaitAsync(token);
+            await MotionUntilAsync(() => window.Shell.PageHost.CurrentPage is HomePage { Carousel.Count: >= 2 }, token);
+            var home = window.Shell.PageHost.CurrentPage.As<HomePage>();
+            var hero = home.Carousel;
+            await SettleHeroAsync(hero, backdrop, token);
+            await settings.UpdateAsync(value => value with { ThemeMode = SettingsThemeMode.Light }, token);
+            await MotionUntilAsync(() => home.ActualTheme == ElementTheme.Light, token);
+            await AwaitNextRenderingAsync(token);
+            MotionCheck(report, "HeroDotsVisibleOnHome", hero.Dots.Visibility == Visibility.Visible && HeroCueMatches(hero, 0));
+            await ShotAsync(window, directory, "home-hero-light", new UiLabReport(), token);
+
+            var target = Math.Min(2, hero.Count - 1);
+            await SelectHeroAsync(hero, target, token);
+            await SettleHeroAsync(hero, backdrop, token);
+            MotionCheck(report, "HeroDotsSwitchSlide", HeroCueMatches(hero, target));
+            await ShotAsync(window, directory, "home-hero-switched-light", new UiLabReport(), token);
+
+            await settings.UpdateAsync(value => value with { ThemeMode = SettingsThemeMode.Dark }, token);
+            await MotionUntilAsync(() => home.ActualTheme == ElementTheme.Dark, token);
+            await SelectHeroAsync(hero, 1, token);
+            await SettleHeroAsync(hero, backdrop, token);
+            MotionCheck(report, "HeroDotsDarkThemeSwitch", HeroCueMatches(hero, 1));
+            await ShotAsync(window, directory, "home-hero-dark", new UiLabReport(), token);
+
+            navigation.Navigate(Route.Settings);
+            await window.Shell.PageHost.PendingTransition.WaitAsync(token);
+            var settingsPage = window.Shell.PageHost.CurrentPage.As<SettingsPage>();
+            var toggle = settingsPage.FindName("AutomaticUpdateSwitch").As<ToggleSwitch>();
+            var peer = FrameworkElementAutomationPeer.CreatePeerForElement(toggle) ?? new ToggleSwitchAutomationPeer(toggle);
+            var togglePattern = peer.GetPattern(PatternInterface.Toggle) as IToggleProvider;
+            MotionCheck(report, "SoftSwitchSupportsTogglePattern", togglePattern is not null);
+            var before = toggle.IsOn;
+            await Task.Delay(260, token);
+            await ShotAsync(window, directory, "settings-switch-on-dark", new UiLabReport(), token);
+            var onKnobX = ReadSwitchKnobX(toggle);
+            togglePattern!.Toggle();
+            await MotionUntilAsync(() => toggle.IsOn != before, token);
+            await Task.Delay(320, token);
+            var offKnobX = ReadSwitchKnobX(toggle);
+            MotionCheck(report, "SoftSwitchKnobPositionsCorrectly",
+                before ? (onKnobX >= 19.5 && offKnobX <= 0.5) : (offKnobX >= 19.5 && onKnobX <= 0.5));
+            await ShotAsync(window, directory, "settings-switch-dark", new UiLabReport(), token);
+            await settings.UpdateAsync(value => value with { ThemeMode = SettingsThemeMode.Light }, token);
+            await MotionUntilAsync(() => settingsPage.ActualTheme == ElementTheme.Light, token);
+            await Task.Delay(320, token);
+            await ShotAsync(window, directory, "settings-switch-light", new UiLabReport(), token);
+            togglePattern.Toggle();
+            await MotionUntilAsync(() => toggle.IsOn == before, token);
+            await Task.Delay(320, token);
+            var restoredKnobX = ReadSwitchKnobX(toggle);
+            MotionCheck(report, "SoftSwitchRestoresState", toggle.IsOn == before && Math.Abs(restoredKnobX - onKnobX) < 0.5);
+            await ShotAsync(window, directory, "settings-switch-on-light", new UiLabReport(), token);
+
+            report.Passed = true;
+            report.Stage = "Completed";
+        }
+        catch (Exception error)
+        {
+            report.FailureKind = error.GetType().Name;
+        }
+        finally
+        {
+            Directory.CreateDirectory(directory);
+            await File.WriteAllTextAsync(path, JsonSerializer.Serialize(report, UiLabJsonContext.Default.MotionReport), CancellationToken.None);
+            await window.CloseForSmokeAsync();
+            window.Close();
+        }
+    }
+
+    private static double ReadSwitchKnobX(ToggleSwitch toggle)
+    {
+        var area = FindDescendant<FrameworkElement>(toggle, "SwitchAreaGrid");
+        var knob = FindDescendant<FrameworkElement>(toggle, "SwitchKnob");
+        if (area is null || knob is null) return -1;
+        return knob.TransformToVisual(area).TransformPoint(new Point(0, 0)).X;
+    }
+
+    private static T? FindDescendant<T>(DependencyObject root, string name) where T : FrameworkElement
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match && match.Name == name) return match;
+            if (FindDescendant<T>(child, name) is { } nested) return nested;
+        }
+        return null;
+    }
+
     private static async Task RunSortMotionAsync(MainWindow window, LibraryPage page, UiInputProbe input, MotionReport report,
         CancellationToken token, string? screenshotDirectory = null)
     {
@@ -588,7 +689,7 @@ internal static partial class UiLabSmoke
 
     private static async Task SelectHeroAsync(HeroCarousel hero, int index, CancellationToken token)
     {
-        InvokeMotionButton(hero.Dots.Children[index + 1].As<Button>());
+        InvokeMotionButton(hero.Dots.DotButton(index));
         await AwaitNextRenderingAsync(token);
     }
 
@@ -611,12 +712,7 @@ internal static partial class UiLabSmoke
     {
         if (hero.DisplayedSlide is not { } slide || AutomationProperties.GetName(hero.FindName("Root").As<Button>()) != slide.Title ||
             DisplayedHeroPanel(hero).Slide?.Id != slide.Id) return false;
-        for (var current = 0; current < hero.Count; current++)
-        {
-            var pill = hero.Dots.Children[current + 1].As<Button>().Content.As<Grid>();
-            if (pill.Children[1].As<Border>().Opacity != (current == index ? 1 : 0)) return false;
-        }
-        return true;
+        return hero.Dots.ActiveIndex == index;
     }
 
     private static async Task RunHeroTimerMotionAsync(MainWindow window, HomePage home, UiInputProbe input, MotionReport report, CancellationToken token)
@@ -633,7 +729,7 @@ internal static partial class UiLabSmoke
         await MotionUntilAsync(() => !hero.IsTimerRunning, token);
         MotionCheck(report, "HeroHoverPausesTimer", !hero.IsTimerRunning);
         await input.MoveAsync(neutral, new Point(8, 8), token);
-        hero.Dots.Children[1].As<Button>().Focus(FocusState.Programmatic);
+        hero.Dots.DotButton(0).Focus(FocusState.Programmatic);
         await AwaitNextRenderingAsync(token);
         MotionCheck(report, "HeroTitlebarFocusPausesTimer", !hero.IsTimerRunning);
         neutral.Focus(FocusState.Programmatic);
@@ -669,7 +765,7 @@ internal static partial class UiLabSmoke
             report.Measurements["HeroResumeParentActive"] = Motion.IsActive(hero) ? 1 : 0;
             report.Measurements["HeroResumeParentSuppressed"] = Motion.IsEntranceSuppressed(hero) ? 1 : 0;
             report.Measurements["HeroResumeRootFocused"] = hero.FindName("Root").As<Button>().FocusState != FocusState.Unfocused ? 1 : 0;
-            report.Measurements["HeroResumeDotsFocused"] = hero.Dots.Children.OfType<Button>().Any(button => button.FocusState != FocusState.Unfocused) ? 1 : 0;
+            report.Measurements["HeroResumeDotsFocused"] = hero.Dots.HasFocusedButton ? 1 : 0;
             report.Measurements["HeroResumeRequestedChanged"] = hero.RequestedSlide?.Id != pausedId ? 1 : 0;
         }
         MotionCheck(report, "HeroResumeReceivesFullSevenSeconds", resumed.Elapsed >= TimeSpan.FromSeconds(7));

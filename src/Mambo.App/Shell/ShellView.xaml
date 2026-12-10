@@ -54,7 +54,8 @@
             </StackPanel>
             <!-- 标题和首页分页点都居中在侧栏右侧的整段区域里；两侧各留 140，避开窗口按钮 -->
             <Grid x:Name="CenterArea" Grid.Column="1" Grid.ColumnSpan="2" Padding="140,0">
-                <TextBlock x:Name="TitleLabel" Style="{StaticResource BodyStrongTextStyle}" CharacterSpacing="-10"
+                <TextBlock x:Name="TitleLabel" Style="{StaticResource BodySmallTextStyle}" FontFamily="{StaticResource MiSansMediumFontFamily}" FontWeight="Medium"
+                           Foreground="{ThemeResource TextSecondaryBrush}" CharacterSpacing="-10"
                            HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"
                            Text="{x:Bind ViewModel.TitleText, Mode=OneWay}"/>
                 <ContentPresenter x:Name="CenterContent" HorizontalAlignment="Center" VerticalAlignment="Center"/>

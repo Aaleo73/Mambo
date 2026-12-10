@@ -72,6 +72,11 @@ internal static partial class UiLabSmoke
             await RunSettingsChoicesOnlyAsync(window, reportPath, token);
             return;
         }
+        if (Program.Arguments.Contains("--hero-dots-only", StringComparer.Ordinal))
+        {
+            await RunHeroDotsOnlyAsync(window, reportPath, token);
+            return;
+        }
         var shotRoot = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(reportPath))!, Path.GetFileNameWithoutExtension(reportPath));
         using var input = new UiInputProbe(window);
         ForegroundWatch? foreground = null;

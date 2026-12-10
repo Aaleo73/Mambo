@@ -583,30 +583,38 @@
         </Setter>
     </Style>
 
-    <!-- 标题栏里的 hero 分页点：6×6，当前项拉长到 22 -->
-    <!-- 宽度由代码在 6 与 22 之间做动画；两层叠放，当前项把深色那层淡入 -->
+    <!-- 标题栏里的无框流体轮播圆点：等距排布，GPU 弹簧平移与有机微拉伸 -->
     <Style x:Key="HeroDotStyle" TargetType="Border">
+        <Setter Property="Width" Value="6"/>
         <Setter Property="Height" Value="6"/>
         <Setter Property="CornerRadius" Value="3"/>
         <Setter Property="Background" Value="{ThemeResource DotBrush}"/>
+        <Setter Property="HorizontalAlignment" Value="Left"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style x:Key="HeroDotHoverStyle" TargetType="Border" BasedOn="{StaticResource HeroDotStyle}">
+        <Setter Property="Background" Value="{ThemeResource DotHoverBrush}"/>
     </Style>
     <Style x:Key="HeroDotActiveStyle" TargetType="Border">
+        <Setter Property="Width" Value="20"/>
         <Setter Property="Height" Value="6"/>
         <Setter Property="CornerRadius" Value="3"/>
         <Setter Property="Background" Value="{ThemeResource DotActiveBrush}"/>
-        <Setter Property="Opacity" Value="0"/>
+        <Setter Property="HorizontalAlignment" Value="Left"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
     <Style x:Key="HeroDotButtonStyle" TargetType="Button">
-        <Setter Property="MinWidth" Value="28"/>
+        <Setter Property="MinWidth" Value="0"/>
         <Setter Property="Height" Value="24"/>
         <Setter Property="Padding" Value="0"/>
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="IsTabStop" Value="False"/>
+        <Setter Property="UseSystemFocusVisuals" Value="True"/>
+        <Setter Property="CornerRadius" Value="12"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <ContentPresenter Background="Transparent" Padding="{TemplateBinding Padding}" Content="{TemplateBinding Content}"
-                                      HorizontalContentAlignment="Center" VerticalContentAlignment="Center"/>
+                    <Grid Background="Transparent" CornerRadius="{TemplateBinding CornerRadius}"/>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
@@ -747,6 +755,159 @@
             </Setter.Value>
         </Setter>
     </Style>
+
+    <!-- 轻量化开关：44×24 柔和胶囊轨道，按压时滑块轻微拉伸，沿用原生 ToggleSwitch 的平移轨道、拖拽与无障碍语义 -->
+    <Style x:Key="SoftToggleSwitchStyle" TargetType="ToggleSwitch">
+        <Setter Property="Foreground" Value="{ThemeResource TextPrimaryBrush}"/>
+        <Setter Property="HorizontalAlignment" Value="Left"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="HorizontalContentAlignment" Value="Left"/>
+        <Setter Property="ManipulationMode" Value="System,TranslateX"/>
+        <Setter Property="MinWidth" Value="0"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="UseSystemFocusVisuals" Value="True"/>
+        <Setter Property="FocusVisualMargin" Value="-4,-4,-4,-4"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToggleSwitch">
+                    <Grid x:Name="LayoutRoot" Background="Transparent">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal"/>
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="OuterBorder.Background" Value="{ThemeResource ToggleSwitchFillOffPointerOver}"/>
+                                        <Setter Target="OuterBorder.BorderBrush" Value="{ThemeResource ToggleSwitchStrokeOffPointerOver}"/>
+                                        <Setter Target="SwitchKnobBounds.Background" Value="{ThemeResource ToggleSwitchFillOnPointerOver}"/>
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="OuterBorder.Background" Value="{ThemeResource ToggleSwitchFillOffPressed}"/>
+                                        <Setter Target="OuterBorder.BorderBrush" Value="{ThemeResource ToggleSwitchStrokeOffPressed}"/>
+                                        <Setter Target="SwitchKnobBounds.Background" Value="{ThemeResource ToggleSwitchFillOnPressed}"/>
+                                    </VisualState.Setters>
+                                    <Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="SwitchKnobOn" Storyboard.TargetProperty="Width" To="21" Duration="0:0:0.08" EnableDependentAnimation="True"/>
+                                        <DoubleAnimation Storyboard.TargetName="SwitchKnobOff" Storyboard.TargetProperty="Width" To="21" Duration="0:0:0.08" EnableDependentAnimation="True"/>
+                                    </Storyboard>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="LayoutRoot.Opacity" Value="0.45"/>
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                            <VisualStateGroup x:Name="ToggleStates">
+                                <VisualStateGroup.Transitions>
+                                    <VisualTransition x:Name="DraggingToOnTransition" From="Dragging" To="On" GeneratedDuration="0">
+                                        <Storyboard>
+                                            <RepositionThemeAnimation TargetName="SwitchKnob" FromHorizontalOffset="{Binding RelativeSource={RelativeSource TemplatedParent}, Path=TemplateSettings.KnobCurrentToOnOffset}"/>
+                                            <DoubleAnimation Storyboard.TargetName="SwitchKnobBounds" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.16"/>
+                                            <DoubleAnimation Storyboard.TargetName="OuterBorder" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.16"/>
+                                            <DoubleAnimation Storyboard.TargetName="SwitchKnobOn" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.12"/>
+                                            <DoubleAnimation Storyboard.TargetName="SwitchKnobOff" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.12"/>
+                                        </Storyboard>
+                                    </VisualTransition>
+                                    <VisualTransition x:Name="OnToDraggingTransition" From="On" To="Dragging" GeneratedDuration="0">
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="SwitchKnobBounds" Storyboard.TargetProperty="Opacity" To="1" Duration="0"/>
+                                            <DoubleAnimation Storyboard.TargetName="OuterBorder" Storyboard.TargetProperty="Opacity" To="0" Duration="0"/>
+                                            <DoubleAnimation Storyboard.TargetName="SwitchKnobOn" Storyboard.TargetProperty="Opacity" To="1" Duration="0"/>
+                                            <DoubleAnimation Storyboard.TargetName="SwitchKnobOff" Storyboard.TargetProperty="Opacity" To="0" Duration="0"/>
+                                        </Storyboard>
+                                    </VisualTransition>
+                                    <VisualTransition x:Name="DraggingToOffTransition" From="Dragging" To="Off" GeneratedDuration="0">
+                                        <Storyboard>
+                                            <RepositionThemeAnimation TargetName="SwitchKnob" FromHorizontalOffset="{Binding RelativeSource={RelativeSource TemplatedParent}, Path=TemplateSettings.KnobCurrentToOffOffset}"/>
+                                            <DoubleAnimation Storyboard.TargetName="SwitchKnobBounds" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.16"/>
+                                            <DoubleAnimation Storyboard.TargetName="OuterBorder" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.16"/>
+                                            <DoubleAnimation Storyboard.TargetName="SwitchKnobOn" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.12"/>
+                                            <DoubleAnimation Storyboard.TargetName="SwitchKnobOff" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.12"/>
+                                        </Storyboard>
+                                    </VisualTransition>
+                                    <VisualTransition x:Name="OnToOffTransition" From="On" To="Off" GeneratedDuration="0">
+                                        <Storyboard>
+                                            <RepositionThemeAnimation TargetName="SwitchKnob" FromHorizontalOffset="{Binding RelativeSource={RelativeSource TemplatedParent}, Path=TemplateSettings.KnobOnToOffOffset}"/>
+                                            <DoubleAnimation Storyboard.TargetName="SwitchKnobBounds" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.16"/>
+                                            <DoubleAnimation Storyboard.TargetName="OuterBorder" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.16"/>
+                                            <DoubleAnimation Storyboard.TargetName="SwitchKnobOn" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.12"/>
+                                            <DoubleAnimation Storyboard.TargetName="SwitchKnobOff" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.12"/>
+                                        </Storyboard>
+                                    </VisualTransition>
+                                    <VisualTransition x:Name="OffToOnTransition" From="Off" To="On" GeneratedDuration="0">
+                                        <Storyboard>
+                                            <RepositionThemeAnimation TargetName="SwitchKnob" FromHorizontalOffset="{Binding RelativeSource={RelativeSource TemplatedParent}, Path=TemplateSettings.KnobOffToOnOffset}"/>
+                                            <DoubleAnimation Storyboard.TargetName="SwitchKnobBounds" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.16"/>
+                                            <DoubleAnimation Storyboard.TargetName="OuterBorder" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.16"/>
+                                            <DoubleAnimation Storyboard.TargetName="SwitchKnobOn" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.12"/>
+                                            <DoubleAnimation Storyboard.TargetName="SwitchKnobOff" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.12"/>
+                                        </Storyboard>
+                                    </VisualTransition>
+                                </VisualStateGroup.Transitions>
+                                <VisualState x:Name="Dragging"/>
+                                <VisualState x:Name="Off"/>
+                                <VisualState x:Name="On">
+                                    <Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="KnobTranslateTransform" Storyboard.TargetProperty="X" To="20" Duration="0"/>
+                                        <DoubleAnimation Storyboard.TargetName="SwitchKnobBounds" Storyboard.TargetProperty="Opacity" To="1" Duration="0"/>
+                                        <DoubleAnimation Storyboard.TargetName="OuterBorder" Storyboard.TargetProperty="Opacity" To="0" Duration="0"/>
+                                        <DoubleAnimation Storyboard.TargetName="SwitchKnobOn" Storyboard.TargetProperty="Opacity" To="1" Duration="0"/>
+                                        <DoubleAnimation Storyboard.TargetName="SwitchKnobOff" Storyboard.TargetProperty="Opacity" To="0" Duration="0"/>
+                                    </Storyboard>
+                                </VisualState>
+                            </VisualStateGroup>
+                            <VisualStateGroup x:Name="ContentStates">
+                                <VisualState x:Name="OffContent"/>
+                                <VisualState x:Name="OnContent"/>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <ContentPresenter x:Name="HeaderContentPresenter" x:DeferLoadStrategy="Lazy" Grid.Row="0"
+                                          Content="{TemplateBinding Header}" ContentTemplate="{TemplateBinding HeaderTemplate}"
+                                          Foreground="{TemplateBinding Foreground}" IsHitTestVisible="False"
+                                          Margin="0,0,0,6" TextWrapping="Wrap" VerticalAlignment="Top" Visibility="Collapsed"
+                                          AutomationProperties.AccessibilityView="Raw"/>
+                        <Grid x:Name="SwitchAreaGrid" Grid.Row="1" Width="44" Height="24" CornerRadius="12"
+                              Background="Transparent" Control.IsTemplateFocusTarget="True">
+                            <Border x:Name="OuterBorder" Width="44" Height="24" CornerRadius="12"
+                                    Background="{ThemeResource ToggleSwitchFillOff}"
+                                    BorderBrush="{ThemeResource ToggleSwitchStrokeOff}" BorderThickness="1">
+                                <Border.BackgroundTransition><BrushTransition Duration="0:0:0.16"/></Border.BackgroundTransition>
+                            </Border>
+                            <Border x:Name="SwitchKnobBounds" Width="44" Height="24" CornerRadius="12"
+                                    Background="{ThemeResource ToggleSwitchFillOn}" Opacity="0">
+                                <Border.BackgroundTransition><BrushTransition Duration="0:0:0.16"/></Border.BackgroundTransition>
+                            </Border>
+                            <Grid x:Name="SwitchKnob" HorizontalAlignment="Left" Width="24" Height="24">
+                                <Grid.RenderTransform>
+                                    <TranslateTransform x:Name="KnobTranslateTransform"/>
+                                </Grid.RenderTransform>
+                                <Border x:Name="SwitchKnobOff" Width="18" Height="18" CornerRadius="9"
+                                        HorizontalAlignment="Left" VerticalAlignment="Center" Margin="3,0,0,0"
+                                        Background="{ThemeResource ToggleSwitchKnobFillOff}"
+                                        BorderBrush="{ThemeResource SegmentThumbStrokeBrush}" BorderThickness="1"/>
+                                <Border x:Name="SwitchKnobOn" Width="18" Height="18" CornerRadius="9"
+                                        HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,3,0"
+                                        Background="{ThemeResource ToggleSwitchKnobFillOn}" Opacity="0"/>
+                            </Grid>
+                            <Thumb x:Name="SwitchThumb" AutomationProperties.AccessibilityView="Raw">
+                                <Thumb.Template>
+                                    <ControlTemplate TargetType="Thumb">
+                                        <Rectangle Fill="Transparent"/>
+                                    </ControlTemplate>
+                                </Thumb.Template>
+                            </Thumb>
+                        </Grid>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style TargetType="ToggleSwitch" BasedOn="{StaticResource SoftToggleSwitchStyle}"/>
 
     <!-- 提示气泡：沿用系统模板，只把圆角和留白调到和菜单一致 -->
     <Style TargetType="ToolTip" BasedOn="{StaticResource DefaultToolTipStyle}">

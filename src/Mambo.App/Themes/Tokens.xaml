@@ -42,9 +42,11 @@
             <SolidColorBrush x:Key="NavPressedBrush" Color="#14000000"/>
             <SolidColorBrush x:Key="ChipFillBrush" Color="#29FFFFFF"/>
             <SolidColorBrush x:Key="ChipFillHoverBrush" Color="#42FFFFFF"/>
-            <SolidColorBrush x:Key="SwitchOffBrush" Color="#29000000"/>
-            <SolidColorBrush x:Key="CardStrokeBrush" Color="#24000000"/>
-            <SolidColorBrush x:Key="CardStrokeHoverBrush" Color="#4D000000"/>
+            <SolidColorBrush x:Key="SwitchOffBrush" Color="#2E000000"/>
+            <SolidColorBrush x:Key="SwitchOffHoverBrush" Color="#3B000000"/>
+            <SolidColorBrush x:Key="SwitchOffPressedBrush" Color="#47000000"/>
+            <SolidColorBrush x:Key="CardStrokeBrush" Color="#17000000"/>
+            <SolidColorBrush x:Key="CardStrokeHoverBrush" Color="#38000000"/>
             <SolidColorBrush x:Key="CardSelectedStrokeBrush" Color="Transparent"/>
             <SolidColorBrush x:Key="CardSelectedFillBrush" Color="#1F000000"/>
             <SolidColorBrush x:Key="ImagePlaceholderBrush" Color="#0D000000"/>
@@ -55,8 +57,9 @@
             <SolidColorBrush x:Key="ScrollBarThumbBrush" Color="#29000000"/>
             <SolidColorBrush x:Key="ScrollBarThumbHoverBrush" Color="#42000000"/>
             <!-- 原版的中性层次：wash 是 .06 / .10，选中是 .08 / .09 -->
-            <SolidColorBrush x:Key="DotBrush" Color="#42000000"/>
-            <SolidColorBrush x:Key="DotActiveBrush" Color="#AD000000"/>
+            <SolidColorBrush x:Key="DotBrush" Color="#33000000"/>
+            <SolidColorBrush x:Key="DotHoverBrush" Color="#66000000"/>
+            <SolidColorBrush x:Key="DotActiveBrush" Color="#CC181818"/>
             <SolidColorBrush x:Key="WashBrush" Color="#0F000000"/>
             <SolidColorBrush x:Key="WashPressedBrush" Color="#1A000000"/>
             <SolidColorBrush x:Key="SelectedFillBrush" Color="#14000000"/>
@@ -136,11 +139,11 @@
             <StaticResource x:Key="ToggleSwitchStrokeOnPointerOver" ResourceKey="AccentHoverBrush"/>
             <StaticResource x:Key="ToggleSwitchStrokeOnPressed" ResourceKey="AccentPressedBrush"/>
             <StaticResource x:Key="ToggleSwitchFillOff" ResourceKey="SwitchOffBrush"/>
-            <StaticResource x:Key="ToggleSwitchFillOffPointerOver" ResourceKey="SwitchOffBrush"/>
-            <StaticResource x:Key="ToggleSwitchFillOffPressed" ResourceKey="SwitchOffBrush"/>
-            <StaticResource x:Key="ToggleSwitchStrokeOff" ResourceKey="SwitchOffBrush"/>
-            <StaticResource x:Key="ToggleSwitchStrokeOffPointerOver" ResourceKey="SwitchOffBrush"/>
-            <StaticResource x:Key="ToggleSwitchStrokeOffPressed" ResourceKey="SwitchOffBrush"/>
+            <StaticResource x:Key="ToggleSwitchFillOffPointerOver" ResourceKey="SwitchOffHoverBrush"/>
+            <StaticResource x:Key="ToggleSwitchFillOffPressed" ResourceKey="SwitchOffPressedBrush"/>
+            <SolidColorBrush x:Key="ToggleSwitchStrokeOff" Color="#0F000000"/>
+            <SolidColorBrush x:Key="ToggleSwitchStrokeOffPointerOver" Color="#17000000"/>
+            <SolidColorBrush x:Key="ToggleSwitchStrokeOffPressed" Color="#1F000000"/>
             <SolidColorBrush x:Key="ToggleSwitchKnobFillOff" Color="#FFFFFFFF"/>
             <SolidColorBrush x:Key="ToggleSwitchKnobFillOffPointerOver" Color="#FFFFFFFF"/>
             <SolidColorBrush x:Key="ToggleSwitchKnobFillOffPressed" Color="#FFFFFFFF"/>
@@ -246,9 +249,11 @@
             <SolidColorBrush x:Key="NavPressedBrush" Color="#14FFFFFF"/>
             <SolidColorBrush x:Key="ChipFillBrush" Color="#0FFFFFFF"/>
             <SolidColorBrush x:Key="ChipFillHoverBrush" Color="#1AFFFFFF"/>
-            <SolidColorBrush x:Key="SwitchOffBrush" Color="#38FFFFFF"/>
-            <SolidColorBrush x:Key="CardStrokeBrush" Color="#1FFFFFFF"/>
-            <SolidColorBrush x:Key="CardStrokeHoverBrush" Color="#4DFFFFFF"/>
+            <SolidColorBrush x:Key="SwitchOffBrush" Color="#29FFFFFF"/>
+            <SolidColorBrush x:Key="SwitchOffHoverBrush" Color="#36FFFFFF"/>
+            <SolidColorBrush x:Key="SwitchOffPressedBrush" Color="#42FFFFFF"/>
+            <SolidColorBrush x:Key="CardStrokeBrush" Color="#14FFFFFF"/>
+            <SolidColorBrush x:Key="CardStrokeHoverBrush" Color="#3DFFFFFF"/>
             <SolidColorBrush x:Key="CardSelectedStrokeBrush" Color="Transparent"/>
             <SolidColorBrush x:Key="CardSelectedFillBrush" Color="#29FFFFFF"/>
             <SolidColorBrush x:Key="ImagePlaceholderBrush" Color="#0FFFFFFF"/>
@@ -258,8 +263,9 @@
             <SolidColorBrush x:Key="ScrimBrush" Color="#73000000"/>
             <SolidColorBrush x:Key="ScrollBarThumbBrush" Color="#3DFFFFFF"/>
             <SolidColorBrush x:Key="ScrollBarThumbHoverBrush" Color="#61FFFFFF"/>
-            <SolidColorBrush x:Key="DotBrush" Color="#4DFFFFFF"/>
-            <SolidColorBrush x:Key="DotActiveBrush" Color="#CCFFFFFF"/>
+            <SolidColorBrush x:Key="DotBrush" Color="#3DFFFFFF"/>
+            <SolidColorBrush x:Key="DotHoverBrush" Color="#78FFFFFF"/>
+            <SolidColorBrush x:Key="DotActiveBrush" Color="#EBFFFFFF"/>
             <SolidColorBrush x:Key="WashBrush" Color="#17FFFFFF"/>
             <SolidColorBrush x:Key="WashPressedBrush" Color="#24FFFFFF"/>
             <SolidColorBrush x:Key="SelectedFillBrush" Color="#1FFFFFFF"/>
@@ -339,11 +345,11 @@
             <StaticResource x:Key="ToggleSwitchStrokeOnPointerOver" ResourceKey="AccentHoverBrush"/>
             <StaticResource x:Key="ToggleSwitchStrokeOnPressed" ResourceKey="AccentPressedBrush"/>
             <StaticResource x:Key="ToggleSwitchFillOff" ResourceKey="SwitchOffBrush"/>
-            <StaticResource x:Key="ToggleSwitchFillOffPointerOver" ResourceKey="SwitchOffBrush"/>
-            <StaticResource x:Key="ToggleSwitchFillOffPressed" ResourceKey="SwitchOffBrush"/>
-            <StaticResource x:Key="ToggleSwitchStrokeOff" ResourceKey="SwitchOffBrush"/>
-            <StaticResource x:Key="ToggleSwitchStrokeOffPointerOver" ResourceKey="SwitchOffBrush"/>
-            <StaticResource x:Key="ToggleSwitchStrokeOffPressed" ResourceKey="SwitchOffBrush"/>
+            <StaticResource x:Key="ToggleSwitchFillOffPointerOver" ResourceKey="SwitchOffHoverBrush"/>
+            <StaticResource x:Key="ToggleSwitchFillOffPressed" ResourceKey="SwitchOffPressedBrush"/>
+            <SolidColorBrush x:Key="ToggleSwitchStrokeOff" Color="#14FFFFFF"/>
+            <SolidColorBrush x:Key="ToggleSwitchStrokeOffPointerOver" Color="#1FFFFFFF"/>
+            <SolidColorBrush x:Key="ToggleSwitchStrokeOffPressed" Color="#29FFFFFF"/>
             <SolidColorBrush x:Key="ToggleSwitchKnobFillOff" Color="#FFFFFFFF"/>
             <SolidColorBrush x:Key="ToggleSwitchKnobFillOffPointerOver" Color="#FFFFFFFF"/>
             <SolidColorBrush x:Key="ToggleSwitchKnobFillOffPressed" Color="#FFFFFFFF"/>
@@ -453,6 +459,8 @@
             <SolidColorBrush x:Key="ChipFillBrush" Color="{ThemeResource SystemColorWindowColor}"/>
             <SolidColorBrush x:Key="ChipFillHoverBrush" Color="{ThemeResource SystemColorWindowColor}"/>
             <SolidColorBrush x:Key="SwitchOffBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+            <SolidColorBrush x:Key="SwitchOffHoverBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
+            <SolidColorBrush x:Key="SwitchOffPressedBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
             <SolidColorBrush x:Key="CardStrokeBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
             <SolidColorBrush x:Key="CardStrokeHoverBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
             <SolidColorBrush x:Key="ImagePlaceholderBrush" Color="{ThemeResource SystemColorWindowColor}"/>
@@ -463,6 +471,7 @@
             <SolidColorBrush x:Key="ScrollBarThumbBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
             <SolidColorBrush x:Key="ScrollBarThumbHoverBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
             <SolidColorBrush x:Key="DotBrush" Color="{ThemeResource SystemColorGrayTextColor}"/>
+            <SolidColorBrush x:Key="DotHoverBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
             <SolidColorBrush x:Key="DotActiveBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
             <SolidColorBrush x:Key="WashBrush" Color="{ThemeResource SystemColorWindowColor}"/>
             <SolidColorBrush x:Key="WashPressedBrush" Color="{ThemeResource SystemColorWindowColor}"/>
