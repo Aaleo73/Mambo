@@ -25,6 +25,7 @@ public partial class CardBase : UserControl, IMotionParticipant
     private int focusGeneration;
     protected bool Hovering { get; set; }
     protected virtual bool IsCardFocused() => false;
+    protected virtual void OnVisualActiveChanged(bool active, bool animate) { }
     internal bool IsMotionPressed => pressed;
     internal bool IsMotionHovered => Hovering;
     internal UIElement? MotionTarget => motionTarget;
@@ -89,6 +90,7 @@ public partial class CardBase : UserControl, IMotionParticipant
         if (motionTarget is null) return;
         CardMotion.Reset(motionTarget);
         VisualStateManager.GoToState(this, active ? "Hover" : "Rest", false);
+        OnVisualActiveChanged(active, animate: false);
     }
 
     protected void QueueFocusUpdate()
@@ -107,6 +109,7 @@ public partial class CardBase : UserControl, IMotionParticipant
         if (!IsLoaded || !Motion.IsActive(this)) { SettleMotion(); return; }
         active = hover;
         VisualStateManager.GoToState(this, hover ? "Hover" : "Rest", true);
+        OnVisualActiveChanged(hover, animate: true);
         if (!pressed && motionTarget is not null) CardMotion.Lift(motionTarget, hover);
         if (!hover)
         {

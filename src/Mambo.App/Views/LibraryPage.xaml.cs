@@ -221,7 +221,7 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(LibraryViewModel.FiltersOpen) or nameof(LibraryViewModel.HasFilters)) ApplyFilterState();
+        if (e.PropertyName is nameof(LibraryViewModel.FiltersOpen) or nameof(LibraryViewModel.HasFilters) or nameof(LibraryViewModel.FilterCount)) ApplyFilterState();
         if (e.PropertyName == nameof(LibraryViewModel.FiltersOpen)) ChangeFilterPresentation();
         if (e.PropertyName == nameof(LibraryViewModel.SortLabel)) ApplySortState();
         if (e.PropertyName == nameof(LibraryViewModel.IsApplying)) loader.SetActive(active && !ViewModel.IsApplying);
@@ -270,8 +270,14 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
         FadeIn(BranchElement(next));
     }
 
-    /// <summary>筛选按钮在面板打开或已有筛选条件时保持加深。</summary>
-    private void ApplyFilterState() => FilterButton.IsChecked = ViewModel.FiltersOpen || ViewModel.HasFilters;
+    /// <summary>筛选按钮在面板打开或已有筛选条件时保持加深，并同步已选数量提示。</summary>
+    private void ApplyFilterState()
+    {
+        FilterButton.IsChecked = ViewModel.FiltersOpen || ViewModel.HasFilters;
+        var label = ViewModel.FilterCount > 0 ? $"筛选，已选 {ViewModel.FilterCount} 项" : "筛选";
+        AutomationProperties.SetName(FilterButton, label);
+        ToolTipService.SetToolTip(FilterButton, label);
+    }
 
     /// <summary>悬浮菜单列出全部排序选项，当前项左侧打勾并以中等字重强调。</summary>
     private void ApplySortState()

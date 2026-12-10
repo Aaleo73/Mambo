@@ -1,4 +1,6 @@
+using System.Numerics;
 using Mambo.App.Shell;
+using Mambo.App.Themes;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Input;
 using Windows.Foundation;
@@ -7,7 +9,7 @@ namespace Mambo.App.Views.Controls;
 
 /// <summary>
 /// 横版卡：卡片行里固定 300×169；网格里由外部给宽度，图片保持 16:9。
-/// 右下角常显"从这里播放"。
+/// 右下角快捷播放钮默认隐藏，悬停或键盘聚焦时轻盈浮现。
 /// </summary>
 public sealed partial class LandscapeCard : CardBase
 {
@@ -16,11 +18,14 @@ public sealed partial class LandscapeCard : CardBase
     public static readonly DependencyProperty IsAdaptiveProperty = DependencyProperty.Register(nameof(IsAdaptive), typeof(bool), typeof(LandscapeCard),
         new PropertyMetadata(false, (d, _) => ((LandscapeCard)d).ApplySizing()));
 
+    private static readonly Vector3 HiddenPlayScale = new(0.86f, 0.86f, 1f);
+
     public LandscapeCard()
     {
         InitializeComponent();
         TrackMotion(Layout);
         ApplySizing();
+        SetPlayButtonVisual(visible: false, animate: false);
         TrackReveal(Picture, Copy, Progress);
         Layout.AddHandler(PointerPressedEvent, new PointerEventHandler(OnPressed), true);
         Layout.AddHandler(PointerReleasedEvent, new PointerEventHandler(OnReleased), true);
@@ -47,15 +52,36 @@ public sealed partial class LandscapeCard : CardBase
         return base.MeasureOverride(availableSize);
     }
 
-    /// <summary>播放钮放在图片右下角（距右 8、距底 16），按图片高度直接定位。</summary>
+    /// <summary>播放钮放在图片右下角（距右 10、距底 16），按图片高度直接定位。</summary>
     private void UpdateArtHeight(double width)
     {
         var height = double.IsFinite(width) && width > 0 ? Math.Round(width * (9d / 16))
             : (double)Application.Current.Resources["LandscapeHeight"];
         if (ArtRow.Height.GridUnitType != GridUnitType.Pixel || ArtRow.Height.Value != height)
             ArtRow.Height = new GridLength(height);
-        var margin = new Thickness(0, height - 16 - PlayButton.Height, 8, 0);
-        if (PlayButton.Margin != margin) PlayButton.Margin = margin;
+        var margin = new Thickness(0, height - 16 - PlayButtonReveal.Height, 10, 0);
+        if (PlayButtonReveal.Margin != margin) PlayButtonReveal.Margin = margin;
+    }
+
+    protected override void OnVisualActiveChanged(bool active, bool animate) => SetPlayButtonVisual(active, animate);
+
+    private void SetPlayButtonVisual(bool visible, bool animate)
+    {
+        if (PlayButtonReveal is null) return;
+        PlayButtonReveal.IsHitTestVisible = visible;
+        var opacity = visible ? 1f : 0f;
+        var scale = visible ? Vector3.One : HiddenPlayScale;
+        if (animate && Motion.AnimationsEnabled && IsLoaded)
+        {
+            var duration = visible ? Motion.Feedback : Motion.Exit;
+            Motion.AnimateOpacity(PlayButtonReveal, opacity, duration);
+            Motion.AnimateScale(PlayButtonReveal, scale, duration);
+        }
+        else
+        {
+            Motion.SetOpacity(PlayButtonReveal, opacity);
+            Motion.SetScale(PlayButtonReveal, scale);
+        }
     }
 
     private void OnClick(object sender, RoutedEventArgs e) => HandleClick();

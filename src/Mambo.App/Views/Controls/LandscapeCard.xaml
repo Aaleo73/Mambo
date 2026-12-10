@@ -32,12 +32,14 @@
                 </Grid.RowDefinitions>
                 <Grid x:Name="Art" CornerRadius="{StaticResource LandscapeCornerRadius}" Background="{ThemeResource ImagePlaceholderBrush}">
                     <images:RemoteImage x:Name="Picture" Source="{x:Bind Item.Image, Mode=OneWay}" CornerRadius="{StaticResource LandscapeCornerRadius}"/>
-                    <!-- 进度：只画已看的一段，没有轨道。容器高 4、两列按比例，填充条高 3 贴底 -->
-                    <Grid x:Name="Progress" Margin="8" Height="4" VerticalAlignment="Bottom" Visibility="{x:Bind Item.HasProgress, Mode=OneWay}">
+                    <!-- 进度：容器高 4、两列按比例，半透深底轨 + 亮白进度条高 3 贴底 -->
+                    <Grid x:Name="Progress" Margin="10,0,10,9" Height="4" VerticalAlignment="Bottom" Visibility="{x:Bind Item.HasProgress, Mode=OneWay}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="{x:Bind Item.ProgressDone, Mode=OneWay}"/>
                             <ColumnDefinition Width="{x:Bind Item.ProgressRest, Mode=OneWay}"/>
                         </Grid.ColumnDefinitions>
+                        <Border Grid.ColumnSpan="2" Height="3" VerticalAlignment="Bottom" CornerRadius="1.5" Background="#59000000"/>
+                        <Border Grid.ColumnSpan="2" Height="3" VerticalAlignment="Bottom" CornerRadius="1.5" Background="#33FFFFFF"/>
                         <Border Height="3" VerticalAlignment="Bottom" CornerRadius="1.5" themes:SoftShadow.Kind="Progress"/>
                         <Border Height="3" VerticalAlignment="Bottom" CornerRadius="1.5" Background="#F5FFFFFF"/>
                     </Grid>
@@ -50,10 +52,12 @@
                 </StackPanel>
             </Grid>
         </Button>
-        <!-- 常显：距图片底边 16、右边 8 -->
-        <Button x:Name="PlayButton" Grid.RowSpan="2" Style="{StaticResource CardPlayButtonStyle}" Margin="0,117,8,0"
-                HorizontalAlignment="Right" VerticalAlignment="Top" Click="OnPlayClick"
-                Visibility="{x:Bind ShowPlayButton, Mode=OneWay}" AutomationProperties.Name="从这里播放"
-                ToolTipService.ToolTip="从这里播放"/>
+        <!-- 悬停/聚焦时轻盈浮现的快捷播放钮，平时保持剧照干净 -->
+        <Grid x:Name="PlayButtonReveal" Grid.RowSpan="2" Margin="0,117,10,0" Width="36" Height="36"
+              HorizontalAlignment="Right" VerticalAlignment="Top">
+            <Button x:Name="PlayButton" Style="{StaticResource CardPlayButtonStyle}" Click="OnPlayClick"
+                    Visibility="{x:Bind ShowPlayButton, Mode=OneWay}" AutomationProperties.Name="从这里播放"
+                    ToolTipService.ToolTip="从这里播放"/>
+        </Grid>
     </Grid>
 </controls:CardBase>

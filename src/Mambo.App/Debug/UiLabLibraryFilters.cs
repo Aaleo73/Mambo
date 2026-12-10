@@ -88,11 +88,10 @@ internal static partial class UiLabSmoke
             MotionCheck(report, "RapidClicksProduceOnlyTheFinalCombination", fixture.LibraryRequests.Count == count + 1 &&
                 cancelled.Specification.Genres.SequenceEqual(["Comedy"]) && cancelled.Specification.Years.Length == 10);
             MotionCheck(report, "DecadeIncludesYearsNotYetLoaded", cancelled.Specification.Years.Contains(1990) && cancelled.Specification.Years.Contains(1999));
-            MotionCheck(report, "PendingFilterKeepsResultsAndShowsStatus", ReferenceEquals(oldCards, viewModel.Cards) &&
-                page.FindName("ApplyingState").As<FrameworkElement>().Visibility == Visibility.Visible);
+            MotionCheck(report, "PendingFilterKeepsResultsSilently", ReferenceEquals(oldCards, viewModel.Cards) && viewModel.IsApplying);
             var shotRoot = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(reportPath))!, "screenshots");
             await ShotAsync(window, shotRoot, "filter-pending", new UiLabReport(), token);
-            InvokeMotionButton(page.FindName("CancelApplyButton").As<Button>());
+            viewModel.CancelApply();
             await MotionUntilAsync(() => !viewModel.IsApplying, token);
             cancelled.Query.Complete([before with { Id = "late", Name = "迟到的结果" }]);
             await AwaitNextRenderingAsync(token);

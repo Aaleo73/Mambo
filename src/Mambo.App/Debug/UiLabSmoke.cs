@@ -87,6 +87,11 @@ internal static partial class UiLabSmoke
             await RunDetailRedesignOnlyAsync(window, reportPath, token);
             return;
         }
+        if (Program.Arguments.Contains("--browse-polish-only", StringComparer.Ordinal))
+        {
+            await RunBrowsePolishOnlyAsync(window, reportPath, token);
+            return;
+        }
         var shotRoot = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(reportPath))!, Path.GetFileNameWithoutExtension(reportPath));
         using var input = new UiInputProbe(window);
         ForegroundWatch? foreground = null;

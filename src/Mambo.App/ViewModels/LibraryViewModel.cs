@@ -354,7 +354,7 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
 
     private void UpdateCount() =>
         CountText = Cards.TotalCount is { } total ? $"{total.ToString("N0", CultureInfo.GetCultureInfo("zh-CN"))} 项"
-            : !Cards.IsInitialized ? "" : Cards.HasMore ? $"已加载 {Cards.Items.Count} 项" : $"{Cards.Items.Count} 项";
+            : !Cards.IsInitialized ? "" : $"{Cards.Items.Count.ToString("N0", CultureInfo.GetCultureInfo("zh-CN"))} 项";
 
     private void ApplyQueryState()
     {

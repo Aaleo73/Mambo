@@ -10,18 +10,14 @@
             <ToggleButton Style="{StaticResource ChipStyle}" Content="{x:Bind Label}" IsChecked="{x:Bind IsChecked, Mode=OneWay}"
                           Tag="{x:Bind}" Click="OnChipClick"/>
         </DataTemplate>
-        <!-- 筛选分组的标签：40 宽、右对齐、12 中等 -->
+        <!-- 筛选分组的标签：40 宽、右对齐、12 中等，与首行芯片齐平 -->
         <Style x:Key="FilterLabelStyle" TargetType="TextBlock" BasedOn="{StaticResource CaptionTextStyle}">
             <Setter Property="FontFamily" Value="{StaticResource MiSansMediumFontFamily}"/>
             <Setter Property="FontWeight" Value="Medium"/>
             <Setter Property="CharacterSpacing" Value="20"/>
             <Setter Property="TextAlignment" Value="Right"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-        </Style>
-        <Style x:Key="FilterRuleStyle" TargetType="Border">
-            <Setter Property="Height" Value="1"/>
-            <Setter Property="Margin" Value="0,10"/>
-            <Setter Property="Background" Value="{ThemeResource RuleBrush}"/>
+            <Setter Property="VerticalAlignment" Value="Top"/>
+            <Setter Property="Margin" Value="0,6,0,0"/>
         </Style>
     </UserControl.Resources>
     <!-- 页头固定，只有网格滚动；滚动区在内容区底边上方 32 处结束 -->
@@ -48,7 +44,12 @@
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <ToggleButton x:Name="FilterButton" Style="{StaticResource IconPillToggleStyle}" Click="OnFilterClick" AutomationProperties.Name="筛选"
                                       ToolTipService.ToolTip="筛选">
-                            <themes:LineIcon Glyph="{StaticResource IconFilter}" Width="16" Height="16" StrokeWidth="2"/>
+                            <Grid Width="28" Height="28">
+                                <themes:LineIcon Glyph="{StaticResource IconFilter}" Width="16" Height="16" StrokeWidth="2" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <Ellipse x:Name="FilterActiveDot" Width="5.5" Height="5.5" Fill="{ThemeResource AccentBrush}"
+                                         HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,3,3,0"
+                                         Visibility="{x:Bind ViewModel.HasFilters, Mode=OneWay}" IsHitTestVisible="False"/>
+                            </Grid>
                         </ToggleButton>
                         <!-- 固定页头占位；按钮与左侧筛选钮同材质，菜单留 6 DIP 间距悬浮展开并覆盖结果区。 -->
                         <Grid x:Name="SortAnchor" Width="144" Height="{StaticResource PillHeight}">
@@ -81,12 +82,6 @@
                     </StackPanel>
                 </controls:PageHeader.Actions>
             </controls:PageHeader>
-            <StackPanel x:Name="ApplyingState" Orientation="Horizontal" Spacing="10" Margin="0,0,0,10"
-                        Visibility="{x:Bind ViewModel.IsApplying, Mode=OneWay}">
-                <ProgressRing Width="16" Height="16" IsActive="{x:Bind ViewModel.IsApplying, Mode=OneWay}"/>
-                <TextBlock Style="{StaticResource CaptionTextStyle}" Text="正在筛选…" VerticalAlignment="Center"/>
-                <Button x:Name="CancelApplyButton" Style="{StaticResource LinkButtonStyle}" Content="取消" Click="OnCancelApplyClick"/>
-            </StackPanel>
             <StackPanel x:Name="ApplyErrorState" Orientation="Horizontal" Spacing="10" Margin="0,0,0,10"
                         Visibility="{x:Bind ViewModel.HasApplyError, Mode=OneWay}">
                 <TextBlock Style="{StaticResource CaptionTextStyle}" Text="{x:Bind ViewModel.ApplyErrorText, Mode=OneWay}"
@@ -97,17 +92,12 @@
         </StackPanel>
 
         <Grid x:Name="BodyHost" Grid.Row="1" SizeChanged="OnBodySizeChanged">
-            <!-- 筛选面板：没有外框，上面一条细线，分组之间也用细线隔开；最多 180 高，超出滚动 -->
+            <!-- 筛选面板：顶部一条细线，分组间用轻呼吸间距代替硬分割线；最多 180 高，超出滚动 -->
             <Border x:Name="FilterPanel" Margin="24,-4,24,12" BorderBrush="{ThemeResource RuleBrush}" BorderThickness="0,1,0,0"
                     VerticalAlignment="Top" Visibility="Collapsed" SizeChanged="OnFilterSizeChanged">
                 <ScrollViewer MaxHeight="180" VerticalScrollBarVisibility="Auto">
-                    <StackPanel Padding="0,10">
-                        <StackPanel Orientation="Horizontal" Spacing="8" Margin="52,0,0,8"
-                                    Visibility="{x:Bind ViewModel.IsLoadingFilters, Mode=OneWay}">
-                            <ProgressRing Width="14" Height="14" IsActive="{x:Bind ViewModel.IsLoadingFilters, Mode=OneWay}"/>
-                            <TextBlock Style="{StaticResource CaptionTextStyle}" Text="正在加载筛选项…"/>
-                        </StackPanel>
-                        <StackPanel Orientation="Horizontal" Spacing="8" Margin="52,0,0,8"
+                    <StackPanel Padding="0,12" Spacing="10">
+                        <StackPanel Orientation="Horizontal" Spacing="8" Margin="52,0,0,2"
                                     Visibility="{x:Bind ViewModel.HasFilterError, Mode=OneWay}">
                             <TextBlock Style="{StaticResource CaptionTextStyle}" Text="{x:Bind ViewModel.FilterErrorText, Mode=OneWay}"
                                        VerticalAlignment="Center" MaxWidth="420" TextWrapping="Wrap"/>
@@ -125,7 +115,6 @@
                                 </ItemsControl.ItemsPanel>
                             </ItemsControl>
                         </Grid>
-                        <Border Style="{StaticResource FilterRuleStyle}"/>
                         <Grid ColumnSpacing="12">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="40"/>
@@ -138,7 +127,6 @@
                                 </ItemsControl.ItemsPanel>
                             </ItemsControl>
                         </Grid>
-                        <Border Style="{StaticResource FilterRuleStyle}"/>
                         <Grid ColumnSpacing="12">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="40"/>

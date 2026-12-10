@@ -430,6 +430,85 @@ internal static partial class UiLabSmoke
         }
     }
 
+    private static async Task RunBrowsePolishOnlyAsync(MainWindow window, string reportPath, CancellationToken token)
+    {
+        var report = new MotionReport();
+        var path = Path.GetFullPath(reportPath);
+        var directory = Path.GetDirectoryName(path)!;
+        try
+        {
+            await WaitAsync(() => window.Shell.IsLoaded && window.Shell.ActualWidth > 0, token);
+            var services = window.Services;
+            var settings = services.GetRequiredService<ISettingsService>();
+            var navigation = services.GetRequiredService<Navigator>();
+            var backdrop = window.Shell.FindName("HeroBackdrop").As<HeroBackdropPresenter>();
+            await settings.UpdateAsync(value => value with { ThemeMode = SettingsThemeMode.Light }, token);
+            await MotionUntilAsync(() => window.Shell.ActualTheme == ElementTheme.Light, token);
+
+            navigation.Navigate(Route.Home);
+            await window.Shell.PageHost.PendingTransition.WaitAsync(token);
+            await MotionUntilAsync(() => window.Shell.PageHost.CurrentPage is HomePage { Carousel.Count: >= 2 }, token);
+            var home = window.Shell.PageHost.CurrentPage.As<HomePage>();
+            await SettleHeroAsync(home.Carousel, backdrop, token);
+            await MotionUntilAsync(() => MotionDescendants<LandscapeCard>(home).Any(card => card.IsLoaded), token);
+            var firstLandscape = MotionDescendants<LandscapeCard>(home).First();
+            var landscapeReveal = firstLandscape.FindName("PlayButtonReveal") as Grid;
+            MotionCheck(report, "HomeLandscapePlayButtonHiddenAtRest",
+                landscapeReveal is not null && !landscapeReveal.IsHitTestVisible);
+            await Task.Delay(260, token);
+            await ShotAsync(window, directory, "stage4-home-light", new UiLabReport(), token);
+
+            var libraryPage = await OpenMotionLibraryAsync(window, token);
+            libraryPage.ViewModel.FiltersOpen = true;
+            await libraryPage.PendingFilterTransition.WaitAsync(token);
+            await MotionUntilAsync(() => libraryPage.ViewModel.GenreChips.Count > 1, token);
+            libraryPage.ViewModel.Toggle(libraryPage.ViewModel.GenreChips[1]);
+            await MotionUntilAsync(() => libraryPage.ViewModel.HasFilters && !libraryPage.ViewModel.IsApplying, token);
+            await Task.Delay(260, token);
+            var activeDot = libraryPage.FindName("FilterActiveDot").As<FrameworkElement>();
+            MotionCheck(report, "LibraryActiveFilterDotVisible",
+                activeDot.Visibility == Visibility.Visible && libraryPage.ViewModel.HasFilters);
+            await ShotAsync(window, directory, "stage4-library-filters-light", new UiLabReport(), token);
+
+            await settings.UpdateAsync(value => value with { ThemeMode = SettingsThemeMode.Dark }, token);
+            await MotionUntilAsync(() => libraryPage.ActualTheme == ElementTheme.Dark, token);
+            await Task.Delay(260, token);
+            await ShotAsync(window, directory, "stage4-library-dark", new UiLabReport(), token);
+
+            libraryPage.ViewModel.Toggle(libraryPage.ViewModel.GenreChips[0]);
+            await MotionUntilAsync(() => !libraryPage.ViewModel.HasFilters && !libraryPage.ViewModel.IsApplying, token);
+            MotionCheck(report, "FilterActiveDotClearsWithAllChip",
+                !libraryPage.ViewModel.HasFilters && activeDot.Visibility == Visibility.Collapsed);
+
+            await settings.UpdateAsync(value => value with { ThemeMode = SettingsThemeMode.Light }, token);
+            await MotionUntilAsync(() => window.Shell.ActualTheme == ElementTheme.Light, token);
+            navigation.Navigate(Route.Search("星"));
+            await window.Shell.PageHost.PendingTransition.WaitAsync(token);
+            await MotionUntilAsync(() => window.Shell.PageHost.CurrentPage is SearchPage
+                { ViewModel: { IsLoading: false } } sp && sp.ViewModel.Groups.Any(g => g.IsVisible), token);
+            var searchPage = window.Shell.PageHost.CurrentPage.As<SearchPage>();
+            await Task.Delay(260, token);
+            MotionCheck(report, "SearchShowsQueryAndGroupCounts",
+                searchPage.ViewModel.QueryTag == "“星”" &&
+                searchPage.ViewModel.Groups.Any(g => g.IsVisible && g.CountText.Length > 0));
+            await ShotAsync(window, directory, "stage4-search-light", new UiLabReport(), token);
+
+            report.Passed = report.Checks.Values.All(value => value);
+            report.Stage = "Completed";
+        }
+        catch (Exception error)
+        {
+            report.FailureKind = error.GetType().Name;
+        }
+        finally
+        {
+            Directory.CreateDirectory(directory);
+            await File.WriteAllTextAsync(path, JsonSerializer.Serialize(report, UiLabJsonContext.Default.MotionReport), CancellationToken.None);
+            await window.CloseForSmokeAsync();
+            window.Close();
+        }
+    }
+
     private static double ReadSwitchKnobX(ToggleSwitch toggle)
     {
         var area = FindDescendant<FrameworkElement>(toggle, "SwitchAreaGrid");

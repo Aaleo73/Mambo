@@ -111,6 +111,7 @@ public sealed partial class SearchViewModel : ObservableObject, IDisposable
         this.library = library;
         Text = text;
         normalizedSearch = SearchGroupViewModel.NormalizeSearch(text);
+        QueryTag = string.IsNullOrWhiteSpace(text) ? "" : $"“{text}”";
         Subtitle = $"“{text}”的搜索结果";
         NoResultsTitle = $"没有找到“{text}”";
         try
@@ -130,6 +131,7 @@ public sealed partial class SearchViewModel : ObservableObject, IDisposable
     }
 
     public string Text { get; }
+    public string QueryTag { get; }
     public string Subtitle { get; }
     public string NoResultsTitle { get; }
     public ObservableCollection<SearchGroupViewModel> Groups { get; } = [];

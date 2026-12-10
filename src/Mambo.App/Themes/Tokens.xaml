@@ -40,8 +40,8 @@
             <SolidColorBrush x:Key="NavActiveBrush" Color="#1F000000"/>
             <SolidColorBrush x:Key="NavHoverBrush" Color="#0A000000"/>
             <SolidColorBrush x:Key="NavPressedBrush" Color="#14000000"/>
-            <SolidColorBrush x:Key="ChipFillBrush" Color="#29FFFFFF"/>
-            <SolidColorBrush x:Key="ChipFillHoverBrush" Color="#42FFFFFF"/>
+            <SolidColorBrush x:Key="ChipFillBrush" Color="#08000000"/>
+            <SolidColorBrush x:Key="ChipFillHoverBrush" Color="#12000000"/>
             <SolidColorBrush x:Key="SwitchOffBrush" Color="#2E000000"/>
             <SolidColorBrush x:Key="SwitchOffHoverBrush" Color="#3B000000"/>
             <SolidColorBrush x:Key="SwitchOffPressedBrush" Color="#47000000"/>
@@ -65,10 +65,10 @@
             <SolidColorBrush x:Key="SelectedFillBrush" Color="#14000000"/>
             <SolidColorBrush x:Key="ControlFillFocusBrush" Color="#12000000"/>
             <SolidColorBrush x:Key="ControlStrokeStrongBrush" Color="#2E000000"/>
-            <SolidColorBrush x:Key="ChipStrokeBrush" Color="#12000000"/>
-            <SolidColorBrush x:Key="ChipStrokeHoverBrush" Color="#1F000000"/>
-            <SolidColorBrush x:Key="ChipSelectedFillBrush" Color="#17000000"/>
-            <SolidColorBrush x:Key="ChipSelectedStrokeBrush" Color="#29000000"/>
+            <SolidColorBrush x:Key="ChipStrokeBrush" Color="Transparent"/>
+            <SolidColorBrush x:Key="ChipStrokeHoverBrush" Color="#17000000"/>
+            <SolidColorBrush x:Key="ChipSelectedFillBrush" Color="#1A000000"/>
+            <SolidColorBrush x:Key="ChipSelectedStrokeBrush" Color="#24000000"/>
             <SolidColorBrush x:Key="RuleBrush" Color="#12000000"/>
             <SolidColorBrush x:Key="RuleStrongBrush" Color="#26000000"/>
             <SolidColorBrush x:Key="PersonStrokeBrush" Color="#0F000000"/>
@@ -262,8 +262,8 @@
             <SolidColorBrush x:Key="NavActiveBrush" Color="#1FFFFFFF"/>
             <SolidColorBrush x:Key="NavHoverBrush" Color="#0DFFFFFF"/>
             <SolidColorBrush x:Key="NavPressedBrush" Color="#14FFFFFF"/>
-            <SolidColorBrush x:Key="ChipFillBrush" Color="#0FFFFFFF"/>
-            <SolidColorBrush x:Key="ChipFillHoverBrush" Color="#1AFFFFFF"/>
+            <SolidColorBrush x:Key="ChipFillBrush" Color="#0CFFFFFF"/>
+            <SolidColorBrush x:Key="ChipFillHoverBrush" Color="#17FFFFFF"/>
             <SolidColorBrush x:Key="SwitchOffBrush" Color="#29FFFFFF"/>
             <SolidColorBrush x:Key="SwitchOffHoverBrush" Color="#36FFFFFF"/>
             <SolidColorBrush x:Key="SwitchOffPressedBrush" Color="#42FFFFFF"/>
@@ -286,10 +286,10 @@
             <SolidColorBrush x:Key="SelectedFillBrush" Color="#1FFFFFFF"/>
             <SolidColorBrush x:Key="ControlFillFocusBrush" Color="#1CFFFFFF"/>
             <SolidColorBrush x:Key="ControlStrokeStrongBrush" Color="#33FFFFFF"/>
-            <SolidColorBrush x:Key="ChipStrokeBrush" Color="#14FFFFFF"/>
-            <SolidColorBrush x:Key="ChipStrokeHoverBrush" Color="#24FFFFFF"/>
-            <SolidColorBrush x:Key="ChipSelectedFillBrush" Color="#24FFFFFF"/>
-            <SolidColorBrush x:Key="ChipSelectedStrokeBrush" Color="#38FFFFFF"/>
+            <SolidColorBrush x:Key="ChipStrokeBrush" Color="Transparent"/>
+            <SolidColorBrush x:Key="ChipStrokeHoverBrush" Color="#1CFFFFFF"/>
+            <SolidColorBrush x:Key="ChipSelectedFillBrush" Color="#26FFFFFF"/>
+            <SolidColorBrush x:Key="ChipSelectedStrokeBrush" Color="#33FFFFFF"/>
             <SolidColorBrush x:Key="RuleBrush" Color="#12FFFFFF"/>
             <SolidColorBrush x:Key="RuleStrongBrush" Color="#26FFFFFF"/>
             <SolidColorBrush x:Key="PersonStrokeBrush" Color="#14FFFFFF"/>

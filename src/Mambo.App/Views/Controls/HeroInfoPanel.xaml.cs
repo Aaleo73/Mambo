@@ -32,6 +32,7 @@ public sealed partial class HeroInfoPanel : UserControl
         logo = image;
         TitleText.Text = slide.Title;
         OverviewText.Text = slide.Overview;
+        OverviewArea.Visibility = slide.Overview.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         MetaArea.Visibility = HeroArt.BuildMeta(MetaRow, slide.RatingText, slide.Year, slide.Genres, slide.OfficialRating)
             ? Visibility.Visible : Visibility.Collapsed;
         ApplyLogo();
