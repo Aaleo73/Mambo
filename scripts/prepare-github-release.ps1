@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+﻿#Requires -Version 7.0
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [ValidatePattern('^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$')] [string]$Version,
@@ -32,7 +32,7 @@ try {
     } else {
         & git archive --format=zip "--output=$(Join-Path $output "Mambo-$Version-sources.zip")" HEAD
         if ($LASTEXITCODE -ne 0) { throw '源码归档失败。' }
-        $notes = "本次仅发布 Mambo 开发源码。`n`n完整 libmpv 对应源码尚未补齐，暂无安装包和便携包。应用会提示新版尚未提供 Windows x64 安装包。详见仓库 LICENSES/release-readiness.json 与 docs/decisions/P8-packaging.md。"
+        $notes = "本次仅发布 Mambo 开发源码。`n`n完整 libmpv 对应源码尚未补齐，暂无安装包和便携包。应用会提示新版尚未提供 Windows x64 安装包。详见仓库 LICENSES/release-readiness.json 与 docs/decisions/native-distribution.md。"
     }
 } finally { Pop-Location }
 $checksums = @(Get-ChildItem -LiteralPath $output -File | Sort-Object Name | ForEach-Object {

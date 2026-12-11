@@ -1,6 +1,15 @@
 * text=auto
-third_party/libmpv/include/** text eol=lf
+*.cs text eol=crlf
+*.xaml text eol=crlf
+*.csproj text eol=crlf
+*.props text eol=crlf
+*.targets text eol=crlf
+*.slnx text eol=crlf
 *.ps1 text eol=crlf
+*.iss text eol=crlf
+*.yml text eol=lf
+*.yaml text eol=lf
+third_party/libmpv/include/** text eol=lf
 # 带 SHA-256 锁定的上游许可与着色器必须保持原始字节；Windows checkout 不转换换行。
 LICENSE -text
 LICENSES/**/*.txt -text whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab
@@ -10,6 +19,7 @@ installer/ChineseSimplified.isl -text whitespace=-blank-at-eol,-blank-at-eof,-sp
 *.ico binary
 third_party/libmpv/libmpv.lock.json text eol=lf
 LICENSES/native-sources.lock.json text eol=lf
+third_party/shaders/** -text whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab
 LICENSES/msys2-native/** -text whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab conflict-marker-size=32
 LICENSES/msys2-build/** -text whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab conflict-marker-size=32
 LICENSES/msys2-rust/** -text whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab conflict-marker-size=32
