@@ -1,7 +1,7 @@
 using Mambo.Player.LibMpv;
 using Xunit;
 
-namespace Mambo.Core.Tests;
+namespace Mambo.Player.Tests;
 
 public sealed class MpvNativeTests
 {

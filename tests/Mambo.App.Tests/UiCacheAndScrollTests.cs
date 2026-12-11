@@ -3,7 +3,7 @@ using Mambo.App.ViewModels;
 using Mambo.Core.Contracts;
 using Xunit;
 
-namespace Mambo.Core.Tests;
+namespace Mambo.App.Tests;
 
 public sealed class UiCacheAndScrollTests
 {

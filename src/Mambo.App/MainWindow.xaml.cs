@@ -40,10 +40,10 @@ public sealed partial class MainWindow : Window
 
     public MainWindow(ServiceProvider services)
     {
-        Debug.StartupTimeline.Mark("MainWindowConstructor");
+        MarkStartup("MainWindowConstructor");
         this.services = services;
         InitializeComponent();
-        Debug.StartupTimeline.Mark("WindowInitializeComponent");
+        MarkStartup("WindowInitializeComponent");
         hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         WindowIcon.Apply(hwnd);
         theme = services.GetRequiredService<ThemeService>();
@@ -60,33 +60,33 @@ public sealed partial class MainWindow : Window
         // XAML 模板里的图片和卡片经静态入口取得这两个服务，先创建它们。
         _ = services.GetRequiredService<Images.ImageLoader>();
         _ = services.GetRequiredService<CardActions>();
-        Debug.StartupTimeline.Mark("WindowBasicServicesResolved");
+        MarkStartup("WindowBasicServicesResolved");
 
         // Window 已带有 OverlappedPresenter；替换它会让系统重复配置同一个窗口。
         var currentPresenter = AppWindow.Presenter;
-        Debug.StartupTimeline.Mark("WindowPresenterRead");
+        MarkStartup("WindowPresenterRead");
         presenter = currentPresenter.As<OverlappedPresenter>();
-        Debug.StartupTimeline.Mark("WindowPresenterProjected");
+        MarkStartup("WindowPresenterProjected");
         presenter.SetBorderAndTitleBar(true, false);
-        Debug.StartupTimeline.Mark("SystemTitleBarHidden");
-        Debug.StartupTimeline.Mark("WindowPresenterConfigured");
+        MarkStartup("SystemTitleBarHidden");
+        MarkStartup("WindowPresenterConfigured");
 
         var pages = services.GetRequiredService<PageFactory>();
         shell = new ShellView(services.GetRequiredService<ShellViewModel>(), services.GetRequiredService<Navigator>(),
             services.GetRequiredService<ToastService>(), services.GetRequiredService<DialogService>(), pages.Create,
             services.GetRequiredService<IPlaybackService>(), context, services.GetRequiredService<BrowseTransitionCoordinator>(), services.GetRequiredService<ISettingsService>(),
             services.GetRequiredService<IBulletChatService>(), services.GetRequiredService<AppShutdownCoordinator>().ReportPageFailure);
-        Debug.StartupTimeline.Mark("ShellCreated");
+        MarkStartup("ShellCreated");
         Content = shell;
-        Debug.StartupTimeline.Mark("WindowContentAssigned");
+        MarkStartup("WindowContentAssigned");
         services.GetRequiredService<TitleBarService>().Attach(shell.SetCenterContent);
         backdrop = new MamboBackdrop();
         backdrop.AvailabilityChanged += OnBackdropAvailabilityChanged;
         SystemBackdrop = backdrop;
-        Debug.StartupTimeline.Mark("BackdropAttached");
+        MarkStartup("BackdropAttached");
         chrome = new WindowChrome(this, presenter, shell, hwnd);
         resizeHook = new WindowResizeHook(hwnd, shell.SetLiveResize);
-        Debug.StartupTimeline.Mark("ChromeReady");
+        MarkStartup("ChromeReady");
         shell.MinimizeRequested += (_, _) => presenter.Minimize();
         shell.CloseRequested += OnShellCloseRequested;
         shell.Loaded += (_, _) => { if (shell.XamlRoot is { } root) root.Changed += (_, _) => ApplyMinimumSize(); };
@@ -94,7 +94,7 @@ public sealed partial class MainWindow : Window
         ApplyTheme();
         theme.Changed += OnThemeChanged;
         RestorePlacement();
-        Debug.StartupTimeline.Mark("PlacementRestored");
+        MarkStartup("PlacementRestored");
         AppWindow.Changed += OnAppWindowChanged;
         AppWindow.Closing += OnClosing;
         Closed += OnClosed;
@@ -183,13 +183,15 @@ public sealed partial class MainWindow : Window
     {
         if (closing || isClosed) return closeRequest ?? Task.CompletedTask;
         closing = true;
+#if MAMBO_DIAGNOSTICS
         CloseRequestCountForSmoke++;
+#endif
         return closeRequest = CloseRequestedCoreAsync(forUpdate);
     }
 
     private async Task CloseRequestedCoreAsync(bool forUpdate)
     {
-        Debug.FakeLifetimeProbe.Mark("WindowClosing");
+        MarkLifetime("WindowClosing");
         // 系统 Closing 与自绘按钮共用确认/清理；先返回原生回调，最终 Close 仍须排队。
         await Task.Yield();
         var playback = services.GetRequiredService<IPlaybackService>();
@@ -201,31 +203,33 @@ public sealed partial class MainWindow : Window
             return;
         }
         await ShutdownResourcesAsync(savePlacement: true);
+#if MAMBO_DIAGNOSTICS
         // 只有本轮假 UI 诊断可延迟最终关窗写报告；正常应用不经过这个回调。
         var beforeClose = BeforeFinalCloseForSmoke;
         BeforeFinalCloseForSmoke = null;
         if (Program.Arguments.Contains("--ui-smoke", StringComparer.Ordinal) && beforeClose is not null)
             await beforeClose();
-        Debug.FakeLifetimeProbe.Mark("WindowCloseQueued");
+#endif
+        MarkLifetime("WindowCloseQueued");
         if (!DispatcherQueue.TryEnqueue(Close)) throw new InvalidOperationException("WindowCloseCouldNotBeQueued");
     }
 
     private async Task ShutdownResourcesAsync(bool savePlacement)
     {
-        Debug.FakeLifetimeProbe.Mark("ShutdownStarted");
+        MarkLifetime("ShutdownStarted");
         if (savePlacement)
         {
             var placement = new WindowPlacement(normalBounds.X, normalBounds.Y, normalBounds.Width, normalBounds.Height,
                 presenter.State == OverlappedPresenterState.Maximized);
             try { await settings.UpdateAsync(s => s with { Window = placement }); }
             catch (AppException) { }
-            Debug.FakeLifetimeProbe.Mark("PlacementSaved");
+            MarkLifetime("PlacementSaved");
         }
         try
         {
             await shell.FlushPlaybackPreferencesAsync();
             await services.GetRequiredService<AppShutdownCoordinator>().CloseAsync();
-            Debug.FakeLifetimeProbe.Mark("BackendClosed");
+            MarkLifetime("BackendClosed");
         }
         catch (Exception error) when (error is AppException or IOException or TimeoutException or InvalidOperationException)
         {
@@ -235,16 +239,16 @@ public sealed partial class MainWindow : Window
         finally
         {
             shell.Dispose();
-            Debug.FakeLifetimeProbe.Mark("ShellDisposed");
+            MarkLifetime("ShellDisposed");
             await services.DisposeAsync();
-            Debug.FakeLifetimeProbe.Mark("ServicesDisposed");
+            MarkLifetime("ServicesDisposed");
             finalClose = true;
         }
     }
 
     private void OnClosed(object sender, WindowEventArgs args)
     {
-        Debug.FakeLifetimeProbe.Mark("WindowClosed");
+        MarkLifetime("WindowClosed");
         isClosed = true;
         backdrop.AvailabilityChanged -= OnBackdropAvailabilityChanged;
         shell.CloseRequested -= OnShellCloseRequested;
@@ -256,7 +260,7 @@ public sealed partial class MainWindow : Window
         context.PlaybackActiveRequested = null;
         context.UpdateCloseRequested = null;
         resizeHook.Dispose(); chrome.Dispose(); power.Dispose();
-        Debug.FakeLifetimeProbe.Mark("WindowHooksDisposed");
+        MarkLifetime("WindowHooksDisposed");
     }
 
     private void ActivateExistingInstance()
@@ -267,8 +271,25 @@ public sealed partial class MainWindow : Window
         _ = SetForegroundWindow(hwnd);
     }
 
+    [System.Diagnostics.Conditional("MAMBO_DIAGNOSTICS")]
+    private static void MarkStartup(string phase)
+    {
+#if MAMBO_DIAGNOSTICS
+        Debug.StartupTimeline.Mark(phase);
+#endif
+    }
+
+    [System.Diagnostics.Conditional("MAMBO_DIAGNOSTICS")]
+    private static void MarkLifetime(string stage)
+    {
+#if MAMBO_DIAGNOSTICS
+        Debug.FakeLifetimeProbe.Mark(stage);
+#endif
+    }
+
     internal ShellView Shell => shell;
     internal ServiceProvider Services => services;
+#if MAMBO_DIAGNOSTICS
     internal bool IsCloseRequestPendingForSmoke => closing && !finalClose && !isClosed;
     internal bool HasCompletedShutdownForSmoke => finalClose;
     internal int CloseRequestCountForSmoke { get; private set; }
@@ -280,6 +301,7 @@ public sealed partial class MainWindow : Window
         closing = true;
         await ShutdownResourcesAsync(savePlacement: false);
     }
+#endif
 
     [LibraryImport("user32.dll")]
     private static partial uint GetDpiForWindow(nint hwnd);

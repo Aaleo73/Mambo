@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+        <OutputType>Exe</OutputType>
+        <IsTestProject>true</IsTestProject>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageReference Include="xunit.v3" />
+        <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
+        <PackageReference Include="Microsoft.NET.Test.Sdk" />
+        <ProjectReference Include="../../src/Mambo.Core/Mambo.Core.csproj" />
+        <Compile Include="../../src/Mambo.App/Shell/Navigator.cs" Link="Ui/Navigator.cs" />
+        <Compile Include="../../src/Mambo.App/Images/DecodedImageCache.cs" Link="Ui/DecodedImageCache.cs" />
+        <Compile Include="../../src/Mambo.App/ViewModels/PagedScrollRestorer.cs" Link="Ui/PagedScrollRestorer.cs" />
+        <Compile Include="../../src/Mambo.App/BulletChat/BulletChatClock.cs" Link="Ui/BulletChatClock.cs" />
+        <Compile Include="../../src/Mambo.App/BulletChat/BulletChatLanePlanner.cs" Link="Ui/BulletChatLanePlanner.cs" />
+        <Compile Include="../../src/Mambo.App/Video/VideoFrameFit.cs" Link="Ui/VideoFrameFit.cs" />
+    </ItemGroup>
+</Project>

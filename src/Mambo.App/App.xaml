@@ -10,6 +10,9 @@
                 <ResourceDictionary Source="ms-appx:///Themes/Typography.xaml" />
                 <ResourceDictionary Source="ms-appx:///Themes/Icons.xaml" />
                 <ResourceDictionary Source="ms-appx:///Themes/Controls.xaml" />
+                <ResourceDictionary Source="ms-appx:///Themes/Navigation.xaml" />
+                <ResourceDictionary Source="ms-appx:///Themes/Cards.xaml" />
+                <ResourceDictionary Source="ms-appx:///Themes/Popups.xaml" />
                 <ResourceDictionary Source="ms-appx:///Themes/PlayerPanels.xaml" />
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>

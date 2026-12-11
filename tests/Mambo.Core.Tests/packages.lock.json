@@ -177,12 +177,6 @@
           "Serilog.Sinks.File": "[7.0.0, )"
         }
       },
-      "mambo.player": {
-        "type": "Project",
-        "dependencies": {
-          "Mambo.Core": "[1.0.0, )"
-        }
-      },
       "CommunityToolkit.Mvvm": {
         "type": "CentralTransitive",
         "requested": "[8.4.2, )",

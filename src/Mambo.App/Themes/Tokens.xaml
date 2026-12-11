@@ -686,10 +686,6 @@
     <FontFamily x:Key="MiSansMediumFontFamily">ms-appx:///Assets/Fonts/MiSans-Medium.ttf#MiSans</FontFamily>
     <FontFamily x:Key="MiSansSemiboldFontFamily">ms-appx:///Assets/Fonts/MiSans-Semibold.ttf#MiSans</FontFamily>
     <FontFamily x:Key="MiSansBoldFontFamily">ms-appx:///Assets/Fonts/MiSans-Bold.ttf#MiSans</FontFamily>
-    <FontWeight x:Key="MiSansRegularFontWeight">Normal</FontWeight>
-    <FontWeight x:Key="MiSansMediumFontWeight">Medium</FontWeight>
-    <FontWeight x:Key="MiSansSemiboldFontWeight">SemiBold</FontWeight>
-    <FontWeight x:Key="MiSansBoldFontWeight">Bold</FontWeight>
     <x:Double x:Key="CaptionFontSize">12</x:Double>
     <x:Double x:Key="CaptionLineHeight">16</x:Double>
     <x:Double x:Key="BodySmallFontSize">13</x:Double>
@@ -702,8 +698,6 @@
     <x:Double x:Key="SubtitleLineHeight">28</x:Double>
     <x:Double x:Key="TitleFontSize">28</x:Double>
     <x:Double x:Key="TitleLineHeight">36</x:Double>
-    <x:Double x:Key="TitleLargeFontSize">40</x:Double>
-    <x:Double x:Key="TitleLargeLineHeight">48</x:Double>
     <x:Double x:Key="GroupTitleFontSize">18</x:Double>
     <x:Double x:Key="GroupTitleLineHeight">26</x:Double>
     <x:Double x:Key="CardLineHeight">17</x:Double>
@@ -713,8 +707,6 @@
     <CornerRadius x:Key="CornerRadiusS">6</CornerRadius>
     <CornerRadius x:Key="CornerRadiusM">8</CornerRadius>
     <CornerRadius x:Key="CornerRadiusL">12</CornerRadius>
-    <CornerRadius x:Key="CornerRadiusXL">16</CornerRadius>
-    <CornerRadius x:Key="CornerRadiusPill">999</CornerRadius>
     <CornerRadius x:Key="SoftControlCornerRadius">12</CornerRadius>
     <CornerRadius x:Key="ItemCornerRadius">10</CornerRadius>
     <CornerRadius x:Key="PopupCornerRadius">14</CornerRadius>
@@ -730,13 +722,10 @@
     <x:Double x:Key="ControlHeight">42</x:Double>
     <x:Double x:Key="PillHeight">36</x:Double>
     <x:Double x:Key="InputHeight">38</x:Double>
-    <x:Double x:Key="ControlHeightLarge">42</x:Double>
-    <x:Double x:Key="ControlHeightSmall">30</x:Double>
     <x:Double x:Key="NavItemHeight">40</x:Double>
     <x:Double x:Key="MenuItemHeight">34</x:Double>
     <x:Double x:Key="SegmentItemHeight">36</x:Double>
     <x:Double x:Key="TitleBarHeight">40</x:Double>
-    <x:Double x:Key="SidebarWidth">208</x:Double>
     <x:Double x:Key="CaptionButtonWidth">46</x:Double>
     <GridLength x:Key="TitleBarHeightGridLength">40</GridLength>
     <GridLength x:Key="SidebarGridLength">208</GridLength>
@@ -745,7 +734,6 @@
     <Thickness x:Key="ContentMargin">0,12,0,0</Thickness>
     <Thickness x:Key="ContentBorderThickness">1,1,0,0</Thickness>
     <Thickness x:Key="PagePadding">24,20,24,32</Thickness>
-    <x:Double x:Key="PageGutter">24</x:Double>
 
     <!-- 卡片与布局 -->
     <x:Double x:Key="PosterWidth">150</x:Double>
@@ -761,8 +749,6 @@
     <x:Double x:Key="HeroMaxHeight">600</x:Double>
     <x:Double x:Key="HeroHeightRatio">0.62</x:Double>
     <x:Double x:Key="HeroMaxWidthRatio">0.4</x:Double>
-    <x:Double x:Key="PopupShadowBlurRadius">44</x:Double>
-    <x:Double x:Key="PopupShadowOffsetY">18</x:Double>
 
     <!-- 有限动效的六档语义；Timeline 在 C# 显式包装 Duration。 -->
     <x:String x:Key="MotionPressDuration">00:00:00.080</x:String>

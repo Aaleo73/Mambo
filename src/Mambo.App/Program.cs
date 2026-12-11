@@ -22,6 +22,7 @@ public static class Program
     {
         Arguments = args;
         if (!Composition.UpdateBootstrap.CanStart()) return;
+#if MAMBO_DIAGNOSTICS
         // This diagnostic client has no App, window, services or single-instance registration.
         // Reject malformed invocations without falling through to a normal application launch.
         if (args.Contains(Debug.NativeUiaProbe.Argument, StringComparer.Ordinal))
@@ -31,6 +32,7 @@ public static class Program
             return;
         }
         Debug.FakeLifetimeProbe.Initialize(args);
+#endif
         WinRT.ComWrappersSupport.InitializeComWrappers();
         using var instance = Platform.SingleInstanceLifetime.Register(args);
         if (instance is null) return;
@@ -41,7 +43,9 @@ public static class Program
                 new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread()));
             _ = new App();
         });
+#if MAMBO_DIAGNOSTICS
         Debug.FakeLifetimeProbe.Mark("ApplicationStartReturned");
+#endif
         Instance = null;
     }
 }

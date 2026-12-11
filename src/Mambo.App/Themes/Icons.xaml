@@ -22,7 +22,6 @@
     <x:String x:Key="IconChevronLeft">M15 18 L9 12 L15 6</x:String>
     <x:String x:Key="IconChevronRight">M9 18 L15 12 L9 6</x:String>
     <x:String x:Key="IconChevronDown">M6 9 L12 15 L18 9</x:String>
-    <x:String x:Key="IconChevronUp">M18 15 L12 9 L6 15</x:String>
     <x:String x:Key="IconCheck">M20 6 L9 17 L4 12</x:String>
     <x:String x:Key="IconAlertTriangle">M10.29 3.86 L1.82 18 A2 2 0 0 0 3.53 21 H20.47 A2 2 0 0 0 22.18 18 L13.71 3.86 A2 2 0 0 0 10.29 3.86 Z M12 9 V13 M12 17 H12.01</x:String>
     <x:String x:Key="IconAlertCircle">M12 2 A10 10 0 1 1 12 22 A10 10 0 1 1 12 2 Z M12 8 V12 M12 16 H12.01</x:String>
@@ -32,8 +31,6 @@
     <x:String x:Key="IconList">M8 6 H21 M8 12 H21 M8 18 H21 M3 6 H3.01 M3 12 H3.01 M3 18 H3.01</x:String>
     <x:String x:Key="IconGrid">M3 3 H10 V10 H3 Z M14 3 H21 V10 H14 Z M14 14 H21 V21 H14 Z M3 14 H10 V21 H3 Z</x:String>
     <x:String x:Key="IconPanelRight">M5 3 H19 A2 2 0 0 1 21 5 V19 A2 2 0 0 1 19 21 H5 A2 2 0 0 1 3 19 V5 A2 2 0 0 1 5 3 Z M15 3 V21</x:String>
-    <x:String x:Key="IconMaximize">M15 3 H21 V9 M9 21 H3 V15 M21 3 L14 10 M3 21 L10 14</x:String>
-    <x:String x:Key="IconRestore">M4 14 H10 V20 M20 10 H14 V4 M14 10 L21 3 M3 21 L10 14</x:String>
     <x:String x:Key="IconSubtitles">M4 5 H20 A2 2 0 0 1 22 7 V17 A2 2 0 0 1 20 19 H4 A2 2 0 0 1 2 17 V7 A2 2 0 0 1 4 5 Z M6 11 H10 M13.5 11 H18 M6 15 H13 M16.5 15 H18</x:String>
     <x:String x:Key="IconBulletChat">M21 15 A2 2 0 0 1 19 17 H7 L3 21 V5 A2 2 0 0 1 5 3 H19 A2 2 0 0 1 21 5 Z M7.5 8 H13 M7.5 12 H16.5</x:String>
     <x:String x:Key="IconFullscreen">M4 9 V4 H9 M20 15 V20 H15 M15 4 H20 V9 M9 20 H4 V15</x:String>

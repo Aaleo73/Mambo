@@ -1,7 +1,7 @@
 using Mambo.App.BulletChat;
 using Xunit;
 
-namespace Mambo.Core.Tests;
+namespace Mambo.App.Tests;
 
 /// <summary>弹幕层里不依赖 WinUI 的两块逻辑：镜像时钟与分轨。</summary>
 public sealed class BulletChatLayoutTests

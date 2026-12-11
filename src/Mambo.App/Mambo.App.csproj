@@ -20,7 +20,16 @@
     <IsAotCompatible>true</IsAotCompatible>
     <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+    <MamboIncludeDiagnostics Condition="'$(MamboIncludeDiagnostics)' == '' and '$(Configuration)' == 'Debug'">true</MamboIncludeDiagnostics>
+    <MamboIncludeDiagnostics Condition="'$(MamboIncludeDiagnostics)' == ''">false</MamboIncludeDiagnostics>
+    <DefineConstants Condition="'$(MamboIncludeDiagnostics)' == 'true'">$(DefineConstants);MAMBO_DIAGNOSTICS</DefineConstants>
   </PropertyGroup>
+  <ItemGroup Condition="'$(MamboIncludeDiagnostics)' != 'true'">
+    <Compile Remove="Debug/**" />
+    <Page Remove="Debug/**" />
+    <Compile Remove="Windowing/LabWindow.xaml.cs" />
+    <Page Remove="Windowing/LabWindow.xaml" />
+  </ItemGroup>
   <ItemGroup>
     <AssemblyMetadata Include="MamboUpdateRepository" Value="$(UpdateRepository)" />
     <PackageReference Include="Microsoft.WindowsAppSDK" />

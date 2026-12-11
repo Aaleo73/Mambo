@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
 using CommunityToolkit.Mvvm.Messaging;
 using Mambo.Core.Contracts;
 using Mambo.Core.Images;
@@ -11,6 +12,62 @@ namespace Mambo.Core.Tests;
 
 public sealed class SettingsPreferenceTests
 {
+    [Fact]
+    public void LegacyDocumentMigratesMissingLayoutAndDecodingFields()
+    {
+        var result = SettingsMigrations.Apply("""
+            {"Version":1,"Settings":{"DeviceId":"11111111-1111-1111-1111-111111111111","Volume":45}}
+            """u8);
+
+        Assert.NotNull(result);
+        Assert.True(result.NeedsRewrite);
+        var settings = result.Document.Settings;
+        Assert.True(settings.UseEpisodeGrid);
+        Assert.False(settings.EpisodePanelCollapsed);
+        Assert.Equal(HardwareDecodingMode.Auto, settings.HardwareDecoding);
+        Assert.Equal(45, settings.Volume);
+        Assert.Equal(Guid.Parse("11111111-1111-1111-1111-111111111111"), settings.DeviceId);
+    }
+
+    [Fact]
+    public void InvalidLanguageAndOutOfRangeOpacityAreRepairedWithoutChangingValidValues()
+    {
+        var document = new SettingsDocument();
+        var damaged = document with { Settings = document.Settings with
+        {
+            PreferredSubtitleLanguage = "invalid-language",
+            BulletChat = new BulletChatSettings { Opacity = 2, FontScale = 1.5 },
+        } };
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(damaged, StorageJsonContext.Default.SettingsDocument);
+
+        var result = SettingsMigrations.Apply(bytes);
+
+        Assert.NotNull(result);
+        Assert.True(result.NeedsRewrite);
+        Assert.Equal("zh", result.Document.Settings.PreferredSubtitleLanguage);
+        Assert.Equal(new BulletChatSettings().Opacity, result.Document.Settings.BulletChat.Opacity);
+        Assert.Equal(1.5, result.Document.Settings.BulletChat.FontScale);
+    }
+
+    [Fact]
+    public void CurrentDocumentPreservesExplicitChoicesWithoutRewrite()
+    {
+        var document = new SettingsDocument();
+        document = document with { Settings = document.Settings with
+        {
+            UseEpisodeGrid = false,
+            EpisodePanelCollapsed = true,
+            HardwareDecoding = HardwareDecodingMode.Off,
+        } };
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(document, StorageJsonContext.Default.SettingsDocument);
+
+        var result = SettingsMigrations.Apply(bytes);
+
+        Assert.NotNull(result);
+        Assert.False(result.NeedsRewrite);
+        Assert.Equal(document.Settings, result.Document.Settings);
+    }
+
     [Fact]
     public async Task PreferencesPersistAcrossRestartAndRemainIsolatedByAccount()
     {

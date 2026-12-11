@@ -3,15 +3,6 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:themes="using:Mambo.App.Themes">
     <!-- 播放页弹出面板（模式、倍速、弹幕、字幕与音轨）共用的样式。面板压在视频上，一律用实底/深色半透，不用亚克力。 -->
-    <Style x:Key="PlayerPanelPresenter" TargetType="FlyoutPresenter">
-        <Setter Property="Background" Value="{ThemeResource PlayerPanelBrush}"/>
-        <Setter Property="BorderBrush" Value="{ThemeResource PlayerMenuStrokeBrush}"/>
-        <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="CornerRadius" Value="14"/>
-        <Setter Property="Padding" Value="0"/>
-        <Setter Property="MinWidth" Value="0"/>
-        <Setter Property="IsTabStop" Value="False"/>
-    </Style>
     <Style x:Key="PlayerPanelLabel" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource MiSansRegularFontFamily}"/>
         <Setter Property="FontSize" Value="13"/>

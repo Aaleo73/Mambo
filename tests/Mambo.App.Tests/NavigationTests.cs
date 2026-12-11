@@ -2,7 +2,7 @@ using System.Globalization;
 using Mambo.App.Shell;
 using Xunit;
 
-namespace Mambo.Core.Tests;
+namespace Mambo.App.Tests;
 
 public sealed class NavigationTests
 {

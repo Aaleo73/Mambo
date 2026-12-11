@@ -34,7 +34,7 @@ Mambo/
 │  │  ├─ Playback/      PlaybackCoordinator、PlaybackTargetResolver、SeasonPlan、MediaSourceSelector、StreamCandidateBuilder、
 │  │  │                 StreamUrlResolver、EntryPreparer、PlaybackSession、PlaybackReporter、DeviceProfileFactory、EngineContracts
 │  │  ├─ Reliability/   StopOutbox（先落盘再上报）
-│  │  ├─ Persistence/   SettingsStore、AppPaths、AtomicFile、LibraryPreferences、VideoQualityPreferences、StorageJsonContext
+│  │  ├─ Persistence/   SettingsStore、SettingsMigrations、AppPaths、AtomicFile、LibraryPreferences、VideoQualityPreferences、StorageJsonContext
 │  │  ├─ BulletChat/    弹幕匹配、取数、解析与本地历史（DandanplayClient 等）
 │  │  ├─ Updates/       GitHubUpdateService、组件清单校验、UpdateTransaction（事务替换与恢复）
 │  │  ├─ Diagnostics/   AppLog、UrlRedactor
@@ -55,14 +55,14 @@ Mambo/
 │     ├─ BulletChat/    BulletChatLayer、BulletChatClock、BulletChatLanePlanner、文字栅格化
 │     ├─ Images/        ImageLoader（在途合并 + 6 路并发解码）、RemoteImage、DecodedImageCache（双层 LRU）
 │     ├─ Platform/      WindowsCredentialStore、ExternalMpvPicker、PowerRequest、SingleInstanceLifetime、WindowResizeHook、AppExceptionMonitor
-│     ├─ Views/         HomePage、LibraryPage、RecentPage、SearchPage、DetailPage、SettingsPage、PlayerOverlay、BulletChatPanel、PlayerChoicePanel
-│     ├─ Views/Controls/ PosterCard、LandscapeCard、EpisodeCard、CardBase、CardRail、RailScroller、HeroCarousel/HeroDots、SmoothWheelScroller、
+│     ├─ Views/         HomePage、LibraryPage、RecentPage、SearchPage、DetailPage、SettingsPage、PlayerOverlay（按输入/控制/选集/下拉/诊断分部拆分）、BulletChatPanel、PlayerChoicePanel
+│     ├─ Views/Controls/ PosterCard、LandscapeCard、EpisodeCard、CardBase、CardRail、RailScroller、HeroCarousel、HeroDots、SmoothWheelScroller、
 │     │                  ScrollHoverGuard、ReflowAnimator、AnchoredChoice、PageHeader、StateView 等
 │     ├─ ViewModels/
-│     ├─ Themes/        Tokens.xaml、Typography.xaml、Icons.xaml、Controls.xaml、PlayerPanels.xaml、Motion、MenuTransition、PopupTransition、PressMotion、XamlResources 等
-│     ├─ Debug/         VideoLab、FakeLab 与各项 Smoke/Probe 诊断入口
+│     ├─ Themes/        Tokens.xaml、Typography.xaml、Icons.xaml、Controls.xaml、Navigation.xaml、Cards.xaml、Popups.xaml、PlayerPanels.xaml、Motion、MenuTransition、PopupTransition、PressMotion、XamlResources 等
+│     ├─ Debug/         VideoLab、FakeLab 与各项 Smoke/Probe 诊断入口（仅 Debug 或 -p:MamboIncludeDiagnostics=true 编入，正式 Release 默认裁剪）
 │     └─ Assets/        Fonts/MiSans-*.ttf、AppIcon.ico
-└─ tests/  Mambo.Core.Tests · Mambo.Player.Tests（xUnit v3 + Microsoft.Testing.Platform）
+└─ tests/  Mambo.Core.Tests · Mambo.App.Tests · Mambo.Player.Tests（xUnit v3 + Microsoft.Testing.Platform）
 ```
 
 ### 2.2 硬性边界与 Native AOT 规则
@@ -109,7 +109,7 @@ Mambo/
 
 ### 4.2 SWR 查询缓存与持久化
 
-- `QueryCache` 按账号隔离维护共享 SWR 观察，`Invalidate` 会立即作废当前在途 GET 并标记过期，避免写前迟到响应覆盖写后新数据；`QueryPersistence` 在静止 2 秒后将白名单首页/库首屏快照原子落盘，支持冷启动先渲染缓存再后台校验刷新。
+- `QueryCache` 按账号隔离维护共享 SWR 观察，`Invalidate` 会立即作废当前在途 GET 并标记过期，避免写前迟到响应覆盖写后新数据，并对无活跃订阅者的空闲条目施加 64 项 LRU 上限；`QueryPersistence` 在静止 2 秒后将白名单首页/库首屏快照原子落盘，支持冷启动先渲染缓存再后台校验刷新。
 
 ### 4.3 高刷大库图片管线
 
@@ -134,6 +134,7 @@ Mambo/
 ## 6. 测试体系
 
 - **单元测试（xUnit v3 / MTP）**：
-  - `Mambo.Core.Tests`：覆盖地址/认证、选源与重定向、连播分页、会话状态机（FakeEngine + `FakeTimeProvider`）、发件箱、SWR 缓存时序与竞态、筛选/搜索、弹幕、组件更新事务、以及若干无 WinUI 依赖的纯逻辑组件（`Navigator`、`DecodedImageCache`、`VideoFrameFit`、`BulletChatLanePlanner` 等）。
-  - `Mambo.Player.Tests`：覆盖无头真实 libmpv（`vo=null, ao=null, av://lavfi:testsrc`）、异常 ASS 自动兼容、外置 mpv 路径审批与命名管道 IPC、以及可选的本机 GPU 着色器验证（需 `MAMBO_TEST_GPU=1`）。
-- **本机界面与原生播放诊断**：`scripts/test-*.ps1` 配合 `src/Mambo.App/Debug/` 在本机执行真实窗口、键鼠输入、AOT 冒烟与安装包生命周期验证。
+  - `Mambo.Core.Tests`：纯核心层测试（不依赖 `Mambo.Player` 或 `libmpv`），覆盖地址/认证、选源与重定向、连播分页、会话状态机（FakeEngine + `FakeTimeProvider`）、发件箱、SWR 缓存时序/竞态/空闲淘汰、设置迁移、筛选/搜索、弹幕与组件更新事务。
+  - `Mambo.App.Tests`：纯 C#（无 WinUI 依赖）应用层逻辑测试，覆盖 `Navigator`、`DecodedImageCache`、`PagedScrollRestorer`、`VideoFrameFit`、`BulletChatClock` 与 `BulletChatLanePlanner`。
+  - `Mambo.Player.Tests`：覆盖无头真实 libmpv（`vo=null, ao=null, av://lavfi:testsrc`）、原生句柄探针、异常 ASS 自动兼容、外置 mpv 路径审批与命名管道 IPC、以及可选的本机 GPU 着色器验证（需 `MAMBO_TEST_GPU=1`）。
+- **本机界面与原生播放诊断**：`scripts/test-*.ps1` 配合 `src/Mambo.App/Debug/` 在本机执行真实窗口、键鼠输入、AOT 冒烟与安装包生命周期验证；正式 Release 构建默认关闭 `MamboIncludeDiagnostics` 以裁剪诊断页面与烟测入口，如需对 AOT 产物执行诊断验收可显式传入 `-p:MamboIncludeDiagnostics=true`。

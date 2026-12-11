@@ -2,13 +2,13 @@
 
 日期：2026-10-03。状态：本机的打包、安装、升级和卸载验收通过。
 
-当时含 libmpv 的二进制还不能公开分发，因为所用的 shinchiro 构建无法追溯全部对应源码。这个限制在 2026-10-05 换用 MSYS2 原生组件后解除，见 [原生组件对应源码](native-distribution.md) 和 [GitHub 托管与自动更新](github-auto-update.md)。
+当时含 libmpv 的二进制还不能公开分发，因为所用的 shinchiro 构建无法追溯全部对应源码。这个限制在 2026-10-05 换用 MSYS2 原生组件后解除，见 [原生组件对应源码](../native-distribution.md) 和 [GitHub 托管与自动更新](../github-auto-update.md)。
 
 ## 发布输出
 
 `pwsh scripts/publish.ps1 -Version <版本>` 先 locked-mode restore，再发布 Windows x64、Release、Native AOT、.NET 与 Windows App SDK 自包含产物。版本参数同时传入产品版本、数字文件版本和程序集说明版本，界面不硬编码版本号。
 
-每次使用新的 `publish/releases/<version>/<timestamp>/app` 目录，拒绝已有目录，不递归删除旧发布物或任何用户目录。脚本核验 EXE、PRI、XBF、WinUI / Windows App Runtime DLL、四个字体的哈希，以及 lock 中 libmpv 的 SHA-256；libmpv 固定在 `mpv/`。随包附根 LICENSE、THIRD_PARTY_NOTICES 与 LICENSES，生成逐文件字节数和 SHA-256 的 `release-manifest.json`，然后创建便携 ZIP。源码包由 `scripts/make-source-archive.ps1` 生成，组成见 [原生组件对应源码](native-distribution.md)。脚本不自动签名，也不自动发布。
+每次使用新的 `publish/releases/<version>/<timestamp>/app` 目录，拒绝已有目录，不递归删除旧发布物或任何用户目录。脚本核验 EXE、PRI、XBF、WinUI / Windows App Runtime DLL、四个字体的哈希，以及 lock 中 libmpv 的 SHA-256；libmpv 固定在 `mpv/`。随包附根 LICENSE、THIRD_PARTY_NOTICES 与 LICENSES，生成逐文件字节数和 SHA-256 的 `release-manifest.json`，然后创建便携 ZIP。源码包由 `scripts/make-source-archive.ps1` 生成，组成见 [原生组件对应源码](../native-distribution.md)。脚本不自动签名，也不自动发布。
 
 ## 安装器
 

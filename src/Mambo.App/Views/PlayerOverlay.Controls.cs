@@ -1,0 +1,447 @@
+using System.Globalization;
+using System.Numerics;
+using Mambo.App.Shell;
+using Mambo.App.Themes;
+using Mambo.App.ViewModels;
+using Mambo.Core.Contracts;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Input;
+using WinRT;
+
+namespace Mambo.App.Views;
+
+public sealed partial class PlayerOverlay
+{
+    private void UpdateControls()
+    {
+        if (disposed || presentationFrozen) return;
+        settingControls = true;
+        try
+        {
+            if (!draggingSeek) SeekSlider.Value = Math.Clamp(ViewModel.PositionSeconds, 0, SeekSlider.Maximum);
+            if (!dragVolume) VolumeSlider.Value = ViewModel.Volume;
+        }
+        finally { settingControls = false; }
+    }
+
+    private void OnSeekPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (disposed || presentationFrozen || closing || transitionActive || !ViewModel.CanControl || !e.GetCurrentPoint(SeekSlider).Properties.IsLeftButtonPressed) return;
+        BeginSeek();
+    }
+
+    private void BeginSeek()
+    {
+        if (disposed || presentationFrozen || closing || transitionActive || !ViewModel.CanControl) return;
+        seekEditVersion++;
+        draggingSeek = true;
+        pointerPressed = true;
+        Activity();
+        ViewModel.PreviewSeek(SeekSlider.Value);
+        SeekTip.Visibility = Visibility.Visible;
+        UpdateSeekTip();
+    }
+
+    private void OnSeekValueChanged(object sender, RangeBaseValueChangedEventArgs e)
+    {
+        if (disposed || presentationFrozen || closing || transitionActive || settingControls || !ViewModel.CanControl) return;
+        ViewModel.PreviewSeek(e.NewValue);
+        if (draggingSeek) UpdateSeekTip();
+        else
+        {
+            // Slider may update its value before its handled PointerPressed event reaches us.
+            // Yield to that event before treating a change as keyboard/UIA input.
+            TrackCommand(CommitNonPointerSeekAsync(++seekEditVersion, ViewModel.DisplayPositionTicks));
+        }
+    }
+
+    private async Task CommitNonPointerSeekAsync(int version, long ticks)
+    {
+        await Task.Yield();
+        if (disposed || presentationFrozen || closing || transitionActive || draggingSeek || version != seekEditVersion) return;
+        ViewModel.CommitSeekPreview();
+        if (XamlRoot is not null && IsWithin(FocusManager.GetFocusedElement(XamlRoot) as DependencyObject, SeekSlider))
+            ShowKeyHint("跳转至 " + PlayerViewModel.FormatTicks(ticks));
+        await RunAsync(() => session.SeekAsync(TimeSpan.FromTicks(ticks), lifetime.Token), cancelSeekOnError: true);
+    }
+
+    private void OnSeekReleased(object sender, PointerRoutedEventArgs e) => CommitSeek();
+    private void OnSeekCaptureLost(object sender, PointerRoutedEventArgs e) => CommitSeek();
+
+    private void CommitSeek()
+    {
+        if (disposed || presentationFrozen || closing || transitionActive || !draggingSeek) return;
+        seekEditVersion++;
+        draggingSeek = false;
+        pointerPressed = false;
+        SeekTip.Visibility = seekPointerInside ? Visibility.Visible : Visibility.Collapsed;
+        ViewModel.CommitSeekPreview();
+        var target = TimeSpan.FromTicks(ViewModel.DisplayPositionTicks);
+        Run(() => session.SeekAsync(target, lifetime.Token), cancelSeekOnError: true);
+        if (seekPointerInside) UpdateSeekTip();
+    }
+
+    private void OnSeekPointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        var width = Math.Max(1, SeekHost.ActualWidth - 14);
+        PreviewSeekHover((e.GetCurrentPoint(SeekHost).Position.X - 7) / width);
+    }
+
+    private void OnSeekPointerExited(object sender, PointerRoutedEventArgs e) => ExitSeekHover();
+
+    private void PreviewSeekHover(double fraction)
+    {
+        if (disposed || presentationFrozen || closing || transitionActive || !ViewModel.CanControl) return;
+        seekPointerInside = true;
+        seekHoverFraction = Math.Clamp(fraction, 0, 1);
+        SeekTip.Visibility = Visibility.Visible;
+        UpdateSeekTip();
+    }
+
+    private void ExitSeekHover()
+    {
+        if (disposed || presentationFrozen) return;
+        seekPointerInside = false;
+        if (!draggingSeek) SeekTip.Visibility = Visibility.Collapsed;
+    }
+
+    private void UpdateSeekTip()
+    {
+        if (disposed || presentationFrozen) return;
+        seekTipSeconds = draggingSeek ? SeekSlider.Value : seekHoverFraction * SeekSlider.Maximum;
+        SeekTipText.Text = PlayerViewModel.FormatTicks((long)(seekTipSeconds * TimeSpan.TicksPerSecond));
+        // 外层 DesiredSize 包含上次定位的 Margin；只量内容，避免连续悬停时气泡向左漂移。
+        SeekTipText.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+        var width = SeekTipText.DesiredSize.Width + SeekTip.Padding.Left + SeekTip.Padding.Right +
+            SeekTip.BorderThickness.Left + SeekTip.BorderThickness.Right;
+        var x = 7 + (SeekSlider.Maximum > 0 ? seekTipSeconds / SeekSlider.Maximum : 0) * Math.Max(0, SeekHost.ActualWidth - 14);
+        SeekTip.Margin = new(Math.Clamp(x - width / 2, 0, Math.Max(0, SeekHost.ActualWidth - width)), -30, 0, 0);
+    }
+
+    private void OnSeekHostSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (disposed || presentationFrozen) return;
+        DrawBuffers();
+        if (SeekTipVisible) UpdateSeekTip();
+    }
+
+    private void DrawBuffers()
+    {
+        if (disposed || presentationFrozen) return;
+        var duration = ViewModel.Snapshot.DurationTicks;
+        var width = Math.Max(0, SeekHost.ActualWidth - 14);
+        var used = 0;
+        if (duration > 0 && width > 0)
+        {
+            foreach (var range in ViewModel.Snapshot.BufferedRanges)
+            {
+                var left = 7 + Math.Clamp((double)range.StartTicks / duration, 0, 1) * width;
+                var right = 7 + Math.Clamp((double)range.EndTicks / duration, 0, 1) * width;
+                if (right <= left) continue;
+                Border bar;
+                if (used < BufferedCanvas.Children.Count) bar = BufferedCanvas.Children[used].As<Border>();
+                else
+                {
+                    bar = XamlResources.Border(XamlResources.Template(Resources, "BufferedRangeTemplate"));
+                    BufferedCanvas.Children.Add(bar);
+                }
+                bar.Width = right - left;
+                Canvas.SetLeft(bar, left);
+                used++;
+            }
+        }
+        while (BufferedCanvas.Children.Count > used) BufferedCanvas.Children.RemoveAt(BufferedCanvas.Children.Count - 1);
+    }
+
+    private void OnVolumeEntered(object sender, PointerRoutedEventArgs e)
+        => SetVolumePointerInside(ReferenceEquals(sender, VolumePopup), true);
+    private void OnVolumeExited(object sender, PointerRoutedEventArgs e)
+        => SetVolumePointerInside(ReferenceEquals(sender, VolumePopup), false);
+
+    internal void SetVolumePointerInside(bool popup, bool inside)
+    {
+        if (disposed || presentationFrozen || closing || transitionActive) return;
+        if (popup) volumePopupPointerInside = inside;
+        else volumePointerInside = inside;
+        if (inside)
+        {
+            SetVolumeOpen(true);
+            Activity();
+        }
+        else
+        {
+            // 按钮和覆盖层是兄弟节点；等本次指针路由完成再判断，避免跨入滑块时闪退。
+            DispatcherQueue.TryEnqueue(HideVolumeIfIdle);
+        }
+    }
+
+    private void OnVolumeGotFocus(object sender, RoutedEventArgs e)
+    {
+        if (disposed || presentationFrozen || closing || transitionActive) return;
+        SetVolumeOpen(true);
+        Activity();
+    }
+
+    private void OnVolumeLostFocus(object sender, RoutedEventArgs e)
+    {
+        if (disposed || presentationFrozen) return;
+        // 焦点先离开静音按钮再进入滑块；等焦点路由完成后决定是否收起。
+        DispatcherQueue.TryEnqueue(HideVolumeIfIdle);
+    }
+
+    private void HideVolumeIfIdle()
+    {
+        if (disposed || presentationFrozen || volumePointerInside || volumePopupPointerInside || dragVolume || pointerPressed) return;
+        var focused = XamlRoot is null ? null : FocusManager.GetFocusedElement(XamlRoot) as DependencyObject;
+        if (IsWithin(focused, VolumeHost) || IsWithin(focused, VolumePopup)) return;
+        SetVolumeOpen(false);
+    }
+
+    private void SetVolumeOpen(bool open)
+    {
+        if (open && HasOpenMenu) return;
+        var wasOpen = VolumePopup.Visibility == Visibility.Visible;
+        VolumePopup.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        if (open)
+        {
+            MuteButton.Background = XamlResources.Brush(Application.Current.Resources, "PlayerHoverBrush");
+            PositionVolumePopup();
+            if (!wasOpen) AnimateVolumeCard(CanAnimate);
+        }
+        else
+        {
+            MuteButton.ClearValue(Button.BackgroundProperty);
+            var visual = ElementCompositionPreview.GetElementVisual(VolumeCardHost);
+            visual.StopAnimation("Opacity");
+            visual.Properties.StopAnimation("Translation");
+        }
+    }
+
+    private void AnimateVolumeCard(bool animate)
+    {
+        var visual = ElementCompositionPreview.GetElementVisual(VolumeCardHost);
+        visual.StopAnimation("Opacity");
+        visual.Properties.StopAnimation("Translation");
+        if (!animate)
+        {
+            visual.Opacity = 1f;
+            visual.Properties.InsertVector3("Translation", Vector3.Zero);
+            return;
+        }
+        visual.Opacity = 0f;
+        visual.Properties.InsertVector3("Translation", new Vector3(0, 6f, 0));
+        var compositor = visual.Compositor;
+        using var ease = Motion.CreateEasing(compositor, Motion.EaseOut);
+        using var fade = compositor.CreateScalarKeyFrameAnimation();
+        fade.Duration = Motion.Feedback;
+        fade.InsertKeyFrame(1f, 1f, ease);
+        using var rise = compositor.CreateVector3KeyFrameAnimation();
+        rise.Duration = Motion.Feedback;
+        rise.InsertKeyFrame(1f, Vector3.Zero, ease);
+        visual.StartAnimation("Opacity", fade);
+        visual.Properties.StartAnimation("Translation", rise);
+    }
+
+    private void CloseVolume()
+    {
+        volumePointerInside = volumePopupPointerInside = dragVolume = false;
+        if (XamlRoot is not null && IsWithin(FocusManager.GetFocusedElement(XamlRoot) as DependencyObject, VolumePopup))
+            Focus(FocusState.Programmatic);
+        SetVolumeOpen(false);
+    }
+
+    private void OnVolumeLayoutChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (!disposed && !presentationFrozen && VolumePopup is not null && VolumePopup.Visibility == Visibility.Visible)
+            PositionVolumePopup();
+        if (HasOpenMenu) PositionMenu();
+    }
+
+    private void PositionVolumePopup()
+    {
+        var anchor = VolumeHost.TransformToVisual(VolumeCanvas).TransformPoint(new(0, 0));
+        Canvas.SetLeft(VolumePopup, anchor.X + (VolumeHost.ActualWidth - VolumePopup.Width) / 2);
+        Canvas.SetTop(VolumePopup, Math.Max(0, anchor.Y - VolumePopup.Height));
+    }
+
+    private void OnVolumeDragEnded(object sender, PointerRoutedEventArgs e)
+    {
+        dragVolume = false;
+        DispatcherQueue.TryEnqueue(HideVolumeIfIdle);
+    }
+
+    private void OnAnyPointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        pointerPressed = false;
+        DispatcherQueue.TryEnqueue(HideVolumeIfIdle);
+    }
+
+    private void OnVolumeChanged(object sender, RangeBaseValueChangedEventArgs e)
+    {
+        if (disposed || presentationFrozen || closing || transitionActive || settingControls || !ViewModel.CanControl) return;
+        if (!dragVolume && XamlRoot is not null && IsWithin(FocusManager.GetFocusedElement(XamlRoot) as DependencyObject, VolumeSlider))
+            ShowKeyHint("音量 " + e.NewValue.ToString("0", CultureInfo.InvariantCulture) + "%");
+        Run(() => session.SetVolumeAsync(e.NewValue, lifetime.Token));
+    }
+
+    private void OnPauseClick(object sender, RoutedEventArgs e) => Run(() => session.TogglePauseAsync(lifetime.Token));
+    private void OnMuteClick(object sender, RoutedEventArgs e) => Run(() => session.SetMutedAsync(!ViewModel.Snapshot.IsMuted, lifetime.Token));
+    private void OnPreviousClick(object sender, RoutedEventArgs e) => NavigateEpisode(next: false);
+    private void OnNextClick(object sender, RoutedEventArgs e) => NavigateEpisode(next: true);
+
+    private void NavigateEpisode(bool next)
+    {
+        if (disposed || presentationFrozen || closing || transitionActive || !(next ? ViewModel.CanNext : ViewModel.CanPrevious)) return;
+        Run(() => next ? session.NextAsync(lifetime.Token) : session.PreviousAsync(lifetime.Token));
+    }
+
+    private void OnRetryClick(object sender, RoutedEventArgs e) => Retry();
+    private void Retry() => Run(() => session.RetryAsync(lifetime.Token));
+
+    private void OnCloseClick(object sender, RoutedEventArgs e)
+    {
+        if (!transitionActive) _ = CloseAsync();
+    }
+
+    private void OnFullscreenClick(object sender, RoutedEventArgs e)
+    {
+        if (!disposed && !presentationFrozen && !closing && !transitionActive) window.ToggleFullscreen();
+    }
+
+    private void OnDismissUpNextClick(object sender, RoutedEventArgs e)
+    {
+        if (!disposed && !presentationFrozen && !closing && !transitionActive) ViewModel.DismissUpNext();
+    }
+
+    private void OnBulletChatChanged(object? sender, EventArgs e) => UpdateBulletChat();
+
+    private void OnBulletChatSettingsChanged(object? sender, EventArgs e)
+    {
+        if (disposed || presentationFrozen) return;
+        BulletChatView.Apply(settings.Current.BulletChat);
+        UpdateBulletChat();
+    }
+
+    // 拖动滑块时先直接作用到画面，稍后才落盘。
+    private void OnBulletChatPreview(object? sender, BulletChatSettings preview)
+    {
+        if (!disposed && !presentationFrozen) BulletChatView.Apply(preview);
+    }
+
+    private void OnBulletChatPanelCompleted(object? sender, EventArgs e)
+    {
+        if (ReferenceEquals(openMenuContent, BulletChatPanel)) HideMenus();
+    }
+
+    private void UpdateBulletChat()
+    {
+        if (disposed || presentationFrozen) return;
+        var state = bulletChat.Current;
+        var snapshot = ViewModel.Snapshot;
+        // 只显示属于当前条目的弹幕：切集后，上一集的结果在新结果到达前不上屏。
+        var current = state.Status == BulletChatStatus.Loaded && state.ItemId == snapshot.Entry?.ItemId;
+        BulletChatView.SetComments(current ? state.Comments : []);
+        BulletChatView.Sync(snapshot, attached && !transitionActive && !closing);
+        BulletChatGlyph.Opacity = settings.Current.BulletChat.Enabled ? 1 : .45;
+    }
+
+    private void ToggleBulletChat()
+    {
+        var enabled = !settings.Current.BulletChat.Enabled;
+        ShowKeyHint(enabled ? "弹幕 开" : "弹幕 关");
+        Run(() => settings.UpdateAsync(value => value with { BulletChat = value.BulletChat with { Enabled = enabled } }, lifetime.Token));
+    }
+
+    private void RefreshRateMenu()
+    {
+        if (disposed || presentationFrozen || closing || transitionActive) return;
+        var current = ViewModel.Snapshot.PlaybackRate;
+        RatePanel.SetGroups([new("倍速", [.. Rates.Select(rate => new PlayerChoice(
+            rate == 1 ? "正常" : rate.ToString("0.##", CultureInfo.InvariantCulture) + "×", Math.Abs(current - rate) < .001, () => SelectRate(rate)))])]);
+    }
+
+    private void RefreshSubtitlesMenu()
+    {
+        if (disposed || presentationFrozen || closing || transitionActive) return;
+        var snapshot = ViewModel.Snapshot;
+        SubtitlesPanel.SetGroups(
+        [
+            new("字幕", [new("关闭字幕", snapshot.SelectedSubtitleTrackId is null, () => SelectTrack(null, subtitle: true, snapshot.EntryGeneration)),
+                .. snapshot.SubtitleTracks.Take(32).Select(track => TrackChoice(track, subtitle: true, snapshot))]),
+        ]);
+    }
+
+    private void RefreshAudioMenu()
+    {
+        if (disposed || presentationFrozen || closing || transitionActive) return;
+        var snapshot = ViewModel.Snapshot;
+        AudioPanel.SetGroups([new("音轨", [.. snapshot.AudioTracks.Take(32).Select(track => TrackChoice(track, subtitle: false, snapshot))], "没有可选音轨")]);
+    }
+
+    private PlayerChoice TrackChoice(TrackInfo track, bool subtitle, SessionSnapshot snapshot) => new(
+        track.Label.Length > 96 ? track.Label[..96] : track.Label,
+        (subtitle ? snapshot.SelectedSubtitleTrackId : snapshot.SelectedAudioTrackId) == track.Id,
+        () => SelectTrack(track.Id, subtitle, snapshot.EntryGeneration));
+
+    private void RefreshVideoQualityMenu()
+    {
+        if (disposed || presentationFrozen || closing || transitionActive || !ViewModel.CanChangeVideoQuality) return;
+        var current = ViewModel.VideoQualityMode;
+        VideoQualityPanel.SetGroups([new("模式",
+        [
+            new("标准", current == VideoQualityMode.Standard, () => SelectVideoQuality(VideoQualityMode.Standard)),
+            new("清晰", current == VideoQualityMode.Clear, () => SelectVideoQuality(VideoQualityMode.Clear)),
+            new("动画", current == VideoQualityMode.Anime, () => SelectVideoQuality(VideoQualityMode.Anime)),
+        ])]);
+    }
+
+    private void SelectVideoQuality(VideoQualityMode mode)
+    {
+        if (disposed || presentationFrozen || closing || transitionActive || !ViewModel.CanChangeVideoQuality) return;
+        HideMenus();
+        Run(async () =>
+        {
+            ViewModel.IsVideoQualityCommandPending = true;
+            try { await session.SetVideoQualityModeAsync(mode, lifetime.Token); }
+            finally
+            {
+                if (!disposed && !presentationFrozen) ViewModel.IsVideoQualityCommandPending = false;
+            }
+        });
+    }
+
+    private void SelectRate(double rate)
+    {
+        if (disposed || presentationFrozen || closing || transitionActive) return;
+        HideMenus();
+        Run(() => session.SetRateAsync(rate, lifetime.Token));
+    }
+
+    private void SelectTrack(string? trackId, bool subtitle, long? expectedGeneration = null)
+    {
+        if (disposed || presentationFrozen || closing || transitionActive) return;
+        var generation = expectedGeneration ?? ViewModel.Snapshot.EntryGeneration;
+        Run(() => subtitle ? session.SelectSubtitleTrackAsync(trackId, generation, lifetime.Token) : session.SelectAudioTrackAsync(trackId, generation, lifetime.Token));
+    }
+
+    private void Run(Func<Task> action, bool cancelSeekOnError = false) => TrackCommand(RunAsync(action, cancelSeekOnError));
+
+    private async Task RunAsync(Func<Task> action, bool cancelSeekOnError)
+    {
+        if (disposed || presentationFrozen || closing || transitionActive) return;
+        try { await action(); }
+        catch (OperationCanceledException)
+        {
+            if (cancelSeekOnError && !disposed && !presentationFrozen) ViewModel.CancelSeekPreview();
+        }
+        catch (AppException ex)
+        {
+            if (disposed || presentationFrozen) return;
+            if (cancelSeekOnError) ViewModel.CancelSeekPreview();
+            toasts.Show(ToastKind.Error, ex.Error.Message);
+        }
+    }
+}

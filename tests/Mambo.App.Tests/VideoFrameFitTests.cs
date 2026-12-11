@@ -1,7 +1,7 @@
 using Mambo.App.Video;
 using Xunit;
 
-namespace Mambo.Core.Tests;
+namespace Mambo.App.Tests;
 
 /// <summary>圆角黑框里视频矩形的摆法：矩形整块落在圆角以内，而且不把影片压小。</summary>
 public sealed class VideoFrameFitTests

@@ -5,7 +5,7 @@
 ## 当前版本
 
 - **最新发布**：[v0.2.0](releases/v0.2.0.md)（2026-12-11）——整站前端视觉轻量化重构、大库性能与 165Hz 平滑滚轮优化、GPU 空间感页面转场与 6 页热缓存、Native AOT 资源强转修复。
-- **开发分支最新进展（`main`，未发布）**：完成侧栏悬停磁吸/液滴滑移、最近播放卡片移除 + FLIP 补位动效，并修复清除进度两步写入竞态与 `QueryCache` 写前在途 GET 回填竞态；正在进行文档/工作流/核心稳定性系统整理。
+- **开发分支最新进展（`main`，未发布）**：完成侧栏悬停磁吸/液滴滑移、最近播放卡片移除 + FLIP 补位动效，并完成全仓系统整理：重写并归档文档体系、补齐 CI Native AOT 门禁与最小权限发布流、修复更新器事务/TOCTOU/缓存上限/播放关闭与 IPC 竞态、将正式 Release 构建与 `Debug/` 诊断工具解耦，并拆分前后端大文件与单元测试工程。
 
 ## 尚未完成的人工验收【需用户】
 
@@ -38,9 +38,9 @@ dotnet test
 # 假数据模式运行
 dotnet run --project src/Mambo.App -p:Platform=x64 -- --fake
 
-# 本机定向验收（需保持窗口在前台；加 -Aot 或 -AppDirectory 验 Native AOT 产物）
+# 本机定向验收（需保持窗口在前台；加 -Aot 或 -AppDirectory 验带诊断开关构建的 Native AOT 产物）
 pwsh scripts/test-player-controls.ps1
-pwsh scripts/test-ui-lab.ps1
+pwsh scripts/test-ui-lab.ps1               # 支持 -Focus All|InputCaret|LibraryFilters
 
 # 打包发布（自动处理 vswhere PATH、Native AOT、更新器、组件包与安装包）
 pwsh scripts/publish.ps1 -Version 0.2.0 -Installer -UpdateRepository Aaleo73/Mambo

@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+﻿#Requires -Version 7.0
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$PackageJson,
@@ -83,7 +83,7 @@ try {
     $oldManifest = Get-Content -LiteralPath (Join-Path $initial 'release-manifest.json') -Raw | ConvertFrom-Json
     # An unused diagnostic page stands in for a file first introduced by the new version.
     # The test installer will not own it; only current-manifest cleanup can remove it later.
-    $addedPage = 'Debug/VideoLab.xbf'
+    $addedPage = 'Views/RecentPage.xbf'
     Remove-Item -LiteralPath (Assert-UpdateTestPath (Join-Path $initial $addedPage))
     $oldManifest.files = @($oldManifest.files | Where-Object { $_.path -ne $addedPage })
     $oldManifest.files += [pscustomobject]@{ path = 'Mambo.Updater.exe'; bytes = (Get-Item -LiteralPath (Join-Path $initial 'Mambo.Updater.exe')).Length; sha256 = (Get-FileHash -LiteralPath (Join-Path $initial 'Mambo.Updater.exe')).Hash.ToLowerInvariant() }

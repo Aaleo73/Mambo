@@ -40,6 +40,7 @@ public sealed partial class PlayerChoicePanel : UserControl
     internal int ChoiceCount => groups.Sum(group => group.Choices.Count);
     internal string? SelectedLabels => string.Join('|', groups.SelectMany(group => group.Choices).Where(choice => choice.IsSelected).Select(choice => choice.Label));
 
+#if MAMBO_DIAGNOSTICS
     /// <summary>诊断入口：与点击该行走同一个回调。</summary>
     internal bool ChooseForSmoke(string label)
     {
@@ -47,6 +48,7 @@ public sealed partial class PlayerChoicePanel : UserControl
         choice.Choose();
         return true;
     }
+#endif
 
     /// <summary>每次打开前按当前播放状态重新给出选项。</summary>
     public void SetGroups(List<PlayerChoiceGroup> value)
