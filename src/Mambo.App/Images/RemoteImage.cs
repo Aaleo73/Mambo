@@ -33,6 +33,7 @@ public sealed partial class RemoteImage : Grid, IMotionParticipant
     private int displayedPixelWidth;
     private int requestedPixelWidth;
     private bool resolutionQueued;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? resizeDebounce;
     private double observedScale;
 
     public RemoteImage()
@@ -80,6 +81,7 @@ public sealed partial class RemoteImage : Grid, IMotionParticipant
     {
         if (observedRoot is not null) observedRoot.Changed -= OnRootChanged;
         observedRoot = null;
+        StopResizeDebounce();
         Cancel();
         brush.ImageSource = null;
         displayedPixelWidth = 0;
@@ -97,21 +99,51 @@ public sealed partial class RemoteImage : Grid, IMotionParticipant
 
     private void QueueResolutionRefresh()
     {
-        if (!IsLoaded || resolutionQueued) return;
+        if (!IsLoaded) return;
+        // 已有成图且正在调整窗口尺寸时防抖 110ms，拖动期间靠 GPU 平滑缩放、停手后再补齐精确分辨率，避免整屏连续重解码。
+        if (brush.ImageSource is not null)
+        {
+            if (resizeDebounce is null)
+            {
+                resizeDebounce = DispatcherQueue.CreateTimer();
+                resizeDebounce.Interval = TimeSpan.FromMilliseconds(110);
+                resizeDebounce.IsRepeating = false;
+                resizeDebounce.Tick += OnResizeDebounceTick;
+            }
+            resizeDebounce.Start();
+            return;
+        }
+        if (resolutionQueued) return;
         resolutionQueued = true;
-        // 同一轮布局可能同时改变控件尺寸和 XamlRoot；合并后只按最终显示宽度升级。
+        // 首次拿到布局宽度时立即在当前轮布局后补齐加载，不增加冷启延迟。
         if (!DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             resolutionQueued = false;
-            if (!IsLoaded || XamlRoot is null) return;
-            var width = ImageLoader.GetPixelWidth(DisplayWidth, XamlRoot.RasterizationScale);
-            if (width > Math.Max(displayedPixelWidth, requestedPixelWidth)) Reload(keepCurrent: true);
+            TryUpgradeResolution();
         })) resolutionQueued = false;
+    }
+
+    private void OnResizeDebounceTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args) => TryUpgradeResolution();
+
+    private void StopResizeDebounce()
+    {
+        if (resizeDebounce is null) return;
+        resizeDebounce.Stop();
+        resizeDebounce.Tick -= OnResizeDebounceTick;
+        resizeDebounce = null;
+    }
+
+    private void TryUpgradeResolution()
+    {
+        if (!IsLoaded || XamlRoot is null) return;
+        var width = ImageLoader.GetPixelWidth(DisplayWidth, XamlRoot.RasterizationScale);
+        if (width > Math.Max(displayedPixelWidth, requestedPixelWidth)) Reload(keepCurrent: true);
     }
 
     private void Cancel()
     {
         generation++;
+        resizeDebounce?.Stop();
         SettleMotion();
         loading?.Cancel();
         loading?.Dispose();

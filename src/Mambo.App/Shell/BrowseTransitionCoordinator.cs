@@ -3,7 +3,7 @@ using Mambo.Core.Contracts;
 
 namespace Mambo.App.Shell;
 
-internal enum BrowseTransitionKind { None, CrossFade, MediaCrossFade, DetailEnter, DetailLeave }
+internal enum BrowseTransitionKind { None, PeerForward, PeerBackward, DetailEnter, DetailLeave, DetailForward, DetailBackward }
 
 /// <summary>浏览交接与唯一背景的窗口级所有者，不持有卡片容器、坐标或封面快照。</summary>
 public sealed class BrowseTransitionCoordinator : IDisposable
@@ -84,15 +84,29 @@ public sealed class BrowseTransitionCoordinator : IDisposable
         if (args.From is null || args.Mode == NavigationMode.Reset ||
             (args.Mode == NavigationMode.Replace && args.From.Route.Kind == PageKind.Search && args.To.Route.Kind == PageKind.Search))
             return BrowseTransitionKind.None;
+        if (args.From.Route.Kind == PageKind.Detail && args.To.Route.Kind == PageKind.Detail)
+            return args.Mode == NavigationMode.Back ? BrowseTransitionKind.DetailBackward : BrowseTransitionKind.DetailForward;
         if (args.To.Route.Kind == PageKind.Detail && args.From.Route.Kind != PageKind.Detail &&
             args.Mode is NavigationMode.New or NavigationMode.Forward)
             return BrowseTransitionKind.DetailEnter;
         if (args.From.Route.Kind == PageKind.Detail && args.To.Route.Kind != PageKind.Detail)
             return BrowseTransitionKind.DetailLeave;
-        if (args.From.Route.Kind is PageKind.Library or PageKind.Recent && args.To.Route.Kind is PageKind.Library or PageKind.Recent)
-            return BrowseTransitionKind.MediaCrossFade;
-        return BrowseTransitionKind.CrossFade;
+        var fromRank = PeerRank(args.From.Route.Kind);
+        var toRank = PeerRank(args.To.Route.Kind);
+        if (toRank != fromRank)
+            return toRank > fromRank ? BrowseTransitionKind.PeerForward : BrowseTransitionKind.PeerBackward;
+        return args.Mode == NavigationMode.Back ? BrowseTransitionKind.PeerBackward : BrowseTransitionKind.PeerForward;
     }
+
+    private static int PeerRank(PageKind kind) => kind switch
+    {
+        PageKind.Home => 0,
+        PageKind.Recent => 1,
+        PageKind.Library => 2,
+        PageKind.Search => 3,
+        PageKind.Settings => 4,
+        _ => 2,
+    };
 
     internal void CompleteNavigation(NavEntry presentedOwner)
     {

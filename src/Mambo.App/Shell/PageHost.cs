@@ -21,9 +21,7 @@ public interface INavigablePage
 /// <summary>逻辑导航立即提交；两张呈现页独立交接，第三个请求只保留最新目标。</summary>
 public sealed partial class PageHost : Grid, IDisposable, IMotionParticipant
 {
-    private const int Capacity = 4;
-    /// <summary>页面进场时上升的距离（DIP）。</summary>
-    private const float PageRise = 14;
+    internal const int CacheCapacity = 6;
     private readonly List<CachedPage> pages = [];
     private Func<Route, FrameworkElement>? factory;
     private Navigator? navigator;
@@ -230,8 +228,9 @@ public sealed partial class PageHost : Grid, IDisposable, IMotionParticipant
         Motion.SetEntranceSuppressed(to.Page, true);
         from.Input.SetEnabled(false);
         to.Input.SetEnabled(false);
-        // 新页面从下方升上来并淡入；从详情页返回时由详情页向下退场，底下的页面原地淡入。
-        SetVisual(to.Page, 0, kind == BrowseTransitionKind.DetailLeave ? 0 : PageRise);
+        // 按导航语义设置进场初始位姿（景深微缩放或同级轻方向位移），全程 GPU 合成。
+        var spec = TransitionSpec.For(kind);
+        SetVisual(to.Page, 0, spec.EnterX, spec.EnterY, spec.EnterScale);
         to.Page.Visibility = Visibility.Visible;
         var next = new PagePair(from, to);
         pair = next;
@@ -253,20 +252,23 @@ public sealed partial class PageHost : Grid, IDisposable, IMotionParticipant
         var outgoing = running.Other(target);
         outgoing.Input.SetEnabled(false);
         target.Input.SetEnabled(ReferenceEquals(target, current) && Motion.IsActive(this));
+        var spec = TransitionSpec.For(kind);
         var compositor = ElementCompositionPreview.GetElementVisual(target.Page).Compositor;
         var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
         running.Batch = batch;
         batch.Completed += OnPairCompleted;
-        Animate(target.Page, 1, 0, Motion.Content, Motion.EaseOut);
-        var detail = kind is BrowseTransitionKind.DetailEnter or BrowseTransitionKind.DetailLeave;
-        Animate(outgoing.Page, 0, kind == BrowseTransitionKind.DetailLeave ? PageRise : 0,
-            detail ? Motion.Exit : Motion.Content, detail ? Motion.EaseIn : Motion.EaseOut);
+        Animate(target.Page, 1, 0, 0, 1, Motion.Content, Motion.EaseOut);
+        Animate(outgoing.Page, 0, spec.ExitX, spec.ExitY, spec.ExitScale,
+            spec.UseExitTiming ? Motion.Exit : Motion.Content,
+            spec.UseExitTiming ? Motion.EaseIn : Motion.EaseOut);
         batch.End();
     }
 
-    private static void Animate(FrameworkElement page, float opacity, float y, TimeSpan duration, (Vector2, Vector2) spline)
+    private void Animate(FrameworkElement page, float opacity, float x, float y, float scale, TimeSpan duration, (Vector2, Vector2) spline)
     {
+        ElementCompositionPreview.SetIsTranslationEnabled(page, true);
         var visual = ElementCompositionPreview.GetElementVisual(page);
+        visual.CenterPoint = CenterOf(page);
         var compositor = visual.Compositor;
         using var easing = Motion.CreateEasing(compositor, spline);
         using var fade = compositor.CreateScalarKeyFrameAnimation();
@@ -274,9 +276,20 @@ public sealed partial class PageHost : Grid, IDisposable, IMotionParticipant
         fade.Duration = duration;
         visual.StartAnimation("Opacity", fade);
         using var translation = compositor.CreateVector3KeyFrameAnimation();
-        translation.InsertKeyFrame(1, new Vector3(0, y, 0), easing);
+        translation.InsertKeyFrame(1, new Vector3(x, y, 0), easing);
         translation.Duration = duration;
         visual.Properties.StartAnimation("Translation", translation);
+        using var zoom = compositor.CreateVector3KeyFrameAnimation();
+        zoom.InsertKeyFrame(1, new Vector3(scale, scale, 1), easing);
+        zoom.Duration = duration;
+        visual.StartAnimation("Scale", zoom);
+    }
+
+    private Vector3 CenterOf(FrameworkElement page)
+    {
+        var width = page.ActualWidth > 0 ? page.ActualWidth : ActualWidth;
+        var height = page.ActualHeight > 0 ? page.ActualHeight : ActualHeight;
+        return new Vector3((float)(width / 2), (float)(height / 2), 0);
     }
 
     private void OnPairCompleted(object sender, CompositionBatchCompletedEventArgs args)
@@ -352,21 +365,24 @@ public sealed partial class PageHost : Grid, IDisposable, IMotionParticipant
 
     void IMotionParticipant.SettleMotion() => SettleTransition();
 
-    private static void SetVisual(FrameworkElement page, float opacity, float y)
+    private void SetVisual(FrameworkElement page, float opacity, float x = 0, float y = 0, float scale = 1)
     {
         ElementCompositionPreview.SetIsTranslationEnabled(page, true);
         var visual = ElementCompositionPreview.GetElementVisual(page);
+        visual.CenterPoint = CenterOf(page);
         visual.StopAnimation("Opacity");
         visual.Properties.StopAnimation("Translation");
+        visual.StopAnimation("Scale");
         visual.Opacity = opacity;
-        visual.Properties.InsertVector3("Translation", new Vector3(0, y, 0));
+        visual.Properties.InsertVector3("Translation", new Vector3(x, y, 0));
+        visual.Scale = new Vector3(scale, scale, 1);
     }
 
-    private static void Hide(CachedPage page)
+    private void Hide(CachedPage page)
     {
         page.Input.SetEnabled(false);
         Motion.SetActive(page.Page, false);
-        SetVisual(page.Page, 0, 0);
+        SetVisual(page.Page, 0);
         page.Page.Visibility = Visibility.Collapsed;
         Motion.SetEntranceSuppressed(page.Page, false);
     }
@@ -571,7 +587,7 @@ public sealed partial class PageHost : Grid, IDisposable, IMotionParticipant
 
     private void Evict()
     {
-        while (!showingError && pages.Count > Capacity)
+        while (!showingError && pages.Count > CacheCapacity)
         {
             var victim = pages.FindIndex(page => !ReferenceEquals(page, current) && !IsPresented(page) && page.Key != Route.Home.Key);
             if (victim < 0) return;
@@ -618,6 +634,22 @@ public sealed partial class PageHost : Grid, IDisposable, IMotionParticipant
         transitions = null;
         navigator = null;
         DiagnosticFailure = null;
+    }
+
+    private readonly record struct TransitionSpec(
+        float EnterX, float EnterY, float EnterScale,
+        float ExitX, float ExitY, float ExitScale,
+        bool UseExitTiming)
+    {
+        public static TransitionSpec For(BrowseTransitionKind kind) => kind switch
+        {
+            BrowseTransitionKind.DetailEnter => new(0, 16, 0.974f, 0, -8, 0.986f, UseExitTiming: true),
+            BrowseTransitionKind.DetailLeave => new(0, -6, 0.988f, 0, 18, 0.970f, UseExitTiming: true),
+            BrowseTransitionKind.DetailForward => new(22, 0, 0.992f, -16, 0, 0.992f, UseExitTiming: true),
+            BrowseTransitionKind.DetailBackward => new(-22, 0, 0.992f, 16, 0, 0.992f, UseExitTiming: true),
+            BrowseTransitionKind.PeerBackward => new(0, -14, 0.994f, 0, 10, 0.994f, UseExitTiming: false),
+            _ => new(0, 14, 0.994f, 0, -10, 0.994f, UseExitTiming: false),
+        };
     }
 
     private sealed class CachedPage(string key, FrameworkElement page, NavEntry entry, Action<Exception> failed)

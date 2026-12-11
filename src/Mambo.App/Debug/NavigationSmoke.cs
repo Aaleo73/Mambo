@@ -82,10 +82,11 @@ internal static class NavigationSmoke
                 var scroller = Scroller(page);
                 await PrepareGridAsync(page.ViewModel.Cards, scroller, scenario,
                     (stage, count) => CheckpointAsync(stage, scroller, count), token);
-                await VisitAsync(window, navigation, Fillers(), token,
+                var fillers = Fillers();
+                await VisitAsync(window, navigation, fillers, token,
                     index => CheckpointAsync("LibrarySavedPageEviction", stepIndex: index));
                 await AssertEvictedAsync(window, page, report, scenario, token);
-                await TraverseAsync(window, navigation, forward: false, 5, token,
+                await TraverseAsync(window, navigation, forward: false, fillers.Length, token,
                     index => CheckpointAsync("LibraryBackTraversal", stepIndex: index));
                 Mark(report, "LibraryBackEntryIdentity", ReferenceEquals(navigation.Current, entry));
                 var restored = await CurrentAsync<LibraryPage>(window, token);
@@ -98,10 +99,14 @@ internal static class NavigationSmoke
 
             await ScenarioAsync(report, "RecentForward", async scenario =>
             {
-                // 5 个前置真实页面，让后退途中最近播放页被淘汰，再前进回来。
-                await VisitAsync(window, navigation,
-                    [Route.Home, Route.Library(DemoCatalog.ShowsLibraryId), Route.Detail("demo-movie-0001"),
-                        Route.Detail("demo-movie-0002"), Route.Settings], token,
+                // 7 个前置真实页面（超出 6 页缓存上限），让后退途中最近播放页被淘汰，再前进回来。
+                Route[] recentHistory =
+                [
+                    Route.Home, Route.Library(DemoCatalog.ShowsLibraryId), Route.Detail("demo-movie-0001"),
+                    Route.Detail("demo-movie-0002"), Route.Detail("demo-movie-0003"), Route.Detail("demo-movie-0004"),
+                    Route.Settings,
+                ];
+                await VisitAsync(window, navigation, recentHistory, token,
                     index => CheckpointAsync("RecentInitialHistory", stepIndex: index));
                 await CheckpointAsync("RecentNavigate");
                 var page = await NavigateAsync<RecentPage>(window, navigation, Route.Recent, token);
@@ -109,10 +114,10 @@ internal static class NavigationSmoke
                 var scroller = Scroller(page);
                 await PrepareGridAsync(page.ViewModel.Cards, scroller, scenario,
                     (stage, count) => CheckpointAsync(stage, scroller, count), token);
-                await TraverseAsync(window, navigation, forward: false, 5, token,
+                await TraverseAsync(window, navigation, forward: false, recentHistory.Length, token,
                     index => CheckpointAsync("RecentBackEviction", stepIndex: index));
                 await AssertEvictedAsync(window, page, report, scenario, token);
-                await TraverseAsync(window, navigation, forward: true, 5, token,
+                await TraverseAsync(window, navigation, forward: true, recentHistory.Length, token,
                     index => CheckpointAsync("RecentForwardTraversal", stepIndex: index));
                 Mark(report, "RecentForwardEntryIdentity", ReferenceEquals(navigation.Current, entry));
                 var restored = await CurrentAsync<RecentPage>(window, token);
@@ -145,10 +150,11 @@ internal static class NavigationSmoke
                 await PrepareSearchAsync(page, scenario,
                     (stage, count) => CheckpointAsync(stage, Scroller(page), count), token);
                 var savedCounts = page.ViewModel.Groups.ToDictionary(group => group.LibraryId, group => group.Cards.Items.Count, StringComparer.Ordinal);
-                await VisitAsync(window, navigation, Fillers(), token,
+                var fillers = Fillers();
+                await VisitAsync(window, navigation, fillers, token,
                     index => CheckpointAsync("SearchSavedPageEviction", stepIndex: index));
                 await AssertEvictedAsync(window, page, report, scenario, token);
-                await TraverseAsync(window, navigation, forward: false, 5, token,
+                await TraverseAsync(window, navigation, forward: false, fillers.Length, token,
                     index => CheckpointAsync("SearchBackTraversal", stepIndex: index));
                 Mark(report, "SearchBackReplacedEntryIdentity", ReferenceEquals(navigation.Current, entry));
                 var restored = await CurrentAsync<SearchPage>(window, token);
@@ -272,7 +278,7 @@ internal static class NavigationSmoke
         Mark(report, "LatestPresentationBounded", bounded && report.MaximumPresentedPages <= 2);
         await host.PendingTransition.WaitAsync(token);
         Mark(report, "LatestTargetActuallyPresented", ReferenceEquals(host.PresentedPage, latest));
-        Mark(report, "PresentationReturnsToCacheLimit", host.CachedPageCount <= 4);
+        Mark(report, "PresentationReturnsToCacheLimit", host.CachedPageCount <= PageHost.CacheCapacity);
         await NavigateAsync<SearchPage>(window, navigation, Route.Search("电影"), token);
         navigation.Navigate(Route.Search("电影 0"));
         Mark(report, "SearchReplaceDoesNotReplayEntrance", !host.IsTransitioning && host.CurrentPage is SearchPage);
@@ -305,7 +311,8 @@ internal static class NavigationSmoke
     }
 
     private static Route[] Fillers() =>
-        [Route.Settings, Route.Library(DemoCatalog.ShowsLibraryId), Route.Detail("demo-movie-0001"), Route.Detail("demo-movie-0002"), Route.Home];
+        [Route.Settings, Route.Library(DemoCatalog.ShowsLibraryId), Route.Detail("demo-movie-0001"), Route.Detail("demo-movie-0002"),
+            Route.Detail("demo-movie-0003"), Route.Detail("demo-movie-0004"), Route.Home];
 
     private static async Task ScenarioAsync(NavigationReport report, string name, Func<NavigationScrollScenario, Task> action, CancellationToken token)
     {
@@ -457,7 +464,7 @@ internal static class NavigationSmoke
     {
         await WaitAsync(() => !window.Shell.PageHost.Children.Contains(oldPage) && !oldPage.IsLoaded, "PageEviction", token);
         scenario.OldPageRemoved = true;
-        Mark(report, scenario.Name + "Evicted", window.Shell.PageHost.Children.Count <= 4);
+        Mark(report, scenario.Name + "Evicted", window.Shell.PageHost.Children.Count <= PageHost.CacheCapacity);
     }
 
     private static async Task TraverseAsync(MainWindow window, Navigator navigation, bool forward, int count, CancellationToken token,

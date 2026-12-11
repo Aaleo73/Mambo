@@ -148,7 +148,7 @@ public sealed class ImageLoader : IDisposable
         Interlocked.Increment(ref activeFetchCount);
         try
         {
-            bytes = await images.FetchAsync(image, Math.Max(1, pixelWidth), priority, token).ConfigureAwait(false);
+            bytes = await images.FetchAsync(image, Math.Max(1, pixelWidth), priority, token);
         }
         catch (AppException)
         {
@@ -161,7 +161,7 @@ public sealed class ImageLoader : IDisposable
         var stream = new InMemoryRandomAccessStream();
         try
         {
-            await stream.WriteAsync(buffer).AsTask(token).ConfigureAwait(false);
+            await stream.WriteAsync(buffer).AsTask(token);
             token.ThrowIfCancellationRequested();
             stream.Seek(0);
             return stream;

@@ -102,6 +102,11 @@ internal static partial class UiLabSmoke
             await RunPerfProbeOnlyAsync(window, reportPath, token);
             return;
         }
+        if (Program.Arguments.Contains("--navigation-smoke-only", StringComparer.Ordinal))
+        {
+            await RunNavigationSmokeOnlyAsync(window, reportPath, token);
+            return;
+        }
         var shotRoot = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(reportPath))!, Path.GetFileNameWithoutExtension(reportPath));
         using var input = new UiInputProbe(window);
         ForegroundWatch? foreground = null;

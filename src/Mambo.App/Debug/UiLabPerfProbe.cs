@@ -42,4 +42,30 @@ internal static partial class UiLabSmoke
             window.Close();
         }
     }
+
+    private static async Task RunNavigationSmokeOnlyAsync(MainWindow window, string reportPath, CancellationToken token)
+    {
+        var report = new UiLabReport { Stage = "NavigationSmoke" };
+        try
+        {
+            await WaitAsync(() => window.Shell.IsLoaded && window.Shell.ActualWidth > 0, token);
+            report.AnimationsEnabled = Themes.Motion.AnimationsEnabled;
+            report.Navigation = await NavigationSmoke.RunAsync(window, token);
+            report.Passed = report.Navigation.Passed;
+            report.Stage = report.Passed ? "完成" : report.Navigation.Stage;
+        }
+        catch (Exception error)
+        {
+            report.FailureStage = report.Stage;
+            report.ErrorKind = error.GetType().Name;
+            report.HResult = $"0x{error.HResult:X8}";
+        }
+        finally
+        {
+            report.CompletedAtUtc = DateTimeOffset.UtcNow;
+            await SaveReportAsync(report, reportPath);
+            await window.CloseForSmokeAsync();
+            window.Close();
+        }
+    }
 }

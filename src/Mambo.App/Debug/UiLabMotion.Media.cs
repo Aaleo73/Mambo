@@ -115,7 +115,7 @@ internal static partial class UiLabSmoke
             errorRead.Complete([heldShow]);
             await MotionUntilAsync(() => !delayed.ViewModel.Cards.HasError && delayed.ViewModel.Cards.Items.Count == 1, token);
             MotionCheck(report, "MediaRetryRestoresActualCards", delayed.ViewModel.Cards.Items[0].Id == heldShow.Id && ReferenceEquals(host.PresentedPage, delayed));
-            MotionCheck(report, "MediaFixturePresentationRemainsBounded", host.PresentedPageCount <= 2 && host.CachedPageCount <= 4);
+            MotionCheck(report, "MediaFixturePresentationRemainsBounded", host.PresentedPageCount <= 2 && host.CachedPageCount <= PageHost.CacheCapacity);
 
             using var seasons = fallback.ObserveSeasons(showData.Items[0].Id, token);
             await seasons.RefreshAsync(token);
