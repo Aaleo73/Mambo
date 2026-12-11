@@ -28,6 +28,7 @@ public sealed partial class HomePage : UserControl, INavigablePage, IDisposable
     private bool disposed;
     private Microsoft.UI.Composition.CompositionPropertySet? scrollProperties;
     private IDisposable? scrollRestore;
+    private SmoothWheelScroller? wheelScroller;
 
     public HomePage(ShellViewModel shell, ISessionService session, ILibraryService library, Navigator navigator,
         TitleBarService titleBar, WindowContext window, BrowseTransitionCoordinator transitions)
@@ -47,6 +48,7 @@ public sealed partial class HomePage : UserControl, INavigablePage, IDisposable
             shell.PropertyChanged += OnShellPropertyChanged;
             SizeChanged += OnSizeChanged;
             Loaded += OnLoaded;
+            wheelScroller = new SmoothWheelScroller(Scroller);
             ApplyState();
         }
         catch
@@ -77,6 +79,7 @@ public sealed partial class HomePage : UserControl, INavigablePage, IDisposable
         owner = null;
         scrollRestore?.Dispose();
         scrollRestore = null;
+        wheelScroller?.Stop();
         entry.VerticalOffset = Scroller.VerticalOffset;
         Hero.SetPageActive(false);
         titleBar.Hide(Hero.Dots);
@@ -101,6 +104,8 @@ public sealed partial class HomePage : UserControl, INavigablePage, IDisposable
         shell.PropertyChanged -= OnShellPropertyChanged;
         SizeChanged -= OnSizeChanged;
         Loaded -= OnLoaded;
+        wheelScroller?.Dispose();
+        wheelScroller = null;
         try { scrollRestore?.Dispose(); }
         finally
         {

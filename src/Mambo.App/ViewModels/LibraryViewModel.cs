@@ -59,6 +59,10 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
     private LibraryQuery query;
     private LibraryQuery displayedQuery;
     private CancellationTokenSource? applyCancellation;
+    private readonly HashSet<string> scannedGenres = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<int> scannedDecades = [];
+    private readonly HashSet<string> scannedRatings = new(StringComparer.OrdinalIgnoreCase);
+    private int scannedCardCount;
     private bool disposed;
 
     public LibraryViewModel(ILibraryService library, ILibraryPreferences preferences, MediaLibrary model)
@@ -334,7 +338,8 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
         IsApplying = false;
         ApplyErrorText = "";
         previous.Dispose();
-        BuildChips();
+        ResetScannedCards();
+        BuildChips(forceRebuild: true);
         UpdateCount();
         UpdateStates();
         ResultsReplaced?.Invoke(this, EventArgs.Empty);
@@ -344,12 +349,14 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
     {
         if (e.PropertyName is nameof(PagedCards.TotalCount) or nameof(PagedCards.IsInitialized) or nameof(PagedCards.HasMore)) UpdateCount();
         if (e.PropertyName is nameof(PagedCards.IsEmpty)) UpdateStates();
-        if (e.PropertyName is nameof(PagedCards.IsInitialized) or nameof(PagedCards.IsLoadingMore)) BuildChips();
+        if (e.PropertyName is nameof(PagedCards.IsInitialized) ||
+            (e.PropertyName == nameof(PagedCards.IsLoadingMore) && !Cards.IsLoadingMore))
+            BuildChips(forceRebuild: false);
     }
 
     private void OnCardItemsChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
     {
-        UpdateCount();
+        if (Cards.TotalCount is null) UpdateCount();
     }
 
     private void UpdateCount() =>
@@ -376,20 +383,56 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
         ShowEmpty = Cards.IsEmpty && !displayedHasFilters;
     }
 
-    private void OnFiltersUpdated(object? sender, EventArgs e) => BuildChips();
+    private void OnFiltersUpdated(object? sender, EventArgs e) => BuildChips(forceRebuild: true);
 
-    private void BuildChips()
+    private void ResetScannedCards()
     {
-        var options = filters.Current ?? new FilterOptions();
-        var items = Cards.Items.Select(card => card.Item).ToArray();
+        scannedGenres.Clear();
+        scannedDecades.Clear();
+        scannedRatings.Clear();
+        scannedCardCount = 0;
+    }
+
+    private bool ScanNewCards()
+    {
+        var items = Cards.Items;
+        var discovered = false;
+        if (items.Count < scannedCardCount)
+        {
+            ResetScannedCards();
+            discovered = true;
+        }
+        for (var i = scannedCardCount; i < items.Count; i++)
+        {
+            var item = items[i].Item;
+            foreach (var genre in item.Genres)
+                if (scannedGenres.Add(genre)) discovered = true;
+            if (item.ProductionYear is > 0 and <= 9999)
+                if (scannedDecades.Add(item.ProductionYear.Value / 10 * 10)) discovered = true;
+            if (item.OfficialRating is { Length: > 0 } rating)
+                if (scannedRatings.Add(rating)) discovered = true;
+        }
+        scannedCardCount = items.Count;
+        return discovered;
+    }
+
+    private void BuildChips(bool forceRebuild = true)
+    {
+        var discovered = ScanNewCards();
         IsLoadingFilters = filters.IsRefreshing;
         FilterErrorText = filters.Error?.Message ?? "";
-        Sync(GenreChips, options.Genres.Concat(items.SelectMany(item => item.Genres)).Concat(query.Genres)
+        // 大库翻页追加时绝大多数新页不会引入新的筛选项；直接跳过全量拷贝与排序。
+        if (!forceRebuild && !discovered && GenreChips.Count > 0 && DecadeChips.Count > 0 && RatingChips.Count > 0) return;
+
+        var options = filters.Current ?? new FilterOptions();
+        Sync(GenreChips, options.Genres.Concat(scannedGenres).Concat(query.Genres)
             .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).Select(g => (g, g)));
-        Sync(DecadeChips, options.Years.Concat(items.Where(item => item.ProductionYear.HasValue).Select(item => item.ProductionYear!.Value))
-            .Concat(query.Years).Where(y => y is > 0 and <= 9999).Select(y => y / 10 * 10).Distinct().OrderByDescending(d => d)
+        Sync(DecadeChips, options.Years.Select(y => y is > 0 and <= 9999 ? y / 10 * 10 : -1).Where(d => d >= 0)
+            .Concat(scannedDecades)
+            .Concat(query.Years.Where(y => y is > 0 and <= 9999).Select(y => y / 10 * 10))
+            .Distinct().OrderByDescending(d => d)
             .Select(d => ($"{d} 年代", d.ToString(CultureInfo.InvariantCulture))));
-        Sync(RatingChips, options.OfficialRatings.Concat(items.Select(item => item.OfficialRating).OfType<string>()).Concat(query.OfficialRatings)
+        Sync(RatingChips, options.OfficialRatings.Concat(scannedRatings).Concat(query.OfficialRatings)
             .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).Select(r => (r, r)));
         ApplyQueryState();
 

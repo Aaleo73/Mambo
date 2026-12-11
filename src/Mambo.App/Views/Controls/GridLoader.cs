@@ -14,6 +14,7 @@ namespace Mambo.App.Views.Controls;
 internal sealed class GridLoader : IDisposable
 {
     private readonly ScrollViewer scroller;
+    private readonly SmoothWheelScroller wheelScroller;
     private readonly Func<PagedCards> cards;
     private CancellationTokenSource presentation = new();
     private TaskCompletionSource sourceChanged = NewSourceSignal();
@@ -27,6 +28,7 @@ internal sealed class GridLoader : IDisposable
     {
         this.scroller = scroller;
         this.cards = cards;
+        wheelScroller = new SmoothWheelScroller(scroller);
         scroller.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(OnUserScroll), true);
     }
 
@@ -102,6 +104,7 @@ internal sealed class GridLoader : IDisposable
         }
         else
         {
+            wheelScroller.Stop();
             presentation.Cancel();
             CancelRestore();
         }
@@ -205,9 +208,14 @@ internal sealed class GridLoader : IDisposable
         presentation.Cancel();
         presentation.Dispose();
         CancelRestore();
+        wheelScroller.Dispose();
         scroller.RemoveHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(OnUserScroll));
     }
 
-    private void OnUserScroll(object sender, PointerRoutedEventArgs e) => CancelRestore();
+    private void OnUserScroll(object sender, PointerRoutedEventArgs e)
+    {
+        ScrollHoverGuard.NotifyWheelScroll();
+        CancelRestore();
+    }
 
 }

@@ -39,7 +39,7 @@ public sealed class BackendRuntime : IDisposable, IAsyncDisposable
         Api = new(Settings.Current.DeviceId, apiHandler);
         QueryCache = new(scheduler, new(paths, clock), clock);
         ImageCache = new(paths, clock);
-        Images = new(Accounts, ImageCache, Settings.Current.DeviceId, clock, imageHandler);
+        Images = new(Accounts, ImageCache, Settings.Current.DeviceId, clock, imageHandler, maxConcurrent: 12);
         Outbox = new(paths, Api, clock, error => Log.Error("停止记录死信", error));
         if (engineFactory is null) Playback = new DeferredPlaybackService(Accounts, scheduler, messenger, clock);
         else

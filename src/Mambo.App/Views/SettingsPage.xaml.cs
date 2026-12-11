@@ -1,5 +1,6 @@
 using Mambo.App.Shell;
 using Mambo.App.ViewModels;
+using Mambo.App.Views.Controls;
 using Mambo.Core.Contracts;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -25,6 +26,7 @@ public sealed partial class SettingsPage : UserControl, INavigablePage, IDisposa
     private readonly WindowContext window;
     private readonly ToastService toasts;
     private readonly DialogService dialogs;
+    private readonly SmoothWheelScroller wheelScroller;
 
     public SettingsPage(SettingsViewModel viewModel, WindowContext window, ToastService toasts, DialogService dialogs, AppUpdateViewModel updates)
     {
@@ -34,6 +36,7 @@ public sealed partial class SettingsPage : UserControl, INavigablePage, IDisposa
         this.toasts = toasts;
         this.dialogs = dialogs;
         InitializeComponent();
+        wheelScroller = new SmoothWheelScroller(Scroller);
         HdrChoice.SetOptions(
             ("自动", () => ViewModel.SetHdrAsync(HdrMode.Auto)),
             ("始终 HDR", () => ViewModel.SetHdrAsync(HdrMode.Always)),
@@ -67,6 +70,7 @@ public sealed partial class SettingsPage : UserControl, INavigablePage, IDisposa
     public void OnNavigatedFrom(NavEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
+        wheelScroller.Stop();
         entry.VerticalOffset = Scroller.VerticalOffset;
     }
 
@@ -78,6 +82,7 @@ public sealed partial class SettingsPage : UserControl, INavigablePage, IDisposa
     public void Dispose()
     {
         ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        wheelScroller.Dispose();
         HdrChoice.Dispose();
         DecodingButton.Dispose();
         AudioLanguageChoice.Dispose();

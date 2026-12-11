@@ -50,10 +50,10 @@ public sealed partial class EpisodeCard : UserControl, IMotionParticipant
     private void OnClick(object sender, RoutedEventArgs e) => Click?.Invoke(this, e);
     private void OnPlayClick(object sender, RoutedEventArgs e) => PlayClick?.Invoke(this, e);
 
-    /// <summary>文字和进度条等剧照有了结果再一起出现。</summary>
+    /// <summary>进度条等剧照有了结果再出现；下方标题始终保持可读。</summary>
     private void SetRevealed(bool visible)
     {
-        Copy.Opacity = Progress.Opacity = visible ? 1 : 0;
+        Progress.Opacity = visible ? 1 : 0;
     }
 
     private void SetPlayButtonVisual(bool visible, bool animate)
@@ -92,6 +92,7 @@ public sealed partial class EpisodeCard : UserControl, IMotionParticipant
     private void SetActive(bool value)
     {
         if (!IsLoaded || !Motion.IsActive(this)) { SettleMotion(); return; }
+        if (value && !IsCardFocused() && ScrollHoverGuard.IsSuppressed) return;
         active = value;
         VisualStateManager.GoToState(this, value ? "Hover" : "Rest", true);
         SetPlayButtonVisual(value, animate: true);

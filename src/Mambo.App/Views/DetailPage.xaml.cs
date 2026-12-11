@@ -27,6 +27,7 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
     private XamlRoot? observedRoot;
     private readonly RailScroller episodeRail;
     private readonly RailScroller peopleRail;
+    private readonly SmoothWheelScroller wheelScroller;
     private bool active;
     private NavEntry? owner;
     private bool disposed;
@@ -84,6 +85,7 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
         Unloaded += OnUnloaded;
         SizeChanged += OnSizeChanged;
         Hero.SizeChanged += OnHeroSizeChanged;
+        wheelScroller = new SmoothWheelScroller(Scroller);
         ApplyMeta();
         ApplyEpisodeTrack();
         ApplyProgress();
@@ -104,6 +106,7 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
         owner = entry;
         animateEpisodePosition = false;
         if (!created || entry.ViewState is DetailViewState) contentPresented = true;
+        wheelScroller.Stop();
         CancelBackdrop();
         if (created && entry.ViewState is DetailViewState saved)
         {
@@ -132,6 +135,7 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
         owner = null;
         scrollRestore?.Dispose();
         scrollRestore = null;
+        wheelScroller.Stop();
         CancelBackdrop();
         CancelEpisodePosition();
         SettleMotion();
@@ -147,6 +151,7 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
         active = false;
         owner = null;
         SettleMotion();
+        wheelScroller.Stop();
         CancelBackdrop();
         CancelEpisodePosition();
         scrollRestore?.Dispose();
@@ -161,6 +166,7 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
         Unloaded -= OnUnloaded;
         SizeChanged -= OnSizeChanged;
         Hero.SizeChanged -= OnHeroSizeChanged;
+        wheelScroller.Dispose();
         DetachScrollers();
         episodeRail.Dispose();
         peopleRail?.Dispose();
@@ -192,6 +198,7 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
     {
         DetachScrollers();
         SettleMotion();
+        wheelScroller.Stop();
         CancelBackdrop();
         CancelEpisodePosition();
         scrollRestore?.Dispose();

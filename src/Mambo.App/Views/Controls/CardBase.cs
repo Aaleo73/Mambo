@@ -107,6 +107,7 @@ public partial class CardBase : UserControl, IMotionParticipant
     protected void HandleHover(bool hover)
     {
         if (!IsLoaded || !Motion.IsActive(this)) { SettleMotion(); return; }
+        if (hover && !IsCardFocused() && ScrollHoverGuard.IsSuppressed) return;
         active = hover;
         VisualStateManager.GoToState(this, hover ? "Hover" : "Rest", true);
         OnVisualActiveChanged(hover, animate: true);

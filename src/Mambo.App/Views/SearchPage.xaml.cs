@@ -13,10 +13,12 @@ public sealed partial class SearchPage : UserControl, INavigablePage, IDisposabl
 {
     private CancellationTokenSource? restoration;
     private IDisposable? scrollRestore;
+    private readonly SmoothWheelScroller wheelScroller;
     public SearchPage(SearchViewModel viewModel)
     {
         ViewModel = viewModel;
         InitializeComponent();
+        wheelScroller = new SmoothWheelScroller(Scroller);
         Scroller.AddHandler(PointerWheelChangedEvent, new PointerEventHandler(OnUserScroll), true);
         // 首次搜索的占位：两组，每组一条标题条加四张横版卡。
         var block = XamlResources.Style(Application.Current.Resources, "SkeletonBlockStyle");
@@ -48,6 +50,7 @@ public sealed partial class SearchPage : UserControl, INavigablePage, IDisposabl
     {
         ArgumentNullException.ThrowIfNull(entry);
         CancelRestore();
+        wheelScroller.Stop();
         entry.VerticalOffset = Scroller.VerticalOffset;
         entry.ViewState = new SearchViewState(ViewModel.Groups.ToDictionary(group => group.LibraryId, group => group.Cards.Items.Count, StringComparer.Ordinal));
     }
@@ -56,6 +59,7 @@ public sealed partial class SearchPage : UserControl, INavigablePage, IDisposabl
     public void Dispose()
     {
         CancelRestore();
+        wheelScroller.Dispose();
         Scroller.RemoveHandler(PointerWheelChangedEvent, new PointerEventHandler(OnUserScroll));
         ViewModel.Dispose();
     }
@@ -108,7 +112,11 @@ public sealed partial class SearchPage : UserControl, INavigablePage, IDisposabl
         scrollRestore?.Dispose(); scrollRestore = null;
     }
 
-    private void OnUserScroll(object sender, PointerRoutedEventArgs args) => CancelRestore();
+    private void OnUserScroll(object sender, PointerRoutedEventArgs args)
+    {
+        ScrollHoverGuard.NotifyWheelScroll();
+        CancelRestore();
+    }
     private sealed record SearchViewState(Dictionary<string, int> LoadedCounts);
 
     private void OnRetryClick(object sender, RoutedEventArgs e) => _ = ViewModel.RefreshAsync();

@@ -40,6 +40,8 @@ public sealed partial class HeroBackdropPresenter : Grid, IDisposable
     private double verticalOffset;
     private double artWidth;
     private double artHeight;
+    private Vector2 appliedSize = new(-1, -1);
+    private float appliedOffset = float.NaN;
     private CompositionPropertySet? scrollSource;
     private ExpressionAnimation? scrollBinding;
 
@@ -354,7 +356,7 @@ public sealed partial class HeroBackdropPresenter : Grid, IDisposable
         root.StopAnimation("Offset.Y");
         scrollBinding?.Dispose();
         scrollBinding = null;
-        if (scrollSource is null) return;
+        if (scrollSource is null) { appliedOffset = float.NaN; return; }
         // ScrollViewer 的 Translation.Y 是滚动偏移的相反数；过滚动回弹时不让背景往下掉。
         scrollBinding = root.Compositor.CreateExpressionAnimation("Min(scroll.Translation.Y, 0)");
         scrollBinding.SetReferenceParameter("scroll", scrollSource);
@@ -365,9 +367,21 @@ public sealed partial class HeroBackdropPresenter : Grid, IDisposable
     {
         if (root is null) return;
         var size = new Vector2((float)artWidth, (float)artHeight);
-        if (scrollBinding is null) root.Offset = new Vector3(0, -(float)verticalOffset, 0);
-        root.Size = size;
-        lower!.Visual.Size = upper!.Visual.Size = scrim!.Size = size;
+        var offsetY = -(float)verticalOffset;
+        var needOffset = scrollBinding is null && offsetY != appliedOffset;
+        var needSize = size != appliedSize;
+        if (!needOffset && !needSize) return;
+        if (needOffset)
+        {
+            root.Offset = new Vector3(0, offsetY, 0);
+            appliedOffset = offsetY;
+        }
+        if (needSize)
+        {
+            root.Size = size;
+            lower!.Visual.Size = upper!.Visual.Size = scrim!.Size = size;
+            appliedSize = size;
+        }
     }
 
     private void ApplyContrast(bool value)

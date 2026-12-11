@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Mambo.App.Themes;
 using Mambo.Core.Contracts;
 using Microsoft.UI.Composition;
@@ -150,6 +151,7 @@ public sealed partial class RemoteImage : Grid, IMotionParticipant
         loading = cts;
         requestedPixelWidth = pixelWidth;
         var hadImage = brush.ImageSource is not null;
+        var startedAt = Stopwatch.GetTimestamp();
         try
         {
             var bitmap = await loader.LoadAsync(image, width, scale, Priority, token);
@@ -157,7 +159,9 @@ public sealed partial class RemoteImage : Grid, IMotionParticipant
             if (bitmap is not null)
             {
                 displayedPixelWidth = pixelWidth;
-                Show(bitmap, animate: !hadImage);
+                // 本地内存/磁盘快速命中的图直接清晰落位，避免滚动中大量卡片半透明淡入造成视觉拖影。
+                var elapsedMs = Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds;
+                Show(bitmap, animate: !hadImage && elapsedMs > 45);
             }
             else if (!hadImage) Settled?.Invoke(this, false);
         }

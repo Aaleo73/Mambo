@@ -97,6 +97,11 @@ internal static partial class UiLabSmoke
             await RunStage5AuditOnlyAsync(window, reportPath, token);
             return;
         }
+        if (Program.Arguments.Contains("--perf-probe-only", StringComparer.Ordinal))
+        {
+            await RunPerfProbeOnlyAsync(window, reportPath, token);
+            return;
+        }
         var shotRoot = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(reportPath))!, Path.GetFileNameWithoutExtension(reportPath));
         using var input = new UiInputProbe(window);
         ForegroundWatch? foreground = null;

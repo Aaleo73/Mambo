@@ -1,0 +1,45 @@
+using Mambo.App.Shell;
+using Mambo.App.Views;
+using Mambo.Core.Contracts;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Mambo.App.Debug;
+
+internal static partial class UiLabSmoke
+{
+    private static async Task RunPerfProbeOnlyAsync(MainWindow window, string reportPath, CancellationToken token)
+    {
+        var report = new UiLabReport { Stage = "PerfProbe" };
+        var services = window.Services;
+        var navigation = services.GetRequiredService<Navigator>();
+        var library = services.GetRequiredService<ILibraryService>();
+        try
+        {
+            await WaitAsync(() => window.Shell.IsLoaded && window.Shell.ActualWidth > 0, token);
+            using var libraries = library.ObserveLibraries(token);
+            await libraries.RefreshAsync(token);
+            await WaitAsync(() => libraries.IsInitialized && libraries.Current.Length > 0, token);
+            var movies = libraries.Current.First(item => item.Kind == LibraryKind.Movies);
+            navigation.Navigate(Route.Library(movies.Id));
+            await WaitAsync(() => window.Shell.PageHost.CurrentPage is LibraryPage page && page.ViewModel.Cards.IsInitialized, token);
+            var moviePage = (LibraryPage)window.Shell.PageHost.CurrentPage!;
+            report.Library = moviePage.ViewModel.Cards.Items.Count > 0;
+            report.Performance = await UiPerformanceProbe.RunAsync(moviePage, token);
+            report.Passed = report.Performance.Status == "Measured" && report.Performance.AllItemsLoaded;
+            report.Stage = "完成";
+        }
+        catch (Exception error)
+        {
+            report.FailureStage = report.Stage;
+            report.ErrorKind = error.GetType().Name;
+            report.HResult = $"0x{error.HResult:X8}";
+        }
+        finally
+        {
+            report.CompletedAtUtc = DateTimeOffset.UtcNow;
+            await SaveReportAsync(report, reportPath);
+            await window.CloseForSmokeAsync();
+            window.Close();
+        }
+    }
+}

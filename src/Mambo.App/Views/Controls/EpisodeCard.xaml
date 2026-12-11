@@ -40,7 +40,6 @@
                         </Grid.ColumnDefinitions>
                         <Border Grid.ColumnSpan="2" Height="3" CornerRadius="1.5" Background="#59000000"/>
                         <Border Grid.ColumnSpan="2" Height="3" CornerRadius="1.5" Background="#33FFFFFF"/>
-                        <Border Height="3" CornerRadius="1.5" themes:SoftShadow.Kind="Progress"/>
                         <Border Height="3" CornerRadius="1.5" Background="#F5FFFFFF"/>
                     </Grid>
                     <Border x:Name="Stroke" CornerRadius="{StaticResource LandscapeCornerRadius}" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeBrush}"/>

@@ -18,6 +18,7 @@ public sealed class ImageFetcher : IImageService, IDisposable, IAsyncDisposable
     private readonly TimeProvider clock;
     private readonly HttpClient client;
     private readonly string version;
+    private readonly int maxConcurrent;
     private readonly CancellationTokenSource shutdown = new();
     private readonly object gate = new();
     private readonly Dictionary<string, Flight> flights = new(StringComparer.Ordinal);
@@ -29,7 +30,7 @@ public sealed class ImageFetcher : IImageService, IDisposable, IAsyncDisposable
     public event Action<AccountSession>? AuthenticationExpired;
 
     public ImageFetcher(AccountContext accounts, ImageByteCache cache, Guid deviceId, TimeProvider? timeProvider = null,
-        HttpMessageHandler? handler = null, string version = "0.1.0")
+        HttpMessageHandler? handler = null, string version = "0.1.0", int maxConcurrent = 6)
     {
         ArgumentNullException.ThrowIfNull(accounts);
         ArgumentNullException.ThrowIfNull(cache);
@@ -37,6 +38,7 @@ public sealed class ImageFetcher : IImageService, IDisposable, IAsyncDisposable
         this.cache = cache;
         this.deviceId = deviceId;
         this.version = version;
+        this.maxConcurrent = Math.Max(1, maxConcurrent);
         clock = timeProvider ?? TimeProvider.System;
         client = new HttpClient(handler ?? EmbyApi.CreateHandler()) { Timeout = Timeout.InfiniteTimeSpan,
             DefaultRequestVersion = HttpVersion.Version20, DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower };
@@ -98,7 +100,7 @@ public sealed class ImageFetcher : IImageService, IDisposable, IAsyncDisposable
 
     private void Pump()
     {
-        while (running < 6 && queue.TryDequeue(out var ticket, out _))
+        while (running < maxConcurrent && queue.TryDequeue(out var ticket, out _))
         {
             var flight = ticket.Flight;
             if (flight.Running || flight.Completion.Task.IsCompleted || ticket.Version != flight.QueueVersion) continue;

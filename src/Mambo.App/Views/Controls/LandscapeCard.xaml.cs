@@ -19,6 +19,18 @@ public sealed partial class LandscapeCard : CardBase
         new PropertyMetadata(false, (d, _) => ((LandscapeCard)d).ApplySizing()));
 
     private static readonly Vector3 HiddenPlayScale = new(0.86f, 0.86f, 1f);
+    private static double cachedLandscapeWidth;
+    private static double cachedLandscapeHeight;
+
+    private static (double Width, double Height) BaseSize()
+    {
+        if (cachedLandscapeWidth <= 0)
+        {
+            cachedLandscapeWidth = (double)Application.Current.Resources["LandscapeWidth"];
+            cachedLandscapeHeight = (double)Application.Current.Resources["LandscapeHeight"];
+        }
+        return (cachedLandscapeWidth, cachedLandscapeHeight);
+    }
 
     public LandscapeCard()
     {
@@ -26,7 +38,7 @@ public sealed partial class LandscapeCard : CardBase
         TrackMotion(Layout);
         ApplySizing();
         SetPlayButtonVisual(visible: false, animate: false);
-        TrackReveal(Picture, Copy, Progress);
+        TrackReveal(Picture, Progress);
         Layout.AddHandler(PointerPressedEvent, new PointerEventHandler(OnPressed), true);
         Layout.AddHandler(PointerReleasedEvent, new PointerEventHandler(OnReleased), true);
         Layout.AddHandler(PointerCaptureLostEvent, new PointerEventHandler(OnReleased), true);
@@ -38,7 +50,8 @@ public sealed partial class LandscapeCard : CardBase
 
     private void ApplySizing()
     {
-        Width = IsAdaptive ? double.NaN : (double)Application.Current.Resources["LandscapeWidth"];
+        var (baseWidth, _) = BaseSize();
+        Width = IsAdaptive ? double.NaN : baseWidth;
         Picture.DecodeWidth = IsAdaptive ? 0 : Width;
         UpdateArtHeight(IsAdaptive ? double.NaN : Width);
         InvalidateMeasure();
@@ -55,8 +68,8 @@ public sealed partial class LandscapeCard : CardBase
     /// <summary>播放钮放在图片右下角（距右 10、距底 16），按图片高度直接定位。</summary>
     private void UpdateArtHeight(double width)
     {
-        var height = double.IsFinite(width) && width > 0 ? Math.Round(width * (9d / 16))
-            : (double)Application.Current.Resources["LandscapeHeight"];
+        var (_, baseHeight) = BaseSize();
+        var height = double.IsFinite(width) && width > 0 ? Math.Round(width * (9d / 16)) : baseHeight;
         if (ArtRow.Height.GridUnitType != GridUnitType.Pixel || ArtRow.Height.Value != height)
             ArtRow.Height = new GridLength(height);
         var margin = new Thickness(0, height - 16 - PlayButtonReveal.Height, 10, 0);
