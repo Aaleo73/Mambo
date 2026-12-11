@@ -352,7 +352,6 @@ public sealed partial class SidebarView : UserControl, IMotionParticipant, IDisp
 
         using var launchEase = compositor.CreateCubicBezierEasingFunction(new Vector2(0.22f, 1f), new Vector2(0.36f, 1f));
         using var pullEase = compositor.CreateCubicBezierEasingFunction(new Vector2(0.25f, 0.92f), new Vector2(0.32f, 1f));
-        using var settleEase = compositor.CreateCubicBezierEasingFunction(new Vector2(0.30f, 0f), new Vector2(0.20f, 1f));
 
         using var fillMove = compositor.CreateVector3KeyFrameAnimation();
         fillMove.Duration = fillDuration;
@@ -373,7 +372,7 @@ public sealed partial class SidebarView : UserControl, IMotionParticipant, IDisp
         }
         else
         {
-            // 纵向液滴微弹滑移：前端先探向目标把竖条拉长，尾端随后轻快收拢并微幅缓冲落位。
+            // 位移与缩放共用收尾曲线，两端只朝目标收拢，不越过静态选中条的边缘。
             var extraStretch = Math.Min(dist * 0.42, 18.0);
             var stretchedHeight = PillHeight + extraStretch;
             var stretchY = (float)(stretchedHeight / PillHeight);
@@ -391,20 +390,17 @@ public sealed partial class SidebarView : UserControl, IMotionParticipant, IDisp
                 midBottom = midTop + stretchedHeight;
             }
             var midY = (float)((midTop + midBottom - PillHeight) / 2.0);
-            var overshoot = (float)(dir * (dist > 48 ? 1.5 : 1.0));
 
             using var pillMove = compositor.CreateVector3KeyFrameAnimation();
             pillMove.Duration = pillDuration;
             pillMove.InsertKeyFrame(0.34f, new Vector3(pillX, midY, 0), launchEase);
-            pillMove.InsertKeyFrame(0.72f, new Vector3(pillX, (float)toPillY + overshoot, 0), pullEase);
-            pillMove.InsertKeyFrame(1f, targetPill, settleEase);
+            pillMove.InsertKeyFrame(1f, targetPill, pullEase);
             glidePillVisual.Properties.StartAnimation("Translation", pillMove);
 
             using var pillScale = compositor.CreateVector3KeyFrameAnimation();
             pillScale.Duration = pillDuration;
             pillScale.InsertKeyFrame(0.34f, new Vector3(stretchX, stretchY, 1f), launchEase);
-            pillScale.InsertKeyFrame(0.72f, new Vector3(1.05f, 0.90f, 1f), pullEase);
-            pillScale.InsertKeyFrame(1f, Vector3.One, settleEase);
+            pillScale.InsertKeyFrame(1f, Vector3.One, pullEase);
             glidePillVisual.StartAnimation("Scale", pillScale);
         }
 
