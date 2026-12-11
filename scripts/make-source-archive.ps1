@@ -1,8 +1,8 @@
-#Requires -Version 7.0
+﻿#Requires -Version 7.0
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string]$OutputDirectory,
-    [ValidatePattern('^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$')] [string]$Version = '0.1.9'
+    [ValidatePattern('^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$')] [string]$Version = '0.2.0'
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest

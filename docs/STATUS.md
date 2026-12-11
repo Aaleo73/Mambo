@@ -2,7 +2,7 @@
 
 当前进度和尚未完成的验收。开工前先看这里；完成一项后在这里更新，验证细节记在 `docs/decisions/` 对应的记录里。
 
-最新发布版本为 [v0.1.9](https://github.com/Aaleo73/Mambo/releases/tag/v0.1.9)，已于 2026-10-08 完成发布与线上资产核验，包含异常内封 ASS 自动兼容、详情页拖动与播放设置改进。代码已提交到 `main`，自动更新最新版接口已返回 v0.1.9。模块设计见 [ARCHITECTURE.md](ARCHITECTURE.md)，行为规格见 [SPEC.md](SPEC.md)。
+最新发布版本为 [v0.2.0](https://github.com/Aaleo73/Mambo/releases/tag/v0.2.0)（2026-12-11），包含整站前端视觉重构、大库性能与 165Hz 平滑滚动优化，以及 GPU 空间感页面转场。模块设计见 [ARCHITECTURE.md](ARCHITECTURE.md)，行为规格见 [SPEC.md](SPEC.md)。
 
 逐轮验收的原始记录（候选构建编号、截图、报告文件路径、各阶段任务清单）已从文档中移除。需要追溯时查看 `v0.1.7` 标签下的 `docs/PLAN.md`、`docs/decisions/` 和 `docs/handoff/`。
 
@@ -37,6 +37,8 @@
 
 | 项 | 完成 | 记录 |
 |---|---|---|
+| 阶段 6B：空间感页面转场、6 页热缓存与窗口缩放防抖（实现与自动验证） | 2026-12-11，`PageHost` 与 `BrowseTransitionCoordinator` 升级为纯 GPU 合成空间转场（列表 ↔ 详情景深缩放、同级双向轻移、详情间横移），页面热缓存扩至 6 页；`RemoteImage` 已有成图时调整窗口宽度防抖 110ms；修复 `ImageLoader.FetchStreamAsync` 跨套间流创建偶发死锁。Debug 与 Release Native AOT 均 0 错误、0 裁剪告警，799 项测试与 9 项 Native AOT 冒烟全部通过，用户已实机体验确认 | [发行说明 v0.2.0](releases/v0.2.0.md) |
+| 阶段 6A：大库性能、图片缓存与 165Hz 平滑滚轮优化（实现与自动验证） | 2026-12-11，完整保留窗口 `DesktopAcrylicController` 亚克力材质；`DecodedImageCache` 升级为 O(1) 双层 LRU（240 强引用 + 512 弱引用），`ImageLoader` 增加在途合并与 6 路并发解码门控，`ImageByteCache` 改为 8 路并发读与访问时间节流，`ImageFetcher` 并发提升至 12；`LibraryViewModel` 增量扫描筛选项，移除卡片进度条冗余离屏阴影；新增 `SmoothWheelScroller` 与 `ScrollHoverGuard`，本机 165Hz 实测 5,000 项滚动中位帧间隔 6.09ms，用户已实机体验确认 | [发行说明 v0.2.0](releases/v0.2.0.md) |
 | 阶段 5：去除白底胶囊块、设置/弹窗收尾与 AOT 全量回归（实现与自动验证） | 2026-12-11，将浅色分段滑块 `SegmentThumbBrush` 由纯白块改为无框中性轻雾底（设置页分段选择与播放页选集切换一并生效）；设置页改为固定页头并收轻分割线，弹窗/通知圆角收敛至 14，海报评分胶囊补齐高对比度系统色令牌；并在 Native AOT 实机冒烟中修复 5 处 CsWinRT `ResourceDictionary` 引用类型强转问题（收口至 `XamlResources`）。Debug 与 Release Native AOT 均 0 错误、0 裁剪告警，799 项单元测试及全部 10 项 Native AOT 专项（首页、播放、详情、浏览、筛选、设置、巡检、播放控件、画质、弹幕）100% 通过；真实窗口观感见上方验收 | [界面减重与动效补充](decisions/visual-lightening.md#阶段-5去除白底胶囊块设置弹窗收尾与-native-aot-全量验证) |
 | 阶段 4：首页、通用卡片与资料库/搜索页抛光（实现与自动验证） | 2026-12-11，统一首页 `HeroInfoPanel` 为 24px 左网格线单轴排版；`LandscapeCard` 快捷播放钮改为悬停/聚焦 GPU 轻现，与 `PosterCard` 一并补齐半透深底轨进度条；`PosterCard` 评分角标改为右上角轻透悬浮胶囊避开进度条；资料库筛选增加激活指示点、撤除分组硬横线、芯片默认边框以及「正在加载筛选项…」「正在筛选…」提示行，并将页头数量统一为 `xx 项`；搜索页改为固定页头补齐搜索词与分组计数并留足首行悬停空间。构建 0 错误，799 项单元测试及阶段 1/3/4 与资料库筛选专项回归全部通过，浅/深色截图已复核；真实窗口观感见上方验收 | [界面减重与动效补充](decisions/visual-lightening.md#阶段-4首页-hero通用卡片与资料库--搜索页抛光) |
 | 阶段 3：详情页杂志式重排与剧集卡精修（实现与自动验证） | 2026-12-10，将详情页 Hero 收拢为统一 24px 左网格线的单轴排版（底部贴齐 Logo、评分/元数据紧贴其下、单行集数与剩余时长、可展开/收起简介、44px 主白胶囊与无框轻透磨砂白玻璃「↺ 从头播放」并列）；剧集卡片撤除 -6px 溢出灰底板改为剧照内轮廓环 + 标题圆点，补齐带底轨进度条并改为悬停/聚焦 GPU 轻现快捷播放钮；季切换改为无框文字页签 + 底部细短线，同步重构公共横轨 `RailScroller` 为物理阻尼惯性拖动（消除松手倒吸乱跳）。构建 0 错误，799 项单元测试及详情页/首页专项全部通过，浅/深色剧集与电影截图已复核；真实窗口观感见上方验收 | [界面减重与动效补充](decisions/visual-lightening.md#阶段-3详情页杂志式左对齐重排剧集卡片与分段季栏) |
