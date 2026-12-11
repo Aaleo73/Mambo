@@ -1,12 +1,14 @@
 #Requires -Version 7.0
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][string]$AppDirectory,
-    [ValidateRange(1, 20)][int]$Runs = 3
+    [string]$AppDirectory,
+    [ValidateRange(1, 20)][int]$Runs = 3,
+    [switch]$Aot
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'resolve-app-dir.ps1')
 $startupRepository = [IO.Path]::GetFullPath((Split-Path $PSScriptRoot -Parent))
 $startupRunRoot = Join-Path $startupRepository ('artifacts/startup-validation/' + [Guid]::NewGuid().ToString('N'))
 $startupOldFake = $env:MAMBO_FAKE
@@ -101,10 +103,9 @@ function Read-StartupReport([string]$Path, $Record) {
 
 try {
     if (-not $IsWindows) { throw '启动验收需要 Windows。' }
-    $AppDirectory = Assert-StartupRepositoryPath $AppDirectory
+    $AppDirectory = Resolve-MamboAppDirectory -AppDirectory $AppDirectory -Aot:$Aot
     $startupExecutable = Assert-StartupRepositoryPath (Join-Path $AppDirectory 'Mambo.exe')
     $startupRunRoot = Assert-StartupRepositoryPath $startupRunRoot
-    if (-not (Test-Path -LiteralPath $startupExecutable -PathType Leaf)) { throw '启动验收找不到指定目录的 Mambo.exe。' }
     if (Test-Path -LiteralPath $startupRunRoot) { throw '启动验收轮次目录已存在。' }
     [IO.Directory]::CreateDirectory($startupRunRoot) | Out-Null
     $env:MAMBO_FAKE = $null

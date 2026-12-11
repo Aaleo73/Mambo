@@ -1,21 +1,19 @@
 #Requires -Version 7.0
 [CmdletBinding()]
-param([string]$AppDirectory, [switch]$NoBuild, [switch]$Screenshot)
+param([string]$AppDirectory, [switch]$NoBuild, [switch]$Screenshot, [switch]$Aot)
 
 # 弹幕渲染诊断：独立进程、假数据服务，不读取账号也不联网。
 # -Screenshot 只保存本轮诊断窗口自身的内容（PrintWindow），放在 artifacts/ 下供人工查看。
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'resolve-app-dir.ps1')
 $repository = [IO.Path]::GetFullPath((Split-Path $PSScriptRoot -Parent))
-if (-not $AppDirectory) {
-    if (-not $NoBuild) {
-        & dotnet build (Join-Path $repository 'src/Mambo.App/Mambo.App.csproj') -p:Platform=x64 --no-restore -p:NuGetAudit=false
-        if ($LASTEXITCODE -ne 0) { throw '弹幕诊断构建失败。' }
-    }
-    $AppDirectory = Join-Path $repository 'src/Mambo.App/bin/x64/Debug/net10.0-windows10.0.26100.0/win-x64'
+if (-not $AppDirectory -and -not $Aot -and -not $NoBuild) {
+    & dotnet build (Join-Path $repository 'src/Mambo.App/Mambo.App.csproj') -p:Platform=x64 --no-restore -p:NuGetAudit=false
+    if ($LASTEXITCODE -ne 0) { throw '弹幕诊断构建失败。' }
 }
-$executable = [IO.Path]::GetFullPath((Join-Path $AppDirectory 'Mambo.exe'))
-if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) { throw '诊断程序尚未构建或发布。' }
+$AppDirectory = Resolve-MamboAppDirectory -AppDirectory $AppDirectory -Aot:$Aot
+$executable = Join-Path $AppDirectory 'Mambo.exe'
 $runId = [Guid]::NewGuid().ToString('N')
 $root = Join-Path $repository ('artifacts/bullet-chat/' + $runId)
 $null = [IO.Directory]::CreateDirectory($root)

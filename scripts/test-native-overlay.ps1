@@ -1,22 +1,20 @@
 #Requires -Version 7.0
 [CmdletBinding()]
-param([string]$SamplePath, [string]$AppDirectory, [switch]$NoBuild, [switch]$Screenshot)
+param([string]$SamplePath, [string]$AppDirectory, [switch]$NoBuild, [switch]$Screenshot, [switch]$Aot)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'resolve-app-dir.ps1')
 $overlayRepository = [IO.Path]::GetFullPath((Split-Path $PSScriptRoot -Parent))
 if (-not $SamplePath) { $SamplePath = Join-Path $overlayRepository 'artifacts/samples/jellyfin-4k-hevc-hdr10.mp4' }
 $overlaySample = [IO.Path]::GetFullPath($SamplePath)
 if (-not (Test-Path -LiteralPath $overlaySample -PathType Leaf)) { throw '本地测试样片不存在。' }
-if (-not $AppDirectory) {
-    if (-not $NoBuild) {
-        & dotnet build (Join-Path $overlayRepository 'src/Mambo.App/Mambo.App.csproj') -p:Platform=x64 --no-restore -p:NuGetAudit=false
-        if ($LASTEXITCODE -ne 0) { throw '正式播放界面诊断构建失败。' }
-    }
-    $AppDirectory = Join-Path $overlayRepository 'src/Mambo.App/bin/x64/Debug/net10.0-windows10.0.26100.0/win-x64'
+if (-not $AppDirectory -and -not $Aot -and -not $NoBuild) {
+    & dotnet build (Join-Path $overlayRepository 'src/Mambo.App/Mambo.App.csproj') -p:Platform=x64 --no-restore -p:NuGetAudit=false
+    if ($LASTEXITCODE -ne 0) { throw '正式播放界面诊断构建失败。' }
 }
-$overlayExecutable = [IO.Path]::GetFullPath((Join-Path $AppDirectory 'Mambo.exe'))
-if (-not (Test-Path -LiteralPath $overlayExecutable -PathType Leaf)) { throw '诊断程序尚未构建或发布。' }
+$AppDirectory = Resolve-MamboAppDirectory -AppDirectory $AppDirectory -Aot:$Aot
+$overlayExecutable = Join-Path $AppDirectory 'Mambo.exe'
 $overlayRunId = [Guid]::NewGuid().ToString('N')
 $overlayRoot = Join-Path $overlayRepository ('artifacts/native-overlay-validation/' + $overlayRunId)
 $null = [IO.Directory]::CreateDirectory($overlayRoot)

@@ -6,6 +6,8 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+env:
+  MAMBO_LIBMPV_CACHE: ${{ github.workspace }}/.cache/libmpv
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -20,6 +22,12 @@ jobs:
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           global-json-file: global.json
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.nuget/packages
+            ${{ env.MAMBO_LIBMPV_CACHE }}
+          key: ${{ runner.os }}-x64-${{ hashFiles('global.json', '**/packages.lock.json', 'third_party/libmpv/libmpv.lock.json') }}
       - name: 获取并校验 libmpv
         shell: pwsh
         run: ./scripts/fetch-libmpv.ps1
@@ -32,3 +40,63 @@ jobs:
         run: dotnet build -p:Platform=x64 --no-restore
       - name: 测试
         run: dotnet test --no-build --no-restore
+      - name: 编译无桌面诊断工具
+        shell: pwsh
+        run: |
+          foreach ($name in 'Mambo.CompositionProbe', 'Mambo.ExternalSmoke') {
+            $project = "scripts/diagnostics/$name/$name.csproj"
+            dotnet restore $project -p:Platform=x64 --locked-mode
+            if ($LASTEXITCODE -ne 0) { throw "诊断工具依赖还原失败：$name" }
+            dotnet build $project -c Debug -p:Platform=x64 --no-restore
+            if ($LASTEXITCODE -ne 0) { throw "诊断工具编译失败：$name" }
+          }
+      - name: 验证用户字幕保护
+        shell: pwsh
+        run: ./scripts/test-release-user-data.ps1
+
+  aot-publish:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          global-json-file: global.json
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.nuget/packages
+            ${{ env.MAMBO_LIBMPV_CACHE }}
+          key: ${{ runner.os }}-x64-${{ hashFiles('global.json', '**/packages.lock.json', 'third_party/libmpv/libmpv.lock.json') }}
+      - name: 获取并校验 libmpv
+        shell: pwsh
+        run: ./scripts/fetch-libmpv.ps1
+      - name: 发布并核验 Native AOT 产物
+        shell: pwsh
+        run: |
+          $vsInstaller = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer'
+          if (-not (Get-Command vswhere.exe -ErrorAction SilentlyContinue) -and
+              (Test-Path -LiteralPath (Join-Path $vsInstaller 'vswhere.exe') -PathType Leaf)) {
+            $env:PATH = "$vsInstaller;$env:PATH"
+          }
+          $publishArgs = @('--no-restore', '-c', 'Release', '-r', 'win-x64', '--self-contained', 'true',
+            '-p:Platform=x64', '-p:PublishAot=true', '-p:TrimmerSingleWarn=false',
+            '-p:WarningsAsErrors=IL2026%3BIL2057%3BIL2070%3BIL2072%3BIL2075%3BIL2091%3BIL3050%3BIL3051%3BIL3053')
+          $app = 'src/Mambo.App/Mambo.App.csproj'
+          $updater = 'src/Mambo.Updater/Mambo.Updater.csproj'
+          dotnet restore $app -p:Platform=x64 --locked-mode
+          if ($LASTEXITCODE -ne 0) { throw '主程序锁定依赖还原失败。' }
+          dotnet publish $app @publishArgs -p:WindowsAppSDKSelfContained=true -o artifacts/aot/app
+          if ($LASTEXITCODE -ne 0) { throw '主程序 AOT 发布失败。' }
+          dotnet restore $updater -p:Platform=x64 --locked-mode
+          if ($LASTEXITCODE -ne 0) { throw '更新程序锁定依赖还原失败。' }
+          dotnet publish $updater @publishArgs -o artifacts/aot/updater
+          if ($LASTEXITCODE -ne 0) { throw '更新程序 AOT 发布失败。' }
+          foreach ($file in 'app/Mambo.exe', 'updater/Mambo.Updater.exe', 'app/Mambo.pri', 'app/App.xbf',
+              'app/mpv/libmpv-2.dll', 'app/Microsoft.UI.Xaml.dll', 'app/Microsoft.WindowsAppRuntime.dll') {
+            if (-not (Test-Path -LiteralPath (Join-Path 'artifacts/aot' $file) -PathType Leaf)) {
+              throw "缺少 AOT 发布文件：$file"
+            }
+          }

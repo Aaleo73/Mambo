@@ -6,17 +6,19 @@ param(
     [switch]$MissingLibrary,
     [switch]$NoAudio,
     [switch]$RequireStableResources,
-    [ValidateRange(1,100)][int]$Cycles = 20
+    [ValidateRange(1,100)][int]$Cycles = 20,
+    [string]$AppDirectory
 )
 $ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'resolve-app-dir.ps1')
 $repoRoot = Split-Path $PSScriptRoot -Parent
 if (-not $SamplePath) { $SamplePath = Join-Path $repoRoot 'artifacts/samples/jellyfin-4k-hevc-hdr10.mp4' }
 $SamplePath = [IO.Path]::GetFullPath($SamplePath)
 if (-not (Test-Path -LiteralPath $SamplePath -PathType Leaf)) { throw '本地测试样片不存在，请先运行 fetch-video-sample.ps1。' }
-$outputRoot = if ($Aot) { Join-Path $repoRoot 'publish/aot' } else { Join-Path $repoRoot 'src/Mambo.App/bin/x64/Debug/net10.0-windows10.0.26100.0/win-x64' }
+$outputRoot = Resolve-MamboAppDirectory -AppDirectory $AppDirectory -Aot:$Aot
 $executable = Join-Path $outputRoot 'Mambo.exe'
-if (-not (Test-Path -LiteralPath $executable)) { throw '程序尚未构建或发布。' }
-$kind = if ($Aot) { 'aot' } else { 'debug' }
+$kind = if ($AppDirectory) { 'release' } elseif ($Aot) { 'aot' } else { 'debug' }
 if ($MissingLibrary) { $kind += '-missing-library' }
 if ($NoAudio) { $kind += '-no-audio' }
 $reportPath = Join-Path $repoRoot "artifacts/p0-$kind-smoke.json"

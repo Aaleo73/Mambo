@@ -2,13 +2,14 @@ name: 发布
 on:
   push:
     tags: ['v*']
-permissions:
-  contents: write
+permissions: {}
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  release:
+  build:
+    permissions:
+      contents: read
     runs-on: windows-2025
     timeout-minutes: 90
     steps:
@@ -51,13 +52,65 @@ jobs:
           INCLUDE_BINARIES: ${{ steps.readiness.outputs.binary }}
           UPDATE_REPOSITORY: ${{ github.repository }}
         run: ./scripts/prepare-github-release.ps1 -Version $env:RELEASE_VERSION -UpdateRepository $env:UPDATE_REPOSITORY -IncludeBinaries:($env:INCLUDE_BINARIES -eq 'true')
-      - name: 发布 GitHub Release
+      - name: 暂存发布文件与说明
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release
+          path: |
+            artifacts/github-release/
+            artifacts/github-release-notes.md
+          if-no-files-found: error
+          compression-level: 0
+      - name: 加密调试符号（如已配置证书变量）
+        if: steps.readiness.outputs.binary == 'true' && vars.MAMBO_SYMBOLS_CERT_PEM != ''
+        shell: pwsh
+        env:
+          SYMBOLS_CERT: ${{ vars.MAMBO_SYMBOLS_CERT_PEM }}
+        run: |
+          $cert = Join-Path $env:RUNNER_TEMP 'symbols-cert.pem'
+          $zip = Join-Path $env:RUNNER_TEMP 'symbols.zip'
+          Set-Content -LiteralPath $cert -Value $env:SYMBOLS_CERT -Encoding ascii
+          [IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path artifacts/github-symbols).Path, $zip)
+          openssl cms -encrypt -binary -stream -aes-256-cbc -outform DER -in $zip -out artifacts/symbols.zip.cms $cert
+          if ($LASTEXITCODE -ne 0) { throw '符号归档加密失败。' }
+      - name: 留存调试符号（仅保留为工作流制品，不进入公开 Release）
+        if: steps.readiness.outputs.binary == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: symbols
+          path: ${{ vars.MAMBO_SYMBOLS_CERT_PEM != '' && 'artifacts/symbols.zip.cms' || 'artifacts/github-symbols/' }}
+          retention-days: 90
+          if-no-files-found: error
+  publish:
+    needs: build
+    permissions:
+      contents: write
+    runs-on: windows-2025
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release
+          path: artifacts
+      - name: 校验并发布 GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          $files = @(Get-ChildItem -LiteralPath artifacts/github-release -File | ForEach-Object FullName)
+          $stage = (Resolve-Path artifacts/github-release).Path
+          $manifest = Join-Path $stage 'SHA256SUMS.txt'
+          $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+          $files = @(foreach ($line in (Get-Content -LiteralPath $manifest -ErrorAction Stop)) {
+            if ($line -notmatch '^([0-9a-fA-F]{64})  ([a-zA-Z0-9][a-zA-Z0-9._-]*\.(?:exe|zip|json))$') { throw '校验清单存在无效条目。' }
+            $hash, $name = $Matches[1], $Matches[2]
+            if (-not $seen.Add($name)) { throw "校验清单重复列出 $name。" }
+            $path = Join-Path $stage $name
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "发布文件缺失：$name" }
+            if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $hash) { throw "发布文件哈希不匹配：$name" }
+            $path
+          })
+          if ($files.Count -eq 0) { throw '发布校验清单为空。' }
+          $files += $manifest
           gh release create $env:RELEASE_TAG @files --verify-tag --title "Mambo $env:RELEASE_TAG" --notes-file artifacts/github-release-notes.md
           if ($LASTEXITCODE -ne 0) { throw '发布失败。' }

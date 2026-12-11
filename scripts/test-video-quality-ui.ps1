@@ -3,21 +3,20 @@
 param(
     [string]$AppDirectory,
     [switch]$NoBuild,
-    [ValidateRange(30, 600)][int]$TimeoutSeconds = 180
+    [ValidateRange(30, 600)][int]$TimeoutSeconds = 180,
+    [switch]$Aot
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'resolve-app-dir.ps1')
 $qualityRepository = [IO.Path]::GetFullPath((Split-Path $PSScriptRoot -Parent))
-if (-not $AppDirectory) {
-    if (-not $NoBuild) {
-        & dotnet build (Join-Path $qualityRepository 'src/Mambo.App/Mambo.App.csproj') -p:Platform=x64 --no-restore -p:NuGetAudit=false
-        if ($LASTEXITCODE -ne 0) { throw '画质界面诊断构建失败。' }
-    }
-    $AppDirectory = Join-Path $qualityRepository 'src/Mambo.App/bin/x64/Debug/net10.0-windows10.0.26100.0/win-x64'
+if (-not $AppDirectory -and -not $Aot -and -not $NoBuild) {
+    & dotnet build (Join-Path $qualityRepository 'src/Mambo.App/Mambo.App.csproj') -p:Platform=x64 --no-restore -p:NuGetAudit=false
+    if ($LASTEXITCODE -ne 0) { throw '画质界面诊断构建失败。' }
 }
-$qualityExecutable = [IO.Path]::GetFullPath((Join-Path $AppDirectory 'Mambo.exe'))
-if (-not (Test-Path -LiteralPath $qualityExecutable -PathType Leaf)) { throw '诊断程序尚未构建或发布。' }
+$AppDirectory = Resolve-MamboAppDirectory -AppDirectory $AppDirectory -Aot:$Aot
+$qualityExecutable = Join-Path $AppDirectory 'Mambo.exe'
 $qualityRunId = [Guid]::NewGuid().ToString('N')
 $qualityRoot = Join-Path $qualityRepository ('artifacts/video-quality-ui/' + $qualityRunId)
 $null = [IO.Directory]::CreateDirectory($qualityRoot)

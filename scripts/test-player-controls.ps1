@@ -9,14 +9,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'resolve-app-dir.ps1')
 $controlsRepository = [IO.Path]::GetFullPath((Split-Path $PSScriptRoot -Parent))
-if (-not $AppDirectory) {
-    $AppDirectory = if ($Aot) { Join-Path $controlsRepository 'publish/aot' } else {
-        Join-Path $controlsRepository 'src/Mambo.App/bin/x64/Debug/net10.0-windows10.0.26100.0/win-x64'
-    }
-}
-$controlsExecutable = [IO.Path]::GetFullPath((Join-Path $AppDirectory 'Mambo.exe'))
-if (-not (Test-Path -LiteralPath $controlsExecutable -PathType Leaf)) { throw '请先构建或发布播放控件诊断程序。' }
+$AppDirectory = Resolve-MamboAppDirectory -AppDirectory $AppDirectory -Aot:$Aot
+$controlsExecutable = Join-Path $AppDirectory 'Mambo.exe'
 $controlsRunRoot = Join-Path $controlsRepository ('artifacts/player-controls/' + [Guid]::NewGuid().ToString('N'))
 $null = [IO.Directory]::CreateDirectory($controlsRunRoot)
 $controlsReportPath = Join-Path $controlsRunRoot 'report.json'

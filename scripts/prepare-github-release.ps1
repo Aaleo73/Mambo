@@ -1,13 +1,24 @@
-﻿#Requires -Version 7.0
+#Requires -Version 7.0
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [ValidatePattern('^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$')] [string]$Version,
     [ValidatePattern('^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$')] [string]$UpdateRepository = 'Aaleo73/Mambo',
+    [string]$IsccPath = $env:MAMBO_ISCC_PATH,
+    [switch]$SkipVersionCheck,
     [switch]$IncludeBinaries
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $repoRoot = [IO.Path]::GetFullPath((Split-Path $PSScriptRoot -Parent))
+$versionNotes = Join-Path $repoRoot "docs/releases/v$Version.md"
+if (-not $SkipVersionCheck) {
+    $props = [xml](Get-Content -LiteralPath (Join-Path $repoRoot 'Directory.Build.props') -Raw)
+    $projectVersion = $props.SelectSingleNode('/Project/PropertyGroup/Version')
+    if (-not $projectVersion -or $projectVersion.InnerText -cne $Version) { throw '发布版本与 Directory.Build.props 不一致。' }
+    $installer = Get-Content -LiteralPath (Join-Path $repoRoot 'installer/Mambo.iss') -Raw
+    if ($installer -notmatch '(?m)^\s*#define\s+MyAppVersion\s+"([^"]+)"' -or $Matches[1] -cne $Version) { throw '发布版本与安装器默认版本不一致。' }
+    if (-not (Test-Path -LiteralPath $versionNotes -PathType Leaf)) { throw "缺少 v$Version 的发布说明。" }
+}
 $readiness = Get-Content -LiteralPath (Join-Path $repoRoot 'LICENSES/release-readiness.json') -Raw | ConvertFrom-Json
 if ($IncludeBinaries -and ($readiness.schemaVersion -ne 1 -or $readiness.binaryDistributionApproved -ne $true)) {
     throw '完整原生对应源码尚未通过审查，不能公开发布二进制。详见 LICENSES/release-readiness.json。'
@@ -24,7 +35,13 @@ Push-Location $repoRoot
 try {
     if (@(& git status --porcelain).Count -ne 0) { throw '发布必须使用已提交且干净的源码。' }
     if ($IncludeBinaries) {
-        $package = & (Join-Path $PSScriptRoot 'publish.ps1') -Version $Version -Installer -UpdateRepository $UpdateRepository
+        $symbolOutput = Join-Path $repoRoot 'artifacts/github-symbols'
+        if (Test-Path -LiteralPath $symbolOutput) { throw '符号暂存目录已存在，请先归档旧目录。' }
+        . (Join-Path $PSScriptRoot 'resolve-iscc.ps1')
+        $IsccPath = Resolve-MamboIsccPath $IsccPath
+        & (Join-Path $PSScriptRoot 'test-release-user-data.ps1') -IsccPath $IsccPath | Out-Host
+        $package = & (Join-Path $PSScriptRoot 'publish.ps1') -Version $Version -Installer -IsccPath $IsccPath -UpdateRepository $UpdateRepository
+        Copy-Item -LiteralPath $package.SymbolsDirectory -Destination $symbolOutput -Recurse
         foreach ($file in @($package.PortableZip, $package.SourceZip, $package.Installer) + @($package.NativeSourceBundles.path) + @($package.UpdateAssets)) {
             Copy-Item -LiteralPath $file -Destination $output
         }
@@ -39,7 +56,6 @@ $checksums = @(Get-ChildItem -LiteralPath $output -File | Sort-Object Name | For
     (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $_.Name
 })
 $checksums | Set-Content -LiteralPath (Join-Path $output 'SHA256SUMS.txt') -Encoding utf8NoBOM
-$versionNotes = Join-Path $repoRoot "docs/releases/v$Version.md"
 if (Test-Path -LiteralPath $versionNotes -PathType Leaf) {
     $notes = (Get-Content -LiteralPath $versionNotes -Raw).Trim() + "`n`n" + $notes
 }

@@ -1,13 +1,36 @@
 #Requires -Version 7.0
 [CmdletBinding()]
-param([switch]$Aot, [string]$AppDirectory, [string]$ReportPath, [ValidateRange(1, 5)][int]$MaxAttempts = 3)
+param(
+    [switch]$Aot,
+    [string]$AppDirectory,
+    [string]$ReportPath,
+    [ValidateRange(1, 5)][int]$MaxAttempts = 3,
+    [ValidateSet('All', 'InputCaret', 'LibraryFilters')][string]$Focus = 'All',
+    [switch]$NoBuild
+)
 $ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'resolve-app-dir.ps1')
 $repoRoot = Split-Path $PSScriptRoot -Parent
-$outputRoot = if ($Aot) { Join-Path $repoRoot 'publish/aot' } else { Join-Path $repoRoot 'src/Mambo.App/bin/x64/Debug/net10.0-windows10.0.26100.0/win-x64' }
-if ($AppDirectory) { $outputRoot = [IO.Path]::GetFullPath($AppDirectory) }
-$kind = if ($Aot) { 'aot' } else { 'debug' }
-if ($AppDirectory) { $kind = 'release' }
-$effectiveReportPath = if ($ReportPath) { [IO.Path]::GetFullPath($ReportPath) } else { Join-Path $repoRoot "artifacts/ui-$kind.json" }
+if ($Focus -ne 'All' -and -not $AppDirectory -and -not $Aot -and -not $NoBuild) {
+    & dotnet build (Join-Path $repoRoot 'src/Mambo.App/Mambo.App.csproj') -p:Platform=x64 --no-restore
+    if ($LASTEXITCODE -ne 0) { throw '界面诊断构建失败。' }
+}
+$outputRoot = Resolve-MamboAppDirectory -AppDirectory $AppDirectory -Aot:$Aot
+$kind = if ($AppDirectory) { 'release' } elseif ($Aot) { 'aot' } else { 'debug' }
+$launch = @{ ArgumentList = @('--ui-smoke'); WorkingDirectory = $repoRoot; PassThru = $true }
+$timeout = 330000
+$effectiveReportPath = Join-Path $repoRoot "artifacts/ui-$kind.json"
+if ($Focus -ne 'All') {
+    $probe = if ($Focus -eq 'InputCaret') { 'input-caret' } else { 'library-filters' }
+    $launch.ArgumentList += "--$probe-only"
+    $launch.WorkingDirectory = Join-Path $repoRoot "artifacts/$probe/$([Guid]::NewGuid().ToString('N'))"
+    $null = [IO.Directory]::CreateDirectory($launch.WorkingDirectory)
+    $effectiveReportPath = Join-Path $launch.WorkingDirectory 'report.json'
+    $timeout = if ($Focus -eq 'InputCaret') { 200000 } else { 90000 }
+    if ($Focus -eq 'LibraryFilters') { $launch.WindowStyle = 'Hidden' }
+}
+if ($ReportPath) { $effectiveReportPath = [IO.Path]::GetFullPath($ReportPath) }
 $oldReport = $env:MAMBO_UI_LAB_REPORT
 $oldDelay = $env:MAMBO_FAKE_DELAY_MS
 $oldFailure = $env:MAMBO_FAKE_FAILURE_RATE
@@ -83,14 +106,19 @@ try {
     for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
         $stamp = if (Test-Path -LiteralPath $effectiveReportPath) { (Get-Item -LiteralPath $effectiveReportPath).LastWriteTimeUtc } else { [DateTime]::MinValue }
         if ($process) { $process.Dispose() }
-        $process = Start-Process -FilePath (Join-Path $outputRoot 'Mambo.exe') -ArgumentList '--ui-smoke' -WorkingDirectory $repoRoot -PassThru
+        $process = Start-Process -FilePath (Join-Path $outputRoot 'Mambo.exe') @launch
         # Retain this launch's process handle; cleanup never looks up or terminates another process by name.
         $null = $process.Handle
         # 应用内看门狗是 300 秒，之后还要走一遍关窗确认；这里多留 30 秒。
-        if (-not $process.WaitForExit(330000)) { throw '界面验证超时。' }
+        if (-not $process.WaitForExit($timeout)) { throw '界面验证超时。' }
         if ($process.ExitCode -ne 0) { throw "界面验证退出码 $($process.ExitCode)。" }
         if (-not (Test-Path -LiteralPath $effectiveReportPath) -or (Get-Item -LiteralPath $effectiveReportPath).LastWriteTimeUtc -le $stamp) { throw '界面验证没有写出新报告。' }
         $report = Get-Content -LiteralPath $effectiveReportPath -Raw | ConvertFrom-Json
+        if ($Focus -ne 'All') {
+            if (-not $report.Passed) { throw "专项检查未通过（$($report.Stage)，$($report.FailureKind)）。报告：$effectiveReportPath" }
+            Write-Host "专项检查通过，共 $(@($report.Checks.PSObject.Properties).Count) 项。报告：$effectiveReportPath"
+            return
+        }
         if ($report.Passed) { break }
         $interruption = Get-UiInterruption $report
         if (-not $interruption) { break }

@@ -1,4 +1,4 @@
-﻿#Requires -Version 7.0
+#Requires -Version 7.0
 [CmdletBinding()]
 param(
     [ValidatePattern('^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$')]
@@ -54,6 +54,7 @@ try {
 # 调试符号留在本次构建目录，避免每次应用更新传输上百 MB 的 PDB。
 $symbolRoot = Join-Path $outputRoot 'symbols'
 New-Item -ItemType Directory -Path $symbolRoot -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $updaterOutput 'Mambo.Updater.pdb') -Destination $symbolRoot
 foreach ($symbol in (Get-ChildItem -LiteralPath $appRoot -Filter '*.pdb' -File)) {
     $symbolSource = [IO.Path]::GetFullPath($symbol.FullName)
     $symbolTarget = [IO.Path]::GetFullPath((Join-Path $symbolRoot $symbol.Name))
@@ -125,28 +126,8 @@ $zipPath = Join-Path $outputRoot "Mambo-$Version-win-x64-portable.zip"
 $sourceArchive = & (Join-Path $PSScriptRoot 'make-source-archive.ps1') -OutputDirectory $outputRoot -Version $Version
 $installerPath = $null
 if ($Installer) {
-    if (-not $IsccPath) {
-        $compiler = Get-Command ISCC.exe -ErrorAction SilentlyContinue
-        if ($compiler) { $IsccPath = $compiler.Source }
-        else {
-            $compilerCandidates = @((Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'), (Join-Path $env:LOCALAPPDATA 'Programs/Inno Setup 6/ISCC.exe'))
-            # Inno Setup 6.7.3 installed by winget records its per-user directory in HKCU.
-            foreach ($registryPath in @(
-                'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1',
-                'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1',
-                'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1'
-            )) {
-                $installation = Get-ItemProperty -LiteralPath $registryPath -Name InstallLocation -ErrorAction SilentlyContinue
-                if ($installation -and $installation.InstallLocation) {
-                    $compilerCandidates += Join-Path $installation.InstallLocation 'ISCC.exe'
-                }
-            }
-            foreach ($candidate in ($compilerCandidates | Select-Object -Unique)) {
-                if (Test-Path -LiteralPath $candidate -PathType Leaf) { $IsccPath = $candidate; break }
-            }
-        }
-    }
-    if (-not $IsccPath -or -not (Test-Path -LiteralPath $IsccPath -PathType Leaf)) { throw '未找到或当前进程无法读取 Inno Setup 编译器。便携包已生成；请核对安装目录和当前账户的读取权限，也可用 -IsccPath 指定已安装的 ISCC.exe。' }
+    . (Join-Path $PSScriptRoot 'resolve-iscc.ps1')
+    $IsccPath = Resolve-MamboIsccPath $IsccPath
     & $IsccPath '/Qp' "/DMyAppVersion=$Version" "/DPublishDir=$packageRoot" "/DInstallerOutputDir=$outputRoot" (Join-Path $repoRoot 'installer/Mambo.iss') | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'Inno Setup 编译失败；便携包仍可审阅。' }
     $installerPath = Join-Path $outputRoot "Mambo-$Version-win-x64-setup.exe"
@@ -155,6 +136,7 @@ if ($Installer) {
 [pscustomobject]@{
     Version = $Version
     PublishDirectory = $appRoot
+    SymbolsDirectory = $symbolRoot
     PortableZip = $zipPath
     PortableBytes = (Get-Item -LiteralPath $zipPath).Length
     PortableSha256 = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
