@@ -74,9 +74,8 @@ internal static partial class UiLabSmoke
             var delayed = host.CurrentPage.As<LibraryPage>();
             var delayedRead = fixture.LibraryRequests[^1].Query;
             await AwaitNextRenderingAsync(token);
-            MotionCheck(report, "MediaWaitKeepsPreviousCompletePage", host.IsWaitingForPresentation &&
-                ReferenceEquals(host.PresentedPage, first) && ReferenceEquals(host.CurrentPage, delayed) &&
-                first.ViewModel.Cards.Items[0].Id == movieData.Items[0].Id);
+            MotionCheck(report, "ColdLibraryPresentsWhileReadIsHeld", ReferenceEquals(host.PresentedPage, delayed) &&
+                !delayed.ViewModel.Cards.IsInitialized && delayed.FindName("Skeleton").As<FrameworkElement>().Visibility == Visibility.Visible);
             navigation.Navigate(Route.Recent);
             await host.PendingTransition.WaitAsync(token);
             var recent = host.CurrentPage;

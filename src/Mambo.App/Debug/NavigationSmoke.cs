@@ -259,7 +259,7 @@ internal static class NavigationSmoke
         navigation.Navigate(Route.Settings);
         var latest = host.CurrentPage;
         var latestEntry = navigation.Current;
-        Mark(report, "ThirdRequestBecomesLogicalTarget", latest is SettingsPage);
+        Mark(report, "ThirdSelectionStartsPresentationImmediately", latest is SettingsPage && ReferenceEquals(host.PresentedPage, latest));
         var eventsBefore = report.NavigationEvents;
         var pending = host.PendingTransition;
         navigation.Navigate(Route.Settings);

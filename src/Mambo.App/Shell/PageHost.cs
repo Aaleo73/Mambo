@@ -43,7 +43,6 @@ public sealed partial class PageHost : Grid, IDisposable, IMotionParticipant
     public FrameworkElement? CurrentPage => current?.Page;
     internal Task PendingTransition => pendingTransition;
     internal bool IsTransitioning => pair is not null || requested is { Finished: false };
-    internal bool IsWaitingForPresentation => requested is { Ready: false, Finished: false };
     internal int CachedPageCount => showingError ? 0 : pages.Count;
     internal int PresentedPageCount => pair is not null ? 2 : presented is not null ? 1 : 0;
     internal FrameworkElement? PresentedPage => pair?.Target.Page ?? presented?.Page;
@@ -136,8 +135,7 @@ public sealed partial class PageHost : Grid, IDisposable, IMotionParticipant
             requested = request;
             pendingTransition = request.Completion.Task;
             HideUnusedCandidates();
-            // A candidate can measure and restore its scroll offset, but never contributes a third
-            // visible layer: its composition opacity is zero until the existing pair has finished.
+            // 新目标加入交接前保持透明，同时最多显示两页。
             if (!IsPresented(candidate)) SetVisual(candidate.Page, 0, 0);
             candidate.Page.Visibility = Visibility.Visible;
             (candidate.Page as INavigablePage)?.OnNavigatedTo(args.To, args.Mode, created);
@@ -147,7 +145,9 @@ public sealed partial class PageHost : Grid, IDisposable, IMotionParticipant
             else
             {
                 Evict();
-                _ = PresentAsync(request);
+                var directSelection = args.Mode == NavigationMode.New &&
+                    args.To.Route.Kind is PageKind.Home or PageKind.Recent or PageKind.Library or PageKind.Settings;
+                _ = PresentAsync(request, directSelection);
             }
         }
         catch (Exception error)
@@ -164,24 +164,25 @@ public sealed partial class PageHost : Grid, IDisposable, IMotionParticipant
     private bool IsPresented(CachedPage page) => ReferenceEquals(presented, page) || pair?.Contains(page) == true;
     private bool IsCurrent(PresentationRequest request) => !disposed && !clearing && ReferenceEquals(requested, request) && request.Generation == generation;
 
-    private async Task PresentAsync(PresentationRequest request)
+    private async Task PresentAsync(PresentationRequest request, bool directSelection)
     {
         var token = request.Cancellation.Token;
         try
         {
-            if (request.Target.Page is ITransitionReadyPage ready) await ready.WaitForPresentationAsync(token);
-            token.ThrowIfCancellationRequested();
-            if (!IsCurrent(request)) return;
-            if (!IsPresented(request.Target) && request.Target.Page is not ITransitionReadyPage)
+            // 侧栏选择与目标页同一轮开始转场；首屏数据只决定目标页显示骨架还是卡片。
+            if (!directSelection)
             {
-                using var frame = new PresentationFrame(this, request.Target.Page, token);
-                request.Frame = frame;
-                await frame.Completion;
-                request.Frame = null;
+                if (request.Target.Page is ITransitionReadyPage ready) await ready.WaitForPresentationAsync(token);
+                else if (!IsPresented(request.Target))
+                {
+                    using var frame = new PresentationFrame(this, request.Target.Page, token);
+                    request.Frame = frame;
+                    await frame.Completion;
+                    request.Frame = null;
+                }
             }
             token.ThrowIfCancellationRequested();
             if (!IsCurrent(request)) return;
-            request.Ready = true;
             while (IsCurrent(request))
             {
                 if (!CanAnimate)
@@ -192,6 +193,11 @@ public sealed partial class PageHost : Grid, IDisposable, IMotionParticipant
                 if (pair is { } running)
                 {
                     if (running.Contains(request.Target)) RetargetPair(running, request.Target, request.Kind);
+                    else if (directSelection)
+                    {
+                        FinishPair(running);
+                        continue;
+                    }
                     await running.Completion.Task.WaitAsync(token);
                     continue;
                 }
@@ -295,31 +301,28 @@ public sealed partial class PageHost : Grid, IDisposable, IMotionParticipant
     private void OnPairCompleted(object sender, CompositionBatchCompletedEventArgs args)
     {
         if (pair is not { } finished || !ReferenceEquals(finished.Batch, sender)) return;
-        try
-        {
-            DetachBatch(finished);
-            var incoming = finished.Target;
-            var outgoing = finished.Other(incoming);
-            SetVisual(incoming.Page, 1, 0);
-            if (ReferenceEquals(outgoing, current))
-            {
-                // A reversal may still be restoring its target when the old batch ends.
-                // Keep that logical target laid out and active instead of cancelling its readiness.
-                SetVisual(outgoing.Page, 0, 0);
-            }
-            else Hide(outgoing);
-            presented = incoming;
-            pair = null;
-            finished.Completion.TrySetResult();
-            Evict();
-        }
+        try { FinishPair(finished); }
         catch (Exception error) { OnBackgroundFailure(error); }
+    }
+
+    private void FinishPair(PagePair finished)
+    {
+        DetachBatch(finished);
+        var incoming = finished.Target;
+        var outgoing = finished.Other(incoming);
+        SetVisual(incoming.Page, 1, 0);
+        // 后退目标可能仍在恢复位置；保留布局直到它就绪。
+        if (ReferenceEquals(outgoing, current)) SetVisual(outgoing.Page, 0, 0);
+        else Hide(outgoing);
+        presented = incoming;
+        pair = null;
+        finished.Completion.TrySetResult();
+        Evict();
     }
 
     private void CompleteRequest(PresentationRequest request)
     {
         if (!IsCurrent(request)) return;
-        request.Ready = true;
         request.Finished = true;
         Motion.SetEntranceSuppressed(request.Target.Page, false);
         request.Target.Input.SetEnabled(Motion.IsActive(this));
@@ -670,7 +673,6 @@ public sealed partial class PageHost : Grid, IDisposable, IMotionParticipant
         public CancellationTokenSource Cancellation { get; } = new();
         public TaskCompletionSource Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public PresentationFrame? Frame { get; set; }
-        public bool Ready { get; set; }
         public bool Finished { get; set; }
     }
 
