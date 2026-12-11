@@ -73,18 +73,24 @@ public sealed class MpvIpcClient : IAsyncDisposable
             try
             {
                 deadlineSource.Token.ThrowIfCancellationRequested();
+                lock (stateGate) ObjectDisposedException.ThrowIf(terminated, this);
                 writing = true;
                 await stream.WriteAsync(frame, deadlineSource.Token).ConfigureAwait(false);
                 await stream.FlushAsync(deadlineSource.Token).ConfigureAwait(false);
                 writing = false;
+            }
+            catch when (writing)
+            {
+                // 写入或刷新失败可能留下半帧，须在交出写锁前中止连接。
+                Terminate(failure: false);
+                await stream.DisposeAsync().ConfigureAwait(false);
+                throw;
             }
             finally { writeGate.Release(); }
             return await completion.Task.WaitAsync(deadlineSource.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (writing)
         {
-            // 无法确定取消的 Write 是否只写了一半；这条连接必须丢弃，不能让后续消息拼接到残帧。
-            Terminate(failure: false);
             if (cancellationToken.IsCancellationRequested) throw;
             throw new TimeoutException("外部播放器 IPC 写入超时。");
         }

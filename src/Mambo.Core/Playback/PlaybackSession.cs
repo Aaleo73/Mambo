@@ -77,7 +77,6 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
     public event Action<IPlayerEngine?>? EngineChanged;
     public event Func<Task>? Detaching;
     public Task Completion => actor;
-    internal string RequestedItemId => request.ItemId;
     internal void Start() => Post(() => { CaptureTrackSettings(); Initialize(); return Task.CompletedTask; });
 
     private async Task RunAsync()
@@ -165,7 +164,7 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
         var shutdownSeen = false;
         try
         {
-            await foreach (var message in owner.Events.ReadAllAsync().ConfigureAwait(false))
+            await foreach (var message in owner.Events.ReadAllAsync(lifetime.Token).ConfigureAwait(false))
             {
                 // 原生连播可先于 actor 消费完成；阻止旧 sub-add 完成后向新条目写入旧手选。
                 if (ReferenceEquals(owner, Engine) && message is EngineEvent.StartFile start)
@@ -650,20 +649,39 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
         lifetime.Cancel();
         try { await Task.WhenAll(preparationWork.ToArray()).ConfigureAwait(false); }
         catch (Exception exception) { log?.Invoke(SafeError(exception)); }
-        if (active is { } current) Stop(current);
-        foreach (var prepared in preparedEntries) Stop(prepared);
         Exception? finalError = null;
-        try { await lastStop.ConfigureAwait(false); }
-        catch (Exception exception) { finalError = exception; log?.Invoke(SafeError(exception)); }
-        try
+        void RecordFailure(Exception exception)
         {
-            if (Detaching is { } detach)
-                foreach (Func<Task> subscriber in detach.GetInvocationList()) await subscriber().ConfigureAwait(false);
-            if (engine is { } owner) { engine = null; await owner.DisposeAsync().ConfigureAwait(false); }
-            await Task.WhenAll(background.ToArray()).ConfigureAwait(false);
-            await reporter.DisposeAsync().ConfigureAwait(false);
+            finalError ??= exception;
+            log?.Invoke(SafeError(exception));
         }
-        catch (Exception exception) { finalError ??= exception; log?.Invoke(SafeError(exception)); }
+        void StopEntry(LoadedEntry entry)
+        {
+            try { Stop(entry); }
+            catch (Exception exception) { RecordFailure(exception); }
+        }
+        if (active is { } current) StopEntry(current);
+        foreach (var prepared in preparedEntries) StopEntry(prepared);
+        try { await lastStop.ConfigureAwait(false); }
+        catch (Exception exception) { RecordFailure(exception); }
+        if (Detaching is { } detach)
+        {
+            foreach (Func<Task> subscriber in detach.GetInvocationList())
+            {
+                try { await subscriber().ConfigureAwait(false); }
+                catch (Exception exception) { RecordFailure(exception); }
+            }
+        }
+        if (engine is { } owner)
+        {
+            engine = null;
+            try { await owner.DisposeAsync().ConfigureAwait(false); }
+            catch (Exception exception) { RecordFailure(exception); }
+        }
+        try { await Task.WhenAll(background.ToArray()).ConfigureAwait(false); }
+        catch (Exception exception) { RecordFailure(exception); }
+        try { await reporter.DisposeAsync().ConfigureAwait(false); }
+        catch (Exception exception) { RecordFailure(exception); }
         Update(snapshot with { Phase = PlayerPhase.Closed, IsBuffering = false, IsSeeking = false });
         scheduler.TryEnqueue(() => EngineChanged?.Invoke(null));
         ended(this, closeReason);

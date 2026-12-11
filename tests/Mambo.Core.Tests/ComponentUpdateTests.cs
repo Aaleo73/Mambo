@@ -51,6 +51,40 @@ public sealed class ComponentUpdateTests
         Assert.Equal(fixture.NewFiles["mpv/libmpv-2.dll"], File.ReadAllBytes(Path.Combine(fixture.App, "mpv", "libmpv-2.dll")));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ApplyUsesVerifiedManifestAfterStagingManifestChanges(bool changePayload)
+    {
+        using var fixture = new Fixture();
+        using var service = fixture.Service();
+        var prepared = await service.PrepareAsync((await service.CheckAsync(Token))!, cancellationToken: Token);
+        var path = Path.Combine(prepared.StagingDirectory, "update.json");
+        var digest = Fixture.Hash(File.ReadAllBytes(path));
+        var verified = UpdateFiles.ReadManifest(path, digest);
+        var replacement = Encoding.UTF8.GetBytes("bad app");
+        var app = fixture.Manifest.Components[0];
+        var changed = app.Files.Select(file => file.Path == "Mambo.exe" ? Fixture.FileRecord(file.Path, replacement) : file).ToArray();
+        fixture.SetManifest(fixture.Manifest with { Version = "0.4.0", Components = [app with { Files = changed }, fixture.Manifest.Components[1]] });
+        File.WriteAllBytes(path, fixture.Assets["Mambo-0.3.0-win-x64-update.json"]);
+        Assert.Throws<AppUpdateException>(() => UpdateFiles.ReadManifest(path, digest));
+
+        if (changePayload)
+        {
+            File.WriteAllBytes(Path.Combine(prepared.StagingDirectory, "payload", "Mambo.exe"), replacement);
+            await Assert.ThrowsAsync<AppUpdateException>(() => UpdateTransaction.ApplyAsync(fixture.App, prepared.StagingDirectory, verified, Token));
+            Assert.Equal("old app", File.ReadAllText(Path.Combine(fixture.App, "Mambo.exe")));
+            Assert.False(File.Exists(Path.Combine(fixture.App, "added.dll")));
+        }
+        else
+        {
+            await UpdateTransaction.ApplyAsync(fixture.App, prepared.StagingDirectory, verified, Token);
+            Assert.Equal("new app", File.ReadAllText(Path.Combine(fixture.App, "Mambo.exe")));
+            var installed = JsonSerializer.Deserialize(File.ReadAllBytes(Path.Combine(fixture.App, "release-manifest.json")), ComponentTestJsonContext.Default.TestInstalledRelease);
+            Assert.Equal("0.3.0", installed?.Version);
+        }
+    }
+
     [Fact]
     public async Task LockedReplacementRollsBackAlreadyReplacedFilesAndCanRetry()
     {
@@ -164,6 +198,7 @@ public sealed class ComponentUpdateTests
     [InlineData("file:stream")]
     [InlineData("unins000.exe")]
     [InlineData(".mambo-update/backup")]
+    [InlineData(".Mambo-Update-Cleanup-0123456789abcdef0123456789abcdef/journal.json")]
     [InlineData("Subtitles")]
     [InlineData("Subtitles/movie.srt")]
     [InlineData("sUbTiTlEs/item/nested.ass")]
@@ -224,6 +259,55 @@ public sealed class ComponentUpdateTests
         UpdateTransaction.Recover(fixture.App);
         Assert.False(Directory.Exists(transaction));
         Assert.Equal("old app", File.ReadAllText(Path.Combine(fixture.App, "Mambo.exe")));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void InterruptedCleanupLeavesOnlyDetachedJournalAndNeverReplaysIt(bool committed)
+    {
+        using var fixture = new Fixture();
+        var transaction = Directory.CreateDirectory(Path.Combine(fixture.App, UpdateFiles.TransactionDirectory)).FullName;
+        var appPath = Path.Combine(fixture.App, "Mambo.exe");
+        var backup = Directory.CreateDirectory(Path.Combine(transaction, "backup")).FullName;
+        File.Copy(appPath, Path.Combine(backup, "Mambo.exe"));
+        File.WriteAllText(appPath, "new app");
+        if (committed) File.WriteAllText(Path.Combine(transaction, "committed"), "1");
+        var journal = Path.Combine(transaction, "journal.json");
+        File.WriteAllText(journal, """{"existing":["Mambo.exe"],"added":[]}""");
+        File.SetAttributes(journal, FileAttributes.ReadOnly);
+        try
+        {
+            UpdateTransaction.Recover(fixture.App);
+            Assert.False(Directory.Exists(transaction));
+            var cleanup = Assert.Single(Directory.GetDirectories(fixture.App, ".mambo-update-cleanup-*"));
+            // Model interruption after losing the marker and backups but before deleting the journal.
+            File.Delete(Path.Combine(cleanup, "committed"));
+            var remainingBackup = Path.Combine(cleanup, "backup", "Mambo.exe");
+            if (File.Exists(remainingBackup)) File.Delete(remainingBackup);
+            File.SetAttributes(Path.Combine(cleanup, "journal.json"), FileAttributes.Normal);
+            UpdateTransaction.Recover(fixture.App);
+            Assert.False(Directory.Exists(cleanup));
+            Assert.Equal(committed ? "new app" : "old app", File.ReadAllText(appPath));
+        }
+        finally
+        {
+            foreach (var remaining in Directory.EnumerateFiles(fixture.App, "journal.json", SearchOption.AllDirectories))
+                File.SetAttributes(remaining, FileAttributes.Normal);
+        }
+    }
+
+    [Fact]
+    public async Task ApplyCleansDetachedTransactionBeforeUpdating()
+    {
+        using var fixture = new Fixture();
+        using var service = fixture.Service();
+        var prepared = await service.PrepareAsync((await service.CheckAsync(Token))!, cancellationToken: Token);
+        var cleanup = Directory.CreateDirectory(Path.Combine(fixture.App, ".mambo-update-cleanup-" + Guid.NewGuid().ToString("N"))).FullName;
+        File.WriteAllText(Path.Combine(cleanup, "journal.json"), "incomplete");
+        await UpdateTransaction.ApplyAsync(fixture.App, prepared.StagingDirectory, Token);
+        Assert.False(Directory.Exists(cleanup));
+        Assert.Equal("new app", File.ReadAllText(Path.Combine(fixture.App, "Mambo.exe")));
     }
 
     [Fact]

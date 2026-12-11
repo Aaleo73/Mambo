@@ -6,7 +6,7 @@ namespace Mambo.Player.LibMpv;
 internal static unsafe partial class LibMpvNative
 {
     internal const string Library = "libmpv-2";
-    [LibraryImport(Library)] internal static partial ulong mpv_client_api_version();
+    [LibraryImport(Library)] internal static partial uint mpv_client_api_version();
     [LibraryImport(Library)] internal static partial nint mpv_create();
     [LibraryImport(Library)] internal static partial int mpv_initialize(MpvHandle handle);
     [LibraryImport(Library)] internal static partial void mpv_terminate_destroy(nint handle);

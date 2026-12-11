@@ -442,6 +442,7 @@ public sealed class FakePlaybackSession : IPlaybackSession, IDisposable, IAsyncD
 
     public Task CloseAsync(PlaybackEndReason reason, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         Task cleanup;
         lock (gate)
         {

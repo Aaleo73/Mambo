@@ -14,10 +14,12 @@ public sealed record QueryKey(string Scope, string Kind, string Args = "")
 public sealed class QueryCache(IUiScheduler scheduler, QueryPersistence persistence, TimeProvider? timeProvider = null,
     Func<string, Dictionary<string, QuerySnapshot>, CancellationToken, Task>? write = null) : IDisposable, IAsyncDisposable
 {
+    private const int MaxIdleEntries = 64;
     private readonly object gate = new();
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
     private readonly Func<string, Dictionary<string, QuerySnapshot>, CancellationToken, Task> writer = write ?? persistence.SaveAsync;
     private readonly Dictionary<QueryKey, IEntry> entries = new();
+    private readonly LinkedList<QueryKey> idleEntries = new();
     private readonly Dictionary<string, ScopeState> scopes = new(StringComparer.Ordinal);
     private readonly HashSet<Task> writes = [];
     private bool disposed;
@@ -49,7 +51,8 @@ public sealed class QueryCache(IUiScheduler scheduler, QueryPersistence persiste
     public IQuery<T> Observe<T>(QueryKey key, AccountSession account, Func<CancellationToken, Task<T>> fetch,
         TimeSpan? staleAfter = null, bool updateFetcher = true, CancellationToken scopeToken = default)
     {
-        Entry<T> entry;
+        Entry<T>.Observation observation;
+        bool refresh;
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
@@ -57,11 +60,13 @@ public sealed class QueryCache(IUiScheduler scheduler, QueryPersistence persiste
             var scope = GetScope(key.Scope);
             if (scope.Clearing || ReferenceEquals(scope.ClearedAccount, account)) throw new OperationCanceledException(account.Token);
             scope.Account = account;
+            Entry<T> entry;
             if (!entries.TryGetValue(key, out var found) || !ReferenceEquals(found.Account, account))
             {
                 found?.Dispose();
                 entry = new Entry<T>(account, fetch, clock, staleAfter ?? TimeSpan.FromSeconds(60),
-                    (origin, generation, value) => SaveValue(key, origin, generation, value));
+                    (origin, generation, value) => SaveValue(key, origin, generation, value),
+                    origin => MarkIdle(key, origin));
                 var persistedOrigin = scope.PersistedKeys.Contains(key.LocalKey);
                 if (scope.Values.TryGetValue(key.LocalKey, out var snapshot) && entry.Seed(snapshot, persistedOrigin) && persistedOrigin) restoredSnapshotCount++;
                 entries[key] = entry;
@@ -71,8 +76,26 @@ public sealed class QueryCache(IUiScheduler scheduler, QueryPersistence persiste
                 entry = (Entry<T>)found;
                 if (updateFetcher) entry.SetFetcher(fetch);
             }
+            observation = entry.Subscribe(scheduler, scopeToken, out refresh);
+            idleEntries.Remove(key);
         }
-        return entry.Observe(scheduler, scopeToken);
+        observation.Activate(refresh);
+        return observation;
+    }
+
+    private void MarkIdle<T>(QueryKey key, Entry<T> origin)
+    {
+        lock (gate)
+        {
+            if (!entries.TryGetValue(key, out var current) || !ReferenceEquals(current, origin) || !origin.IsIdle) return;
+            if (idleEntries.Contains(key)) return;
+            idleEntries.AddLast(key);
+            if (idleEntries.Count <= MaxIdleEntries) return;
+            var oldest = idleEntries.First!.Value;
+            idleEntries.RemoveFirst();
+            entries.Remove(oldest, out var evicted);
+            evicted!.Dispose();
+        }
     }
 
     public async Task<T> FetchAsync<T>(QueryKey key, AccountSession account, Func<CancellationToken, Task<T>> fetch,
@@ -116,7 +139,11 @@ public sealed class QueryCache(IUiScheduler scheduler, QueryPersistence persiste
             if (clear)
             {
                 scope.ClearedAccount = scope.Account;
-                foreach (var key in entries.Keys.Where(key => key.Scope == name).ToArray()) entries.Remove(key);
+                foreach (var key in entries.Keys.Where(key => key.Scope == name).ToArray())
+                {
+                    entries.Remove(key);
+                    idleEntries.Remove(key);
+                }
                 foreach (var entry in affected) entry.Dispose();
             }
             else foreach (var entry in affected) entry.Reset();
@@ -249,7 +276,7 @@ public sealed class QueryCache(IUiScheduler scheduler, QueryPersistence persiste
         lock (gate)
         {
             if (disposed) return;
-            disposed = true; all = entries.Values.ToArray(); entries.Clear();
+            disposed = true; all = entries.Values.ToArray(); entries.Clear(); idleEntries.Clear();
             foreach (var scope in scopes.Values) { scope.Pending?.Cancel(); scope.Pending = null; }
         }
         foreach (var entry in all) entry.Dispose();
@@ -293,7 +320,7 @@ public sealed class QueryCache(IUiScheduler scheduler, QueryPersistence persiste
         void Reset();
     }
     private sealed class Entry<T>(AccountSession account, Func<CancellationToken, Task<T>> fetch, TimeProvider clock,
-        TimeSpan staleAfter, Action<Entry<T>, long, T> save) : IEntry
+        TimeSpan staleAfter, Action<Entry<T>, long, T> save, Action<Entry<T>> markIdle) : IEntry
     {
         private readonly object sync = new();
         private readonly List<Observation> observers = [];
@@ -306,6 +333,7 @@ public sealed class QueryCache(IUiScheduler scheduler, QueryPersistence persiste
         private long generation;
         private Func<CancellationToken, Task<T>> loader = fetch;
         public AccountSession Account => account;
+        public bool IsIdle { get { lock (sync) return !ended && observers.Count == 0; } }
         public ImmutableArray<MediaItem> PersistedHomeItems
         {
             get
@@ -325,20 +353,16 @@ public sealed class QueryCache(IUiScheduler scheduler, QueryPersistence persiste
             lock (sync) { value = typed; initialized = true; updated = snapshot.UpdatedAt; persistedOrigin = persisted; }
             return true;
         }
-        public IQuery<T> Observe(IUiScheduler scheduler, CancellationToken scope)
+        public Observation Subscribe(IUiScheduler scheduler, CancellationToken scope, out bool refresh)
         {
-            Observation query;
-            bool refresh;
             lock (sync)
             {
                 if (ended) throw new OperationCanceledException(accountToken);
-                query = new Observation(this, scheduler, scope, accountToken);
+                var query = new Observation(this, scheduler, scope, accountToken);
                 observers.Add(query);
                 refresh = !initialized || clock.GetUtcNow() - updated >= staleAfter;
+                return query;
             }
-            query.Activate();
-            if (refresh) _ = Start(query);
-            return query;
         }
         private static async Task Start(Observation query)
         { try { await query.RefreshAsync().ConfigureAwait(false); } catch (OperationCanceledException) { } catch (ObjectDisposedException) { } }
@@ -408,7 +432,14 @@ public sealed class QueryCache(IUiScheduler scheduler, QueryPersistence persiste
             foreach (var observer in all) observer.Notify();
         }
         private void Release(Observation query)
-        { lock (sync) { observers.Remove(query); if (observers.Count == 0) StopLocked(); } }
+        {
+            lock (sync)
+            {
+                if (!observers.Remove(query) || observers.Count != 0) return;
+                StopLocked();
+            }
+            markIdle(this);
+        }
         public void Invalidate()
         {
             Observation[] all;
@@ -443,7 +474,7 @@ public sealed class QueryCache(IUiScheduler scheduler, QueryPersistence persiste
             { Generation = generation; Cancellation = CancellationTokenSource.CreateLinkedTokenSource(account); Token = Cancellation.Token; Loader = loader; }
             public void Dispose() => Cancellation.Dispose();
         }
-        private sealed class Observation : IQuery<T>
+        public sealed class Observation : IQuery<T>
         {
             private readonly Entry<T> entry;
             private readonly IUiScheduler scheduler;
@@ -454,7 +485,11 @@ public sealed class QueryCache(IUiScheduler scheduler, QueryPersistence persiste
             private int notificationQueued;
             public Observation(Entry<T> entry, IUiScheduler scheduler, CancellationToken scope, CancellationToken account)
             { this.entry = entry; this.scheduler = scheduler; lifetime = CancellationTokenSource.CreateLinkedTokenSource(scope, account); token = lifetime.Token; }
-            public void Activate() => registration = token.Register(() => entry.Release(this));
+            public void Activate(bool refresh)
+            {
+                registration = token.Register(() => entry.Release(this));
+                if (refresh) _ = Start(this);
+            }
             public T? Current { get { lock (entry.sync) return entry.value; } }
             public bool IsInitialized { get { lock (entry.sync) return entry.initialized; } }
             public AppError? Error { get { lock (entry.sync) return entry.error; } }

@@ -6,11 +6,16 @@ namespace Mambo.Core.Updates;
 /// <summary>只改动发布清单中的应用文件。先备份并落盘日志，再替换；失败时恢复。</summary>
 public static class UpdateTransaction
 {
-    public static async Task VerifyAsync(string applicationDirectory, string stagingDirectory, CancellationToken token = default)
+    private const string CleanupPrefix = UpdateFiles.TransactionDirectory + "-cleanup-";
+
+    public static Task VerifyAsync(string applicationDirectory, string stagingDirectory, CancellationToken token = default) =>
+        VerifyAsync(applicationDirectory, stagingDirectory, UpdateFiles.ReadManifest(UpdateFiles.Resolve(stagingDirectory, "update.json")), token);
+
+    public static async Task VerifyAsync(string applicationDirectory, string stagingDirectory, ComponentUpdateManifest manifest, CancellationToken token = default)
     {
         UpdateFiles.EnsurePlainPath(applicationDirectory);
         UpdateFiles.EnsurePlainPath(stagingDirectory);
-        var manifest = UpdateFiles.ReadManifest(Path.Combine(stagingDirectory, "update.json"));
+        UpdateFiles.Validate(manifest);
         var payload = Path.Combine(stagingDirectory, "payload");
         foreach (var file in manifest.Components.SelectMany(static c => c.Files))
         {
@@ -21,19 +26,26 @@ public static class UpdateTransaction
         }
     }
 
-    public static async Task ApplyAsync(string applicationDirectory, string stagingDirectory, CancellationToken token = default)
+    public static Task ApplyAsync(string applicationDirectory, string stagingDirectory, CancellationToken token = default) =>
+        ApplyCoreAsync(applicationDirectory, stagingDirectory, null, token);
+
+    public static Task ApplyAsync(string applicationDirectory, string stagingDirectory, ComponentUpdateManifest manifest, CancellationToken token = default) =>
+        ApplyCoreAsync(applicationDirectory, stagingDirectory, manifest, token);
+
+    private static async Task ApplyCoreAsync(string applicationDirectory, string stagingDirectory, ComponentUpdateManifest? manifest, CancellationToken token)
     {
         var root = Path.GetFullPath(applicationDirectory);
         var transaction = Path.Combine(root, UpdateFiles.TransactionDirectory);
         UpdateFiles.EnsurePlainPath(transaction);
+        CleanDetachedTransactions(root);
         if (Directory.Exists(transaction)) throw new AppUpdateException("上次更新尚未恢复，请先恢复后重试。");
-        await VerifyAsync(root, stagingDirectory, token).ConfigureAwait(false);
-        var manifest = UpdateFiles.ReadManifest(Path.Combine(stagingDirectory, "update.json"));
+        manifest ??= UpdateFiles.ReadManifest(UpdateFiles.Resolve(stagingDirectory, "update.json"));
+        await VerifyAsync(root, stagingDirectory, manifest, token).ConfigureAwait(false);
         var files = manifest.Components.SelectMany(static c => c.Files).ToArray();
         var targetPaths = files.Select(static f => f.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var changes = new List<string>();
+        var changes = new List<UpdateFile>();
         foreach (var file in files)
-            if (!await UpdateFiles.MatchesAsync(UpdateFiles.Resolve(root, file.Path), file, token).ConfigureAwait(false)) changes.Add(file.Path);
+            if (!await UpdateFiles.MatchesAsync(UpdateFiles.Resolve(root, file.Path), file, token).ConfigureAwait(false)) changes.Add(file);
         // Obsolete shipped files are removed only when they still match the old release.
         // Custom files, the uninstaller and user-modified old files are preserved.
         var obsolete = new List<string>();
@@ -53,7 +65,7 @@ public static class UpdateTransaction
                     obsolete.Add(file.Path);
             }
         }
-        var touched = changes.Concat(obsolete).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var touched = changes.Select(static file => file.Path).Concat(obsolete).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var existing = touched.Where(path => File.Exists(UpdateFiles.Resolve(root, path))).ToArray();
         var added = touched.Except(existing, StringComparer.OrdinalIgnoreCase).ToArray();
         Directory.CreateDirectory(transaction);
@@ -66,22 +78,24 @@ public static class UpdateTransaction
                 Directory.CreateDirectory(Path.GetDirectoryName(backup)!);
                 File.Copy(UpdateFiles.Resolve(root, relative), backup);
             }
-            foreach (var relative in changes)
+            foreach (var file in changes)
             {
                 token.ThrowIfCancellationRequested();
-                var next = UpdateFiles.Resolve(Path.Combine(transaction, "next"), relative);
+                var next = UpdateFiles.Resolve(Path.Combine(transaction, "next"), file.Path);
                 Directory.CreateDirectory(Path.GetDirectoryName(next)!);
-                File.Copy(UpdateFiles.Resolve(Path.Combine(stagingDirectory, "payload"), relative), next);
+                File.Copy(UpdateFiles.Resolve(Path.Combine(stagingDirectory, "payload"), file.Path), next);
+                if (!await UpdateFiles.MatchesAsync(next, file, token).ConfigureAwait(false))
+                    throw new AppUpdateException("更新文件发生变化或不完整，请重新下载。");
             }
             // No application file is touched until every backup and replacement is ready.
             WriteDurable(Path.Combine(transaction, "journal.tmp"), JsonSerializer.SerializeToUtf8Bytes(new UpdateJournal(existing, added), ComponentJsonContext.Default.UpdateJournal));
             File.Move(Path.Combine(transaction, "journal.tmp"), Path.Combine(transaction, "journal.json"));
-            foreach (var relative in changes)
+            foreach (var file in changes)
             {
                 token.ThrowIfCancellationRequested();
-                var destination = UpdateFiles.Resolve(root, relative);
+                var destination = UpdateFiles.Resolve(root, file.Path);
                 Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-                File.Move(UpdateFiles.Resolve(Path.Combine(transaction, "next"), relative), destination, overwrite: true);
+                File.Move(UpdateFiles.Resolve(Path.Combine(transaction, "next"), file.Path), destination, overwrite: true);
             }
             foreach (var relative in obsolete) File.Delete(UpdateFiles.Resolve(root, relative));
             foreach (var file in files)
@@ -95,7 +109,8 @@ public static class UpdateTransaction
             throw;
         }
         // Cleanup failure must never roll back a committed update.
-        TryClean(transaction);
+        try { RetireTransaction(transaction); }
+        catch (Exception error) when (IsCleanupError(error)) { }
     }
 
     public static void Recover(string applicationDirectory)
@@ -103,6 +118,7 @@ public static class UpdateTransaction
         var root = Path.GetFullPath(applicationDirectory);
         var transaction = Path.Combine(root, UpdateFiles.TransactionDirectory);
         UpdateFiles.EnsurePlainPath(transaction);
+        CleanDetachedTransactions(root);
         if (!Directory.Exists(transaction)) return;
         var journalPath = Path.Combine(transaction, "journal.json");
         if (!File.Exists(Path.Combine(transaction, "committed")) && File.Exists(journalPath))
@@ -123,8 +139,30 @@ public static class UpdateTransaction
             }
             foreach (var relative in journal.Added) File.Delete(UpdateFiles.Resolve(root, relative));
         }
-        Clean(transaction);
+        RetireTransaction(transaction);
     }
+
+    private static void RetireTransaction(string transaction)
+    {
+        var detached = Path.Combine(Path.GetDirectoryName(transaction)!, CleanupPrefix + Guid.NewGuid().ToString("N"));
+        UpdateFiles.EnsurePlainPath(transaction);
+        UpdateFiles.EnsurePlainPath(detached);
+        Directory.Move(transaction, detached);
+        TryClean(detached);
+    }
+
+    private static void CleanDetachedTransactions(string root)
+    {
+        try
+        {
+            foreach (var directory in Directory.EnumerateDirectories(root, CleanupPrefix + "*"))
+                TryClean(directory);
+        }
+        catch (Exception error) when (IsCleanupError(error)) { }
+    }
+
+    private static bool IsCleanupError(Exception error) =>
+        error is IOException or UnauthorizedAccessException or AppUpdateException;
 
     private static bool FilesEqual(string first, string second)
     {
@@ -143,7 +181,7 @@ public static class UpdateTransaction
     internal static void TryClean(string directory)
     {
         try { Clean(directory); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or AppUpdateException) { }
+        catch (Exception error) when (IsCleanupError(error)) { }
     }
 
     private static void Clean(string directory)

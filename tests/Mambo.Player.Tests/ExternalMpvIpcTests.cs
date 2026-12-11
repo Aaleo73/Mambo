@@ -452,15 +452,20 @@ public sealed class ExternalMpvIpcTests
     }
 
     [Fact]
-    public async Task CancellationDuringPartialWriteDiscardsConnection()
+    public async Task CancellationDuringPartialWriteAbortsStreamAndRejectsQueuedWriter()
     {
         var stream = new InterruptedWriteStream();
         await using var client = new MpvIpcClient(stream);
         using var cancelled = new CancellationTokenSource();
         var request = client.RequestAsync([new MpvValue.Text("stop")], cancellationToken: cancelled.Token);
         await stream.WritingStarted.Task.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        var queued = client.RequestAsync([new MpvValue.Text("quit")], cancellationToken: TestContext.Current.CancellationToken);
+        Assert.False(queued.IsCompleted);
         cancelled.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
+        await Assert.ThrowsAsync<IOException>(() => queued);
+        Assert.True(stream.IsDisposed);
+        Assert.Equal("{", stream.WrittenPrefix);
         Assert.Single((await ReadRemainingAsync(client.Events)).OfType<EngineEvent.Shutdown>());
         await Assert.ThrowsAsync<ObjectDisposedException>(() => client.RequestAsync([new MpvValue.Text("stop")], cancellationToken: TestContext.Current.CancellationToken));
         Assert.Equal(1, stream.WriteCount);
@@ -479,6 +484,8 @@ public sealed class ExternalMpvIpcTests
     {
         public TaskCompletionSource WritingStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public int WriteCount { get; private set; }
+        public string WrittenPrefix { get; private set; } = "";
+        public bool IsDisposed { get; private set; }
         public override bool CanRead => true;
         public override bool CanWrite => true;
         public override bool CanSeek => false;
@@ -491,8 +498,14 @@ public sealed class ExternalMpvIpcTests
         public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
         {
             WriteCount++;
+            WrittenPrefix += Encoding.UTF8.GetString(buffer.Span[..1]);
             WritingStarted.TrySetResult();
             await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+        }
+        protected override void Dispose(bool disposing)
+        {
+            IsDisposed = true;
+            base.Dispose(disposing);
         }
         public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();

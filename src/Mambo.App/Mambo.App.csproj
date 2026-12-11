@@ -17,7 +17,6 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets/AppIcon.ico</ApplicationIcon>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <PublishAot Condition="'$(Configuration)' == 'Release'">true</PublishAot>
     <IsAotCompatible>true</IsAotCompatible>
     <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>

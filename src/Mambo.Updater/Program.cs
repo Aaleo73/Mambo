@@ -40,13 +40,12 @@ internal static partial class Program
             var lockPath = Path.Combine(applicationDirectory, UpdateFiles.LockFile);
             UpdateFiles.EnsurePlainPath(lockPath);
             updateLock = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            ComponentUpdateManifest? manifest = null;
             if (args[0] == "--apply")
             {
                 stage = "Verify";
-                var manifestPath = UpdateFiles.Resolve(staging, "update.json");
-                if (!UpdateFiles.IsHash(request.ManifestSha256) || !await UpdateFiles.MatchesAsync(manifestPath,
-                    new("update.json", new FileInfo(manifestPath).Length, request.ManifestSha256))) throw new AppUpdateException("更新清单校验失败。");
-                await UpdateTransaction.VerifyAsync(applicationDirectory, staging);
+                manifest = UpdateFiles.ReadManifest(UpdateFiles.Resolve(staging, "update.json"), request.ManifestSha256);
+                await UpdateTransaction.VerifyAsync(applicationDirectory, staging, manifest);
             }
             File.WriteAllText(UpdateFiles.Resolve(staging, "ready"), "ready");
             stage = "WaitForExit";
@@ -63,14 +62,15 @@ internal static partial class Program
             parentExited = true;
             parent?.Dispose();
             stage = "Apply";
-            if (args[0] == "--recover") UpdateTransaction.Recover(applicationDirectory);
-            else
-            {
-                await UpdateTransaction.ApplyAsync(applicationDirectory, staging);
-                UpdateRegistration(applicationDirectory, UpdateFiles.ReadManifest(Path.Combine(staging, "update.json")).Version);
-            }
-            File.WriteAllText(UpdateFiles.Resolve(staging, "result"), "success");
+            if (manifest is null) UpdateTransaction.Recover(applicationDirectory);
+            else await UpdateTransaction.ApplyAsync(applicationDirectory, staging, manifest);
             succeeded = true;
+            try
+            {
+                if (manifest is not null) UpdateRegistration(applicationDirectory, manifest.Version);
+                File.WriteAllText(UpdateFiles.Resolve(staging, "result"), "success");
+            }
+            catch (Exception) { }
         }
         catch (Exception error)
         {
@@ -90,7 +90,7 @@ internal static partial class Program
         }
         finally { updateLock?.Dispose(); }
 
-        if (parentExited && applicationDirectory is not null && !Directory.Exists(Path.Combine(applicationDirectory, UpdateFiles.TransactionDirectory)))
+        if (parentExited && applicationDirectory is not null && (succeeded || !Directory.Exists(Path.Combine(applicationDirectory, UpdateFiles.TransactionDirectory))))
         {
             try
             {

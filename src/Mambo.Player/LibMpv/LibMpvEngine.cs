@@ -12,6 +12,7 @@ public sealed class LibMpvEngine : IPlayerEngine, IVideoQualityEngine
     // 事件转发循环之外，画质失效通知也会从后台线程写入。
     private readonly Channel<EngineEvent> events = Channel.CreateUnbounded<EngineEvent>(
         new UnboundedChannelOptions { SingleReader = true });
+    private readonly CancellationTokenSource forwardingCts = new();
     private readonly Task forwarding;
     private readonly object disposeGate = new();
     private Task? disposeTask;
@@ -122,7 +123,7 @@ public sealed class LibMpvEngine : IPlayerEngine, IVideoQualityEngine
     {
         try
         {
-            await foreach (var nativeMessage in Core.Messages.ReadAllAsync().ConfigureAwait(false))
+            await foreach (var nativeMessage in Core.Messages.ReadAllAsync(forwardingCts.Token).ConfigureAwait(false))
             {
                 var message = await subtitleRecovery.TransformAsync(nativeMessage).ConfigureAwait(false);
                 if (message is MpvMessage.SwapChainChanged changed)
@@ -242,15 +243,28 @@ public sealed class LibMpvEngine : IPlayerEngine, IVideoQualityEngine
         try
         {
             try { await videoQuality.DisposeAsync().ConfigureAwait(false); }
-            finally { await Core.DisposeAsync().ConfigureAwait(false); }
+            finally { await DisposeCoreAndDrainAsync(Core, forwardingCts, forwarding).ConfigureAwait(false); }
         }
         finally
         {
-            await forwarding.ConfigureAwait(false);
+            forwardingCts.Dispose();
             await subtitleRecovery.DisposeAsync().ConfigureAwait(false);
             Volatile.Write(ref currentSwapChain, null);
             SwapChainChanged = null;
             VideoAspectChanged = null;
         }
+    }
+
+    internal static async Task DisposeCoreAndDrainAsync(IAsyncDisposable core,
+        CancellationTokenSource forwardingCts, Task forwarding)
+    {
+        try { await core.DisposeAsync().ConfigureAwait(false); }
+        catch
+        {
+            // 原生线程超时后可能永远无法关闭消息通道。
+            await forwardingCts.CancelAsync().ConfigureAwait(false);
+            throw;
+        }
+        finally { await forwarding.ConfigureAwait(false); }
     }
 }

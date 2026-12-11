@@ -13,6 +13,36 @@ namespace Mambo.Core.Tests;
 public sealed class QueryCacheTimingTests
 {
     [Fact]
+    public void IdleLimitEvictsLeastRecentlyUsedEntryAndRetainsActiveSubscriptions()
+    {
+        using var directory = new TimingDirectory();
+        using var account = Account();
+        var clock = new FakeTimeProvider();
+        using var cache = new QueryCache(new TimingScheduler(), new QueryPersistence(new AppPaths(directory.Root), clock), clock);
+        var calls = 0;
+        IQuery<int> Observe(string id) => cache.Observe(new QueryKey(account.Scope, "detail", id), account,
+            _ => Task.FromResult(++calls), scopeToken: TestContext.Current.CancellationToken);
+        int Read(string id)
+        {
+            using var query = Observe(id);
+            return query.Current;
+        }
+
+        using var active = Observe("active");
+        Assert.Equal(active.Current, Read("active"));
+        var first = Read("first");
+        var second = Read("second");
+        for (var i = 0; i < 62; i++) Read(i.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Equal(first, Read("first"));
+        Read("overflow");
+        Assert.Equal(first, Read("first"));
+        Assert.Equal(active.Current, Read("active"));
+        Assert.Equal(66, calls);
+        Assert.NotEqual(second, Read("second"));
+        Assert.Equal(67, calls);
+    }
+
+    [Fact]
     public async Task SwrRefreshStartsAtExactStaleBoundaryAndKeepsValueUntilSharedRefreshCompletes()
     {
         using var directory = new TimingDirectory();

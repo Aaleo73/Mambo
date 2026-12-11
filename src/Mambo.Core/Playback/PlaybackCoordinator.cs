@@ -69,7 +69,7 @@ public sealed class PlaybackCoordinator : IPlaybackService, IDisposable, IAsyncD
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
-            if (current is { } same && (same.RequestedItemId == request.ItemId || same.Snapshot.Entry?.ItemId == request.ItemId)) return same;
+            if (current is { } same && same.Snapshot.Entry?.ItemId == request.ItemId) return same;
             if (starting) throw Reject(ErrorCodes.PlaybackBusy, "正在打开播放，请稍候。");
             previous = Current;
             if (previous is not null && !request.ReplaceCurrent) throw Reject(ErrorCodes.ReplaceConfirmationRequired, "正在播放其他项目，请先确认切换播放。");

@@ -234,6 +234,20 @@ public sealed class FakePlaybackTests
     }
 
     [Fact]
+    public async Task AlreadyCancelledCloseKeepsPlaying()
+    {
+        using var harness = new Harness();
+        var session = await harness.Service.PreviewAsync(TestContext.Current.CancellationToken);
+        await harness.OpenAsync(session);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => session.CloseAsync(new CancellationToken(true)));
+        Assert.Same(session, harness.Service.Current);
+        Assert.Equal(PlayerPhase.Playing, session.Snapshot.Phase);
+        var position = session.Snapshot.PositionTicks;
+        harness.Clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.True(session.Snapshot.PositionTicks > position);
+    }
+
+    [Fact]
     public async Task EntryNavigationRequiresReplacementConfirmationAndClosesOldSession()
     {
         using var harness = new Harness();
@@ -242,6 +256,9 @@ public sealed class FakePlaybackTests
         await session.NextAsync(TestContext.Current.CancellationToken);
         await harness.OpenAsync(session);
         Assert.Equal(1, session.Snapshot.CurrentEntryIndex);
+        var original = await Assert.ThrowsAsync<AppException>(() => harness.Service.PlayAsync(
+            new PlayRequest("demo-episode-001-01-01"), TestContext.Current.CancellationToken));
+        Assert.Equal(ErrorCodes.ReplaceConfirmationRequired, original.Error.Code);
         await session.PreviousAsync(TestContext.Current.CancellationToken);
         await harness.OpenAsync(session);
         await session.SelectEntryAsync("demo-episode-001-01-08", TestContext.Current.CancellationToken);

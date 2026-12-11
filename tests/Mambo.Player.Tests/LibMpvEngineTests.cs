@@ -8,6 +8,37 @@ namespace Mambo.Player.Tests;
 public sealed class LibMpvEngineTests
 {
     [Fact]
+    public async Task NativeCloseTimeoutReleasesForwarderWithOpenMessageChannel()
+    {
+        var channel = System.Threading.Channels.Channel.CreateUnbounded<MpvMessage>();
+        using var lifetime = new CancellationTokenSource();
+        var forwarding = ReadEventsAsync();
+        Assert.False(forwarding.IsCompleted);
+        var core = new TimedOutCore();
+        var close = LibMpvEngine.DisposeCoreAndDrainAsync(core, lifetime, forwarding);
+        var error = await Assert.ThrowsAsync<TimeoutException>(() =>
+            close.WaitAsync(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken));
+        Assert.Same(core.Error, error);
+        Assert.True(forwarding.IsCompletedSuccessfully);
+        Assert.False(channel.Reader.Completion.IsCompleted);
+
+        async Task ReadEventsAsync()
+        {
+            try
+            {
+                await foreach (var _ in channel.Reader.ReadAllAsync(lifetime.Token)) { }
+            }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        }
+    }
+
+    private sealed class TimedOutCore : IAsyncDisposable
+    {
+        public TimeoutException Error { get; } = new("原生事件线程未退出。");
+        public ValueTask DisposeAsync() => ValueTask.FromException(Error);
+    }
+
+    [Fact]
     public async Task NativeTextSubtitlesExposeTracksDelayAndAllStylePropertiesWhilePaused()
     {
         RequireLibrary();

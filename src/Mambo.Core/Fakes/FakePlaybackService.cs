@@ -17,7 +17,6 @@ public sealed class FakePlaybackService : IPlaybackService, IDisposable, IAsyncD
     private readonly ISettingsService? settings;
     private readonly object gate = new();
     private FakePlaybackSession? current;
-    private string? requestedId;
     private bool isStarting;
     private bool disposed;
 
@@ -58,7 +57,9 @@ public sealed class FakePlaybackService : IPlaybackService, IDisposable, IAsyncD
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             if (current is { IsClosed: true }) current = null;
-            if (current is not null && (current.ItemId == request.ItemId || requestedId == request.ItemId))
+            if (current is not null && (current.ItemId == request.ItemId ||
+                catalog.Find(request.ItemId) is { Kind: MediaKind.Series or MediaKind.Season } container &&
+                SelectEpisode(container)?.Id == current.ItemId))
                 return current;
             if (isStarting)
                 throw Error(ErrorCodes.PlaybackBusy, "正在打开播放，请稍候。");
@@ -81,7 +82,6 @@ public sealed class FakePlaybackService : IPlaybackService, IDisposable, IAsyncD
                 created = new FakePlaybackSession([new PlaybackEntry(request.ItemId, "正在准备播放")], 0, request.StartTicks ?? 0, operation, options,
                     clock, scheduler, messenger, OnClosed, OnEntrySkipped, () => Resolve(request), settings);
                 current = created;
-                requestedId = request.ItemId;
                 isStarting = false;
             }
             scheduler.TryEnqueue(() =>
@@ -113,16 +113,8 @@ public sealed class FakePlaybackService : IPlaybackService, IDisposable, IAsyncD
             throw Error("demo.playback.position", "播放起点不能小于零。");
         var item = catalog.Find(request.ItemId) ?? throw Error(ErrorCodes.ItemNotFound, "未找到演示媒体。");
         if (item.Kind is MediaKind.Series or MediaKind.Season)
-        {
-            var episodes = catalog.AllItems.Where(candidate => candidate.Kind == MediaKind.Episode &&
-                (item.Kind == MediaKind.Series ? candidate.SeriesId == item.Id : candidate.SeasonId == item.Id))
-                .OrderBy(candidate => candidate.ParentIndexNumber).ThenBy(candidate => candidate.IndexNumber)
-                .ThenBy(candidate => candidate.SortName, StringComparer.Ordinal).ToArray();
-            item = episodes.FirstOrDefault(candidate => candidate.UserData.PlaybackPositionTicks >= TimeSpan.FromSeconds(30).Ticks)
-                ?? episodes.FirstOrDefault(candidate => !candidate.UserData.Played)
-                ?? episodes.FirstOrDefault()
+            item = SelectEpisode(item)
                 ?? throw Error(ErrorCodes.ItemNotPlayable, "这个演示节目没有可播放的剧集。");
-        }
         if (item.Kind is not (MediaKind.Movie or MediaKind.Episode or MediaKind.Video))
             throw Error(ErrorCodes.ItemNotPlayable, "这个项目暂时不能播放。");
         var plan = item.Kind == MediaKind.Episode && item.SeasonId is not null
@@ -135,6 +127,17 @@ public sealed class FakePlaybackService : IPlaybackService, IDisposable, IAsyncD
             if (plan[i].ItemId == item.Id) { index = i; break; }
         if (index < 0) { plan = [ToEntry(item)]; index = 0; }
         return (plan, index, request.StartTicks ?? item.UserData.PlaybackPositionTicks);
+    }
+
+    private MediaItem? SelectEpisode(MediaItem container)
+    {
+        var episodes = catalog.AllItems.Where(candidate => candidate.Kind == MediaKind.Episode &&
+            (container.Kind == MediaKind.Series ? candidate.SeriesId == container.Id : candidate.SeasonId == container.Id))
+            .OrderBy(candidate => candidate.ParentIndexNumber).ThenBy(candidate => candidate.IndexNumber)
+            .ThenBy(candidate => candidate.SortName, StringComparer.Ordinal).ToArray();
+        return episodes.FirstOrDefault(candidate => candidate.UserData.PlaybackPositionTicks >= TimeSpan.FromSeconds(30).Ticks)
+            ?? episodes.FirstOrDefault(candidate => !candidate.UserData.Played)
+            ?? episodes.FirstOrDefault();
     }
 
     private static PlaybackEntry ToEntry(MediaItem item) => new(item.Id,
@@ -156,7 +159,7 @@ public sealed class FakePlaybackService : IPlaybackService, IDisposable, IAsyncD
         lock (gate)
         {
             if (disposed) return;
-            if (ReferenceEquals(current, session)) { current = null; requestedId = null; }
+            if (ReferenceEquals(current, session)) current = null;
         }
         SessionEnded?.Invoke(this, new PlaybackSessionEventArgs(session, reason));
         Changed?.Invoke(this, EventArgs.Empty);

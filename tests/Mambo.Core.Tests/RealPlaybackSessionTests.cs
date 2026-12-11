@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading.Channels;
 using CommunityToolkit.Mvvm.Messaging;
@@ -582,6 +583,30 @@ public sealed partial class RealPlaybackSessionTests
     }
 
     [Fact]
+    public async Task FailingDetachStillReleasesEngineAndReporter()
+    {
+        await using var harness = new Harness();
+        var session = await harness.StartAsync();
+        await harness.ConfirmAsync(session);
+        var engine = harness.Engine;
+        var reporter = GetReporter(session);
+        var secondDetached = false;
+        session.Detaching += () => throw new InvalidOperationException("画面队列已关闭。");
+        session.Detaching += () => { secondDetached = true; return Task.CompletedTask; };
+
+        var token = TestContext.Current.CancellationToken;
+        await Assert.ThrowsAsync<AppException>(() => session.CloseAsync(token).WaitAsync(TimeSpan.FromSeconds(10), token));
+        Assert.True(secondDetached);
+        Assert.True(engine.Disposed);
+        Assert.Equal(PlayerPhase.Closed, session.Snapshot.Phase);
+        Assert.Single(harness.Reports, report => report.Kind == "Stopped");
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => reporter.CleanupAsync("closed", TimeSpan.FromSeconds(1)));
+    }
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "reporter")]
+    private static extern ref PlaybackReporter GetReporter(PlaybackSession session);
+
+    [Fact]
     public async Task ShutdownReportsStoppedOnceAndRetryStartsAtLastKnownPosition()
     {
         await using var harness = new Harness();
@@ -631,6 +656,28 @@ public sealed partial class RealPlaybackSessionTests
         await session.SetVolumeAsync(62, TestContext.Current.CancellationToken);
         Assert.DoesNotContain(harness.Engine.Loads, load => load.ItemId == "entry-1");
         Assert.Equal("entry-2", session.Snapshot.Entry?.ItemId);
+    }
+
+    [Fact]
+    public async Task CoordinatorUsesCurrentEpisodeAfterAutomaticAdvance()
+    {
+        await using var harness = new Harness(entryCount: 2);
+        var token = TestContext.Current.CancellationToken;
+        var session = await harness.StartAsync();
+        await harness.ConfirmAsync(session);
+        await UntilAsync(() => harness.Engine.Loads.Count == 2);
+        harness.Engine.Emit(new EngineEvent.EndFile(harness.Engine.Loads.First().Id, EngineEndReason.Eof, 0));
+        harness.Engine.Emit(new EngineEvent.StartFile(harness.Engine.Loads.Last().Id));
+        await UntilAsync(() => session.Snapshot.CurrentEntryIndex == 1);
+        await harness.ConfirmAsync(session);
+
+        Assert.Same(session, await harness.Coordinator.PlayAsync(new("entry-1"), token));
+        var error = await Assert.ThrowsAsync<AppException>(() => harness.Coordinator.PlayAsync(new("entry-0"), token));
+        Assert.Equal(ErrorCodes.ReplaceConfirmationRequired, error.Error.Code);
+        var replacement = await harness.Coordinator.PlayAsync(new("entry-0", ReplaceCurrent: true), token);
+        Assert.NotSame(session, replacement);
+        Assert.Equal("entry-0", replacement.Snapshot.Entry?.ItemId);
+        Assert.Equal(PlayerPhase.Closed, session.Snapshot.Phase);
     }
 
     [Fact]

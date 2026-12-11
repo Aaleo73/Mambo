@@ -76,10 +76,24 @@ public static class UpdateFiles
         File.Delete(lockPath);
     }
 
-    public static ComponentUpdateManifest ReadManifest(string path)
+    public static ComponentUpdateManifest ReadManifest(string path) => ReadManifestBytes(path, null);
+
+    public static ComponentUpdateManifest ReadManifest(string path, string expectedSha256)
     {
-        if (new FileInfo(path).Length > MaximumManifestBytes) throw Invalid();
-        var manifest = JsonSerializer.Deserialize(File.ReadAllBytes(path), ComponentJsonContext.Default.ComponentUpdateManifest);
+        if (!IsHash(expectedSha256)) throw Invalid();
+        return ReadManifestBytes(path, expectedSha256);
+    }
+
+    private static ComponentUpdateManifest ReadManifestBytes(string path, string? expectedSha256)
+    {
+        EnsurePlainPath(path);
+        using var stream = File.OpenRead(path);
+        if (stream.Length > MaximumManifestBytes) throw Invalid();
+        var bytes = new byte[(int)stream.Length];
+        stream.ReadExactly(bytes);
+        if (expectedSha256 is not null && !Convert.ToHexStringLower(SHA256.HashData(bytes)).Equals(expectedSha256, StringComparison.OrdinalIgnoreCase))
+            throw new AppUpdateException("更新清单校验失败。");
+        var manifest = JsonSerializer.Deserialize(bytes, ComponentJsonContext.Default.ComponentUpdateManifest);
         Validate(manifest);
         return manifest!;
     }
