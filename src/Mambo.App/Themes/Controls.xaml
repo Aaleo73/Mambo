@@ -214,6 +214,16 @@
         <Setter Property="FontSize" Value="{StaticResource BodySmallFontSize}"/>
         <Setter Property="VerticalContentAlignment" Value="Center"/>
     </Style>
+    <!-- 侧栏搜索框：常态无硬边轻雾底，融入亚克力侧栏；画刷在 SidebarView 的主题字典里定义 -->
+    <Style x:Key="SidebarSearchInputStyle" TargetType="TextBox" BasedOn="{StaticResource CaretTextBoxStyle}">
+        <Setter Property="MinHeight" Value="36"/>
+        <Setter Property="Height" Value="36"/>
+        <Setter Property="Padding" Value="34,7,10,7"/>
+        <Setter Property="CornerRadius" Value="{StaticResource ItemCornerRadius}"/>
+        <Setter Property="FontSize" Value="{StaticResource BodySmallFontSize}"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="BorderThickness" Value="1"/>
+    </Style>
     <Style x:Key="SoftPasswordStyle" TargetType="PasswordBox" BasedOn="{StaticResource CaretPasswordBoxStyle}">
         <Setter Property="MinHeight" Value="{StaticResource InputHeight}"/>
         <Setter Property="Padding" Value="{StaticResource TextControlThemePadding}"/>
@@ -323,21 +333,21 @@
         </Setter>
     </Style>
 
-    <!-- 侧栏导航项：40 高、圆角 8、常规字重；选中黑 12% 底加左侧 3×16 竖条（强调色现在是中性色） -->
+    <!-- 侧栏导航项：40 高、圆角 10、未选次要色、悬停转主要色、选中中等字重；滚动列表内悬停由 SidebarView 浮动柔滑底驱动，选中由共享液滴滑移层接管 -->
     <Style x:Key="NavItemStyle" TargetType="RadioButton">
         <Setter Property="Height" Value="{StaticResource NavItemHeight}"/>
         <Setter Property="MinWidth" Value="0"/>
         <Setter Property="HorizontalAlignment" Value="Stretch"/>
         <Setter Property="HorizontalContentAlignment" Value="Left"/>
-        <Setter Property="Padding" Value="12,0"/>
+        <Setter Property="Padding" Value="14,0,12,0"/>
         <Setter Property="Background" Value="Transparent"/>
-        <Setter Property="Foreground" Value="{ThemeResource TextPrimaryBrush}"/>
+        <Setter Property="Foreground" Value="{ThemeResource TextSecondaryBrush}"/>
         <Setter Property="FontFamily" Value="{StaticResource MiSansRegularFontFamily}"/>
         <Setter Property="FontWeight" Value="Normal"/>
         <Setter Property="FontSize" Value="{StaticResource BodyFontSize}"/>
         <Setter Property="CornerRadius" Value="{StaticResource ItemCornerRadius}"/>
         <Setter Property="UseSystemFocusVisuals" Value="True"/>
-        <Setter Property="themes:PressMotion.Scale" Value="0.98"/>
+        <Setter Property="themes:PressMotion.Scale" Value="0.985"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
@@ -346,10 +356,15 @@
                             <VisualStateGroup x:Name="CommonStates">
                                 <VisualState x:Name="Normal"/>
                                 <VisualState x:Name="PointerOver">
-                                    <VisualState.Setters><Setter Target="Hover.Background" Value="{ThemeResource NavHoverBrush}"/></VisualState.Setters>
+                                    <VisualState.Setters>
+                                        <Setter Target="Content.Foreground" Value="{ThemeResource TextPrimaryBrush}"/>
+                                    </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="Pressed">
-                                    <VisualState.Setters><Setter Target="Hover.Background" Value="{ThemeResource NavPressedBrush}"/></VisualState.Setters>
+                                    <VisualState.Setters>
+                                        <Setter Target="Hover.Background" Value="{ThemeResource NavPressedBrush}"/>
+                                        <Setter Target="Content.Foreground" Value="{ThemeResource TextPrimaryBrush}"/>
+                                    </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="Disabled">
                                     <VisualState.Setters><Setter Target="Root.Opacity" Value="0.45"/></VisualState.Setters>
@@ -358,8 +373,10 @@
                             <VisualStateGroup x:Name="CheckStates">
                                 <VisualState x:Name="Checked">
                                     <VisualState.Setters>
-                                        <!-- 选中底色和指示条的进退场由 CheckMotion 驱动 -->
                                         <Setter Target="Hover.Opacity" Value="0"/>
+                                        <Setter Target="CheckedTone.Foreground" Value="{ThemeResource TextPrimaryBrush}"/>
+                                        <Setter Target="CheckedTone.FontFamily" Value="{StaticResource MiSansMediumFontFamily}"/>
+                                        <Setter Target="CheckedTone.FontWeight" Value="Medium"/>
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="Unchecked"/>
@@ -370,13 +387,72 @@
                             <Border.BackgroundTransition><BrushTransition Duration="0:0:0.16"/></Border.BackgroundTransition>
                         </Border>
                         <Border x:Name="ActiveFill" Background="{ThemeResource NavActiveBrush}" CornerRadius="{TemplateBinding CornerRadius}"
-                                themes:CheckMotion.Mode="Fade"/>
-                        <!-- 选中条从中间向两头长出来，取消选中时缩回去 -->
-                        <Border x:Name="Pill" Width="3" Height="16" CornerRadius="1.5" HorizontalAlignment="Left"
-                                Background="{ThemeResource AccentBrush}" themes:CheckMotion.Mode="Grow"/>
-                        <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
-                                          Foreground="{TemplateBinding Foreground}" Margin="{TemplateBinding Padding}" VerticalAlignment="Center"
-                                          HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
+                                themes:CheckMotion.Mode="Managed"/>
+                        <!-- 选中条内缩 4px 贴在柔和高亮内侧，切换时由 SidebarView 跨项液滴滑移 -->
+                        <Border x:Name="Pill" Width="3" Height="16" Margin="4,0,0,0" CornerRadius="1.5" HorizontalAlignment="Left"
+                                Background="{ThemeResource AccentBrush}" themes:CheckMotion.Mode="Managed"/>
+                        <ContentControl x:Name="CheckedTone" IsTabStop="False" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center"
+                                        Foreground="{TemplateBinding Foreground}" FontFamily="{TemplateBinding FontFamily}" FontWeight="{TemplateBinding FontWeight}">
+                            <ContentPresenter x:Name="Content" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                                              Margin="{TemplateBinding Padding}" VerticalAlignment="Center"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
+                        </ContentControl>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <!-- 侧栏底部固定项（设置）：独立于上方滚动区，保留自身悬停渐显 -->
+    <Style x:Key="SettingsNavItemStyle" TargetType="RadioButton" BasedOn="{StaticResource NavItemStyle}">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RadioButton">
+                    <Grid x:Name="Root" Background="Transparent">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal"/>
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="Hover.Background" Value="{ThemeResource NavHoverBrush}"/>
+                                        <Setter Target="Content.Foreground" Value="{ThemeResource TextPrimaryBrush}"/>
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="Hover.Background" Value="{ThemeResource NavPressedBrush}"/>
+                                        <Setter Target="Content.Foreground" Value="{ThemeResource TextPrimaryBrush}"/>
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters><Setter Target="Root.Opacity" Value="0.45"/></VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                            <VisualStateGroup x:Name="CheckStates">
+                                <VisualState x:Name="Checked">
+                                    <VisualState.Setters>
+                                        <Setter Target="Hover.Opacity" Value="0"/>
+                                        <Setter Target="CheckedTone.Foreground" Value="{ThemeResource TextPrimaryBrush}"/>
+                                        <Setter Target="CheckedTone.FontFamily" Value="{StaticResource MiSansMediumFontFamily}"/>
+                                        <Setter Target="CheckedTone.FontWeight" Value="Medium"/>
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Unchecked"/>
+                                <VisualState x:Name="Indeterminate"/>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <Border x:Name="Hover" Background="Transparent" CornerRadius="{TemplateBinding CornerRadius}">
+                            <Border.BackgroundTransition><BrushTransition Duration="0:0:0.16"/></Border.BackgroundTransition>
+                        </Border>
+                        <Border x:Name="ActiveFill" Background="{ThemeResource NavActiveBrush}" CornerRadius="{TemplateBinding CornerRadius}"
+                                themes:CheckMotion.Mode="Managed"/>
+                        <Border x:Name="Pill" Width="3" Height="16" Margin="4,0,0,0" CornerRadius="1.5" HorizontalAlignment="Left"
+                                Background="{ThemeResource AccentBrush}" themes:CheckMotion.Mode="Managed"/>
+                        <ContentControl x:Name="CheckedTone" IsTabStop="False" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center"
+                                        Foreground="{TemplateBinding Foreground}" FontFamily="{TemplateBinding FontFamily}" FontWeight="{TemplateBinding FontWeight}">
+                            <ContentPresenter x:Name="Content" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                                              Margin="{TemplateBinding Padding}" VerticalAlignment="Center"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
+                        </ContentControl>
                     </Grid>
                 </ControlTemplate>
             </Setter.Value>
@@ -1039,6 +1115,50 @@
                         <Border x:Name="Surface" Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}">
                             <Border.BackgroundTransition><BrushTransition Duration="0:0:0.16"/></Border.BackgroundTransition>
                             <themes:LineIcon Glyph="{StaticResource IconPlay}" Filled="True" Width="16" Height="16"
+                                             Foreground="{TemplateBinding Foreground}" HorizontalAlignment="Center"/>
+                        </Border>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- 最近播放卡片右上角的 28px 移除按钮：常态隐藏，悬停轻透浮现，指针移入转轻红提示 -->
+    <Style x:Key="CardRemoveButtonStyle" TargetType="Button">
+        <Setter Property="Width" Value="28"/>
+        <Setter Property="Height" Value="28"/>
+        <Setter Property="MinWidth" Value="0"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="Background" Value="{ThemeResource CardRemoveBackgroundBrush}"/>
+        <Setter Property="BorderBrush" Value="{ThemeResource CardRemoveBorderBrush}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="Foreground" Value="{ThemeResource CardRemoveForegroundBrush}"/>
+        <Setter Property="UseSystemFocusVisuals" Value="True"/>
+        <Setter Property="CornerRadius" Value="14"/>
+        <Setter Property="themes:PressMotion.Scale" Value="0.9"/>
+        <Setter Property="themes:PressMotion.HoverScale" Value="1.06"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid x:Name="Root" Background="Transparent">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal"/>
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters><Setter Target="Surface.Background" Value="{ThemeResource CardRemoveHoverBrush}"/></VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters><Setter Target="Surface.Background" Value="{ThemeResource CardRemovePressedBrush}"/></VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters><Setter Target="Root.Opacity" Value="0.45"/></VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <Border x:Name="Surface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}">
+                            <Border.BackgroundTransition><BrushTransition Duration="0:0:0.16"/></Border.BackgroundTransition>
+                            <themes:LineIcon Glyph="{StaticResource IconClose}" Width="12" Height="12" StrokeWidth="2.2"
                                              Foreground="{TemplateBinding Foreground}" HorizontalAlignment="Center"/>
                         </Border>
                     </Grid>

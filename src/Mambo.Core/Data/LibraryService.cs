@@ -140,6 +140,19 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
         if (account is null || EmbyMapper.Identity(itemId) is null) return;
         _ = PrefetchAsync(account, itemId);
     }
+
+    public async Task RemoveFromRecentAsync(string itemId, CancellationToken cancellationToken = default)
+    {
+        var account = CaptureAccount() ?? throw NotLoggedIn();
+        ValidateId(itemId);
+        using var scope = Scope(account, cancellationToken);
+        await requests.RunAsync(async ct =>
+        {
+            await api.ClearResumeAsync(account, itemId, ct).ConfigureAwait(false);
+            return true;
+        }, RequestPriority.Foreground, idempotent: false, scopeToken: scope.Token).ConfigureAwait(false);
+        await InvalidateResumeAsync(account, itemId).ConfigureAwait(false);
+    }
     private async Task PrefetchAsync(AccountSession account, string itemId)
     {
         try
@@ -371,6 +384,27 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
             item.IsPaged && Related(item.Kind, item.Args + "|")).ToArray();
         foreach (var item in active) item.Refresh();
     }
+
+    private async Task InvalidateResumeAsync(AccountSession account, string itemId)
+    {
+        lock (gate) scans.Clear();
+        bool Related(string kind, string args) => kind is "continue" or "recent" or "library-first" or "library" or "nextup" or "episodes" ||
+            kind == "detail" && args == itemId;
+        cache.Invalidate(key => key.Scope == account.Scope && Related(key.Kind, key.Args));
+        Observation[] activePaged;
+        Observation[] activeResume;
+        lock (gate)
+        {
+            activePaged = observations.Where(item => ReferenceEquals(item.Account, account) &&
+                item.IsPaged && Related(item.Kind, item.Args + "|")).ToArray();
+            activeResume = observations.Where(item => ReferenceEquals(item.Account, account) &&
+                item.Kind is "continue" or "recent").ToArray();
+        }
+        foreach (var item in activePaged)
+            if (item.Kind != "recent") item.Refresh();
+        var refreshes = activeResume.Select(item => AwaitAsync(item.RefreshTrackedAsync)).ToArray();
+        if (refreshes.Length > 0) await Task.WhenAll(refreshes).ConfigureAwait(false);
+    }
     public void Dispose()
     {
         Observation[] all;
@@ -453,6 +487,7 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
         public virtual bool IsPaged => false;
         public void Cancel() { lock (lifecycleGate) { if (!Disposed) Lifetime.Cancel(); } }
         public abstract void Refresh();
+        public abstract Task RefreshTrackedAsync();
         protected abstract void Release();
         public void Dispose()
         {
@@ -478,6 +513,7 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
         public event EventHandler? Updated;
         public Task RefreshAsync(CancellationToken cancellationToken = default) => query.RefreshAsync(cancellationToken);
         public override void Refresh() { if (!Disposed && !Lifetime.IsCancellationRequested) Start(() => query.RefreshAsync(CancellationToken.None)); }
+        public override Task RefreshTrackedAsync() => Disposed || Lifetime.IsCancellationRequested ? Task.CompletedTask : query.RefreshAsync(CancellationToken.None);
         protected override void Release() { query.Updated -= QueryUpdated; Updated = null; query.Dispose(); }
     }
     private sealed class PageObservation : Observation, IPagedQuery<MediaItem>
@@ -561,6 +597,7 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
         }
         public Task LoadMoreAsync(CancellationToken cancellationToken = default) => query.LoadMoreAsync(cancellationToken);
         public override void Refresh() { if (!Disposed && !Lifetime.IsCancellationRequested) Start(() => RefreshAsync(CancellationToken.None)); }
+        public override Task RefreshTrackedAsync() => Disposed || Lifetime.IsCancellationRequested ? Task.CompletedTask : RefreshAsync(CancellationToken.None);
         protected override void Release() { first.Updated -= FirstUpdated; query.Updated -= QueryUpdated; Updated = null; query.Dispose(); first.Dispose(); }
     }
 }

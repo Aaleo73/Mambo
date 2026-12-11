@@ -174,7 +174,7 @@ public sealed partial class PageHost : Grid, IDisposable, IMotionParticipant
             if (!IsCurrent(request)) return;
             if (!IsPresented(request.Target) && request.Target.Page is not ITransitionReadyPage)
             {
-                using var frame = new PresentationFrame(request.Target.Page, token);
+                using var frame = new PresentationFrame(this, request.Target.Page, token);
                 request.Frame = frame;
                 await frame.Completion;
                 request.Frame = null;
@@ -688,13 +688,15 @@ public sealed partial class PageHost : Grid, IDisposable, IMotionParticipant
     /// <summary>等待 XAML 完成一次真实布局帧；取消立即退订全局 Rendering。</summary>
     private sealed class PresentationFrame : IDisposable
     {
+        private readonly PageHost host;
         private readonly FrameworkElement page;
         private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private CancellationTokenRegistration cancellation;
         private bool disposed;
 
-        public PresentationFrame(FrameworkElement page, CancellationToken token)
+        public PresentationFrame(PageHost host, FrameworkElement page, CancellationToken token)
         {
+            this.host = host;
             this.page = page;
             CompositionTarget.Rendering += OnRendering;
             cancellation = token.Register(Dispose);
@@ -704,7 +706,14 @@ public sealed partial class PageHost : Grid, IDisposable, IMotionParticipant
 
         private void OnRendering(object? sender, object args)
         {
-            if (disposed || !page.IsLoaded || page.XamlRoot is null || page.ActualWidth <= 0 || page.ActualHeight <= 0) return;
+            // 不依赖页根 IsLoaded：WinUI 3 在复用缓存页与增删 Loaded 监听器时可能出现 IsLoaded 误报 false，
+            // 改以宿主已加载、目标仍为宿主直接子元素、共享有效 XamlRoot、可见且完成布局尺寸为准。
+            if (disposed || !host.IsLoaded || host.XamlRoot is null ||
+                page.Visibility != Visibility.Visible ||
+                !ReferenceEquals(page.XamlRoot, host.XamlRoot) ||
+                !ReferenceEquals(VisualTreeHelper.GetParent(page), host) ||
+                page.ActualWidth <= 0 || page.ActualHeight <= 0)
+                return;
             completion.TrySetResult();
             Dispose();
         }

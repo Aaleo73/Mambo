@@ -100,4 +100,5 @@ public sealed class NameOrStringConverter : JsonConverter<NameOrString>
 [JsonSerializable(typeof(EmbyItems))] [JsonSerializable(typeof(EmbyItem))] [JsonSerializable(typeof(EmbyItem[]))]
 [JsonSerializable(typeof(EmbyFilters))] [JsonSerializable(typeof(EmbyAuthentication))] [JsonSerializable(typeof(AuthenticationRequest))]
 [JsonSerializable(typeof(EmbyPlaybackInfo))] [JsonSerializable(typeof(PlaybackInfoRequest))] [JsonSerializable(typeof(PlaybackReport))]
+[JsonSerializable(typeof(EmbyUserData))]
 public sealed partial class EmbyJsonContext : JsonSerializerContext;

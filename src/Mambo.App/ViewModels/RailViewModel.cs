@@ -12,6 +12,7 @@ public sealed partial class RailViewModel : ObservableObject, IDisposable
     private readonly IQuery<ImmutableArray<MediaItem>> query;
     private readonly CardContext context;
     private readonly Action? openLink;
+    private readonly CardActions? actions;
 
     public RailViewModel(string title, IQuery<ImmutableArray<MediaItem>> query, CardContext context, bool landscape, string? linkText = null, Action? openLink = null)
     {
@@ -21,17 +22,33 @@ public sealed partial class RailViewModel : ObservableObject, IDisposable
         IsLandscape = landscape;
         LinkText = linkText ?? "";
         this.openLink = openLink;
+        actions = context == CardContext.ContinueWatching ? CardActions.Current : null;
         try
         {
             query.Updated += OnUpdated;
+            if (actions is not null)
+            {
+                actions.RecentRemovedOptimistically += OnOptimisticRemoval;
+                actions.RecentRemoveReverted += OnRemoveReverted;
+            }
             Apply();
         }
         catch
         {
-            FailedConstruction.Release(() => query.Updated -= OnUpdated, query.Dispose);
+            FailedConstruction.Release(
+                () => query.Updated -= OnUpdated,
+                () =>
+                {
+                    if (actions is null) return;
+                    actions.RecentRemovedOptimistically -= OnOptimisticRemoval;
+                    actions.RecentRemoveReverted -= OnRemoveReverted;
+                },
+                query.Dispose);
             throw;
         }
     }
+
+    public event Action? BeforeItemRemoved;
 
     public string Title { get; }
     public string LinkText { get; }
@@ -73,19 +90,35 @@ public sealed partial class RailViewModel : ObservableObject, IDisposable
     public void Dispose()
     {
         query.Updated -= OnUpdated;
+        if (actions is not null)
+        {
+            actions.RecentRemovedOptimistically -= OnOptimisticRemoval;
+            actions.RecentRemoveReverted -= OnRemoveReverted;
+        }
         query.Dispose();
     }
 
     private void OnUpdated(object? sender, EventArgs e) => Apply();
 
+    private void OnOptimisticRemoval(string itemId)
+    {
+        for (var i = 0; i < Items.Count; i++)
+        {
+            if (Items[i].Id != itemId) continue;
+            BeforeItemRemoved?.Invoke();
+            Items.RemoveAt(i);
+            HasItems = Items.Count > 0;
+            IsVisible = IsLoading || HasError || HasItems;
+            return;
+        }
+    }
+
+    private void OnRemoveReverted(string itemId) => _ = RefreshAsync();
+
     private void Apply()
     {
         var items = query.ItemsOrEmpty();
-        if (!items.Select(i => i.Id).SequenceEqual(Items.Select(i => i.Id)) || items.Length != Items.Count || !SameContent(items))
-        {
-            Items.Clear();
-            foreach (var item in items) Items.Add(new MediaCardViewModel(item, context, IsLandscape));
-        }
+        SyncItems(items);
         IsLoading = !query.IsInitialized && query.Error is null;
         HasError = query.Error is not null && Items.Count == 0;
         ErrorText = query.Error?.Message ?? "";
@@ -93,11 +126,46 @@ public sealed partial class RailViewModel : ObservableObject, IDisposable
         IsVisible = IsLoading || HasError || HasItems;
     }
 
-    // 进度变化（播放停止后后端刷新）也需要更新卡片。
-    private bool SameContent(ImmutableArray<MediaItem> items)
+    // 原地对账并按展示字段比较，避免刷新生成新 record 引起其余卡片重建与封面闪烁。
+    private void SyncItems(ImmutableArray<MediaItem> raw)
     {
-        for (var i = 0; i < items.Length; i++)
-            if (!ReferenceEquals(items[i], Items[i].Item) && items[i] != Items[i].Item) return false;
-        return true;
+        var next = new List<MediaCardViewModel>(raw.Length);
+        var nextIds = new HashSet<string>(raw.Length, StringComparer.Ordinal);
+        foreach (var item in raw)
+        {
+            if (actions?.IsRemovingRecent(item.Id) == true) continue;
+            if (nextIds.Add(item.Id)) next.Add(new MediaCardViewModel(item, context, IsLandscape));
+        }
+
+        var removingAny = false;
+        for (var i = Items.Count - 1; i >= 0; i--)
+        {
+            if (nextIds.Contains(Items[i].Id)) continue;
+            if (!removingAny) { removingAny = true; BeforeItemRemoved?.Invoke(); }
+            Items.RemoveAt(i);
+        }
+
+        for (var i = 0; i < next.Count; i++)
+        {
+            var incoming = next[i];
+            if (i < Items.Count && Items[i].Id == incoming.Id)
+            {
+                if (!Items[i].HasSameDisplay(incoming)) Items[i] = incoming;
+                continue;
+            }
+            var existing = -1;
+            for (var j = i + 1; j < Items.Count; j++)
+                if (Items[j].Id == incoming.Id) { existing = j; break; }
+            if (existing >= 0)
+            {
+                var current = Items[existing];
+                Items.Move(existing, i);
+                if (!current.HasSameDisplay(incoming)) Items[i] = incoming;
+            }
+            else
+            {
+                Items.Insert(i, incoming);
+            }
+        }
     }
 }

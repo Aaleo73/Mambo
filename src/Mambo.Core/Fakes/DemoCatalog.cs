@@ -11,14 +11,16 @@ public sealed class DemoCatalog
     public const string ShowsLibraryId = "demo-library-shows";
     public const string VideosLibraryId = "demo-library-videos";
     private static readonly DateTimeOffset Epoch = new(2025, 1, 1, 0, 0, 0, TimeSpan.Zero);
-    private readonly ImmutableDictionary<string, MediaItem> byId;
+    private readonly object gate = new();
+    private readonly ImmutableDictionary<string, int> indexById;
+    private ImmutableArray<MediaItem> itemsByIndex;
     public ImmutableArray<MediaLibrary> Libraries { get; } =
     [
         new(MoviesLibraryId, "电影", LibraryKind.Movies),
         new(ShowsLibraryId, "剧集", LibraryKind.TvShows),
         new(VideosLibraryId, "短片", LibraryKind.Mixed),
     ];
-    public ImmutableArray<MediaItem> AllItems { get; }
+    public ImmutableArray<MediaItem> AllItems { get { lock (gate) return itemsByIndex; } }
 
     public DemoCatalog()
     {
@@ -81,14 +83,28 @@ public sealed class DemoCatalog
                 RunTimeTicks = TimeSpan.FromMinutes(5 + index % 15).Ticks,
             });
         }
-        AllItems = items.ToImmutable();
-        byId = AllItems.ToImmutableDictionary(item => item.Id, StringComparer.Ordinal);
+        itemsByIndex = items.ToImmutable();
+        indexById = itemsByIndex.Select((item, index) => (item.Id, index))
+            .ToImmutableDictionary(pair => pair.Id, pair => pair.index, StringComparer.Ordinal);
     }
 
     public MediaItem? Find(string id)
     {
         ArgumentNullException.ThrowIfNull(id);
-        return byId.GetValueOrDefault(id);
+        return indexById.TryGetValue(id, out var index) ? AllItems[index] : null;
+    }
+
+    internal void ClearResume(string id)
+    {
+        var index = indexById[id];
+        lock (gate)
+        {
+            var item = itemsByIndex[index];
+            itemsByIndex = itemsByIndex.SetItem(index, item with
+            {
+                UserData = new UserDataState(0, false, item.UserData.PlayCount, null),
+            });
+        }
     }
 
     private static MediaItem Create(string id, string name, MediaKind kind, string libraryId, int ordinal) =>

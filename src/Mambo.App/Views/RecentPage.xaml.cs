@@ -9,6 +9,7 @@ namespace Mambo.App.Views;
 public sealed partial class RecentPage : UserControl, INavigablePage, ITransitionReadyPage, IDisposable
 {
     private readonly GridLoader loader;
+    private readonly ReflowAnimator reflow;
     private bool disposed;
 
     public RecentPage(RecentViewModel viewModel)
@@ -16,6 +17,8 @@ public sealed partial class RecentPage : UserControl, INavigablePage, ITransitio
         ViewModel = viewModel;
         InitializeComponent();
         loader = new GridLoader(Scroller, () => ViewModel.Cards);
+        reflow = new ReflowAnimator(Grid, () => ViewModel.Cards.Items.Count);
+        ViewModel.Cards.BeforeItemRemoved += OnBeforeItemRemoved;
         for (var i = 0; i < 8; i++)
         {
             Skeleton.Children.Add(CardSkeleton.Create(landscape: true));
@@ -49,12 +52,20 @@ public sealed partial class RecentPage : UserControl, INavigablePage, ITransitio
     {
         if (disposed) return;
         disposed = true;
+        ViewModel.Cards.BeforeItemRemoved -= OnBeforeItemRemoved;
         Unloaded -= OnUnloaded;
+        reflow.Dispose();
         loader.Dispose();
         ViewModel.Dispose();
     }
 
-    private void OnUnloaded(object sender, RoutedEventArgs e) => loader.SetActive(false);
+    private void OnBeforeItemRemoved() => reflow.Capture();
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        loader.SetActive(false);
+        reflow.Cancel();
+    }
 
     private void OnRetryClick(object sender, RoutedEventArgs e) => _ = ViewModel.Cards.RefreshAsync();
     private void OnLoadMoreClick(object sender, RoutedEventArgs e) => _ = ViewModel.Cards.LoadMoreAsync();

@@ -87,6 +87,44 @@ public sealed class QueryCacheTimingTests
     }
 
     [Fact]
+    public async Task InvalidationRejectsLatePreWriteRefreshAndKeepsCachedValueStale()
+    {
+        using var directory = new TimingDirectory();
+        using var account = Account();
+        await using var cache = new QueryCache(new TimingScheduler(), new QueryPersistence(new AppPaths(directory.Root)));
+        var oldResponse = new TaskCompletionSource<int>();
+        var replacement = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        Task<int> Load(CancellationToken _) => Interlocked.Increment(ref calls) switch
+        {
+            1 => Task.FromResult(1),
+            2 => oldResponse.Task,
+            3 => replacement.Task,
+            _ => Task.FromResult(3),
+        };
+        var token = TestContext.Current.CancellationToken;
+        var key = new QueryKey(account.Scope, "detail", "invalidate");
+        using var query = cache.Observe(key, account, Load, scopeToken: token);
+        var oldWait = query.RefreshAsync(token);
+        cache.Invalidate(candidate => candidate == key);
+        Assert.Equal(3, calls);
+        var newWait = query.RefreshAsync(token);
+
+        oldResponse.SetResult(2);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => oldWait);
+        Assert.Equal(1, query.Current);
+        Assert.True(query.IsRefreshing);
+
+        replacement.SetException(new AppException(ErrorText.Network("刷新")));
+        await newWait;
+        // 后续观察必须自动刷新，不能把迟到响应当作新的缓存时间戳。
+        using var next = cache.Observe(key, account, Load, scopeToken: token);
+        Assert.Equal(4, calls);
+        Assert.Equal(3, next.Current);
+        Assert.Null(next.Error);
+    }
+
+    [Fact]
     public async Task NewObservationStartsReplacementRequestWhileCancelledLoaderIsStillRunning()
     {
         using var directory = new TimingDirectory();

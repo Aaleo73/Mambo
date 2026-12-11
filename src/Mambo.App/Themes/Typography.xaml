@@ -86,6 +86,15 @@
         <Setter Property="LineHeight" Value="{StaticResource BodySmallLineHeight}"/>
     </Style>
     <Style x:Key="BodyTextStyle" TargetType="TextBlock" BasedOn="{StaticResource BaseTextStyle}"/>
+    <!-- 侧栏导航项文字：不设前景色与字重，随导航项未选/悬停/选中平滑过渡 -->
+    <Style x:Key="NavItemLabelStyle" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="{StaticResource BodyFontSize}"/>
+        <Setter Property="LineHeight" Value="{StaticResource BodyLineHeight}"/>
+        <Setter Property="LineStackingStrategy" Value="BlockLineHeight"/>
+        <Setter Property="TextLineBounds" Value="Full"/>
+        <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
     <Style x:Key="BodyStrongTextStyle" TargetType="TextBlock" BasedOn="{StaticResource BaseTextStyle}">
         <Setter Property="FontFamily" Value="{StaticResource MiSansSemiboldFontFamily}"/>
         <Setter Property="FontWeight" Value="SemiBold"/>

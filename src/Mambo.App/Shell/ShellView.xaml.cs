@@ -206,6 +206,7 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDisposab
         navigator.ForwardBlocked = false;
         Dialogs.Dispose();
         toastHost.Dispose();
+        Sidebar.Dispose();
         Pages.Dispose();
         transitions.Dispose();
         var visual = ElementCompositionPreview.GetElementVisual(WellContent);

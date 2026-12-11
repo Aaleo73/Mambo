@@ -93,6 +93,8 @@ internal sealed class MotionLibraryFixture(ILibraryService fallback, IUiSchedule
     public IPagedQuery<MediaItem> ObserveSearch(string libraryId, string searchText, int pageSize = 24,
         CancellationToken scopeToken = default) => fallback.ObserveSearch(libraryId, searchText, pageSize, scopeToken);
     public void PrefetchDetail(string itemId) => fallback.PrefetchDetail(itemId);
+    public Task RemoveFromRecentAsync(string itemId, CancellationToken cancellationToken = default) =>
+        fallback.RemoveFromRecentAsync(itemId, cancellationToken);
 
     public void Dispose()
     {

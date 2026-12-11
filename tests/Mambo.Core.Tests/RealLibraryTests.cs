@@ -788,6 +788,181 @@ public sealed class RealLibraryTests
         Assert.Equal(1, calls);
     }
 
+    [Fact]
+    public async Task RemoveFromRecentClearsResumeWithSingleDeleteAndRefreshesObservations()
+    {
+        var requests = new ConcurrentQueue<(HttpMethod Method, string Path)>();
+        var cleared = false;
+        using var harness = new LibraryHarness((request, _) =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            requests.Enqueue((request.Method, path));
+            if (request.Method == HttpMethod.Delete && path.EndsWith("/Users/old-user/PlayedItems/movie-1", StringComparison.Ordinal))
+            {
+                cleared = true;
+                return Task.FromResult(UserData(new EmbyUserData { PlaybackPositionTicks = 0, Played = false }));
+            }
+            var resumeItems = cleared
+                ? new[] { Movie("movie-2") with { UserData = new EmbyUserData { PlaybackPositionTicks = TimeSpan.FromMinutes(10).Ticks, Played = false } } }
+                : new[]
+                {
+                    Movie("movie-1") with { UserData = new EmbyUserData { PlaybackPositionTicks = TimeSpan.FromMinutes(20).Ticks, Played = false } },
+                    Movie("movie-2") with { UserData = new EmbyUserData { PlaybackPositionTicks = TimeSpan.FromMinutes(10).Ticks, Played = false } },
+                };
+            return Task.FromResult(Items(resumeItems, resumeItems.Length));
+        });
+
+        using var continueQuery = harness.Library.ObserveContinueWatching(TestContext.Current.CancellationToken);
+        using var recentQuery = harness.Library.ObserveRecent(scopeToken: TestContext.Current.CancellationToken);
+        await continueQuery.RefreshAsync(TestContext.Current.CancellationToken);
+        await InitializedAsync(recentQuery);
+        Assert.Equal(["movie-1", "movie-2"], continueQuery.Current.Select(item => item.Id));
+        Assert.Equal(["movie-1", "movie-2"], recentQuery.Items.Select(item => item.Id));
+
+        await harness.Library.RemoveFromRecentAsync("movie-1", TestContext.Current.CancellationToken);
+        harness.Scheduler.Drain();
+
+        Assert.Equal(["movie-2"], continueQuery.Current.Select(item => item.Id));
+        Assert.Equal(["movie-2"], recentQuery.Items.Select(item => item.Id));
+        var playstateCalls = requests.Where(r => r.Path.Contains("/PlayedItems/", StringComparison.Ordinal)).ToArray();
+        Assert.Single(playstateCalls);
+        Assert.Equal(HttpMethod.Delete, playstateCalls[0].Method);
+    }
+
+    [Fact]
+    public async Task RemoveFromRecentFallsBackToToggleWhenSingleDeleteLeavesResumeTicks()
+    {
+        var playstateMethods = new ConcurrentQueue<HttpMethod>();
+        var toggled = false;
+        using var harness = new LibraryHarness((request, _) =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/Users/old-user/PlayedItems/movie-1", StringComparison.Ordinal))
+            {
+                playstateMethods.Enqueue(request.Method);
+                if (request.Method == HttpMethod.Post)
+                {
+                    toggled = true;
+                    return Task.FromResult(UserData(new EmbyUserData { PlaybackPositionTicks = 0, Played = true }));
+                }
+                return Task.FromResult(UserData(new EmbyUserData
+                {
+                    PlaybackPositionTicks = toggled ? 0 : TimeSpan.FromMinutes(12).Ticks,
+                    Played = false,
+                }));
+            }
+            return Task.FromResult(Items([], 0));
+        });
+
+        await harness.Library.RemoveFromRecentAsync("movie-1", TestContext.Current.CancellationToken);
+
+        Assert.Equal([HttpMethod.Delete, HttpMethod.Post, HttpMethod.Delete], playstateMethods.ToArray());
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.NoContent)]
+    [InlineData(HttpStatusCode.BadGateway)]
+    public async Task RemoveFromRecentCompensatesFailedDeleteWithoutRetryingTheToggle(HttpStatusCode compensationStatus)
+    {
+        var methods = new List<HttpMethod>();
+        using var harness = new LibraryHarness((request, _) =>
+        {
+            methods.Add(request.Method);
+            return Task.FromResult(methods.Count switch
+            {
+                1 => UserData(new() { PlaybackPositionTicks = 123 }),
+                2 => new HttpResponseMessage(HttpStatusCode.NoContent),
+                3 => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable),
+                _ => new HttpResponseMessage(compensationStatus),
+            });
+        });
+
+        var removal = harness.Library.RemoveFromRecentAsync("movie-1", TestContext.Current.CancellationToken);
+        if (compensationStatus == HttpStatusCode.NoContent)
+            await removal;
+        else
+            Assert.Equal("http.503", (await Assert.ThrowsAsync<AppException>(() => removal)).Error.Code);
+        Assert.Equal([HttpMethod.Delete, HttpMethod.Post, HttpMethod.Delete, HttpMethod.Delete], methods);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.NoContent)]
+    [InlineData(HttpStatusCode.BadGateway)]
+    public async Task ClearResumeCompensatesWithIndependentTokenAndPreservesCancellation(HttpStatusCode compensationStatus)
+    {
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var methods = new List<HttpMethod>();
+        using var api = new EmbyApi(Guid.NewGuid(), new LibraryHandler((request, token) =>
+        {
+            methods.Add(request.Method);
+            if (methods.Count == 1) return Task.FromResult(UserData(new() { PlaybackPositionTicks = 123 }));
+            if (methods.Count == 2) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent));
+            if (methods.Count == 3)
+            {
+                caller.Cancel();
+                token.ThrowIfCancellationRequested();
+            }
+            Assert.False(token.IsCancellationRequested);
+            return Task.FromResult(new HttpResponseMessage(compensationStatus));
+        }));
+
+        using var account = LibraryHarness.NewAccount("old-user");
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            api.ClearResumeAsync(account, "movie-1", caller.Token));
+        Assert.Equal([HttpMethod.Delete, HttpMethod.Post, HttpMethod.Delete, HttpMethod.Delete], methods);
+    }
+
+    [Theory]
+    [InlineData("{")]
+    [InlineData("{\"PlaybackPositionTicks\":\"broken\"}")]
+    public async Task RemoveFromRecentRejectsInvalidResponseWithoutToggling(string body)
+    {
+        var methods = new List<HttpMethod>();
+        using var harness = new LibraryHarness((request, _) =>
+        {
+            methods.Add(request.Method);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
+        });
+
+        var error = await Assert.ThrowsAsync<AppException>(() =>
+            harness.Library.RemoveFromRecentAsync("movie-1", TestContext.Current.CancellationToken));
+        Assert.Equal(ErrorText.InvalidResponse("移除最近播放"), error.Error);
+        Assert.Equal([HttpMethod.Delete], methods);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.NoContent, "ignored")]
+    [InlineData(HttpStatusCode.OK, "")]
+    [InlineData(HttpStatusCode.OK, " \r\n\t")]
+    [InlineData(HttpStatusCode.OK, "{}")]
+    [InlineData(HttpStatusCode.OK, "{\"PlaybackPositionTicks\":-1}")]
+    public async Task RemoveFromRecentOnlyTogglesForAnExplicitPositivePosition(HttpStatusCode status, string body)
+    {
+        var methods = new List<HttpMethod>();
+        using var harness = new LibraryHarness((request, _) =>
+        {
+            methods.Add(request.Method);
+            return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body) });
+        });
+
+        await harness.Library.RemoveFromRecentAsync("movie-1", TestContext.Current.CancellationToken);
+        Assert.Equal([HttpMethod.Delete], methods);
+    }
+
+    [Fact]
+    public async Task RemoveFromRecentRejectsLoggedOutAndInvalidItemId()
+    {
+        using var harness = new LibraryHarness((_, _) => throw new InvalidOperationException("非法参数不应发起 HTTP。"));
+        var invalid = await Assert.ThrowsAsync<AppException>(() => harness.Library.RemoveFromRecentAsync("bad\nid", TestContext.Current.CancellationToken));
+        Assert.Equal(ErrorCodes.ItemNotFound, invalid.Error.Code);
+
+        harness.Accounts.Set(null);
+        var loggedOut = await Assert.ThrowsAsync<AppException>(() => harness.Library.RemoveFromRecentAsync("movie-1", TestContext.Current.CancellationToken));
+        Assert.Equal(ErrorCodes.NotLoggedIn, loggedOut.Error.Code);
+    }
+
+    private static HttpResponseMessage UserData(EmbyUserData data) => new(HttpStatusCode.OK)
+    { Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(data, EmbyJsonContext.Default.EmbyUserData)) };
+
     private static EmbyItem View(string id, string? collection) => new() { Id = id, Name = id, Type = "CollectionFolder", CollectionType = collection };
     private static EmbyItem Movie(string id) => new() { Id = id, Name = id, Type = "Movie", RunTimeTicks = TimeSpan.FromMinutes(90).Ticks };
     private static EmbyItem Episode(string id, string seriesId, int index) => new() { Id = id, Name = id, Type = "Episode",

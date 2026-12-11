@@ -1,5 +1,7 @@
+using CommunityToolkit.Mvvm.Messaging;
 using Mambo.Core.Contracts;
 using Mambo.Core.Fakes;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace Mambo.Core.Tests;
@@ -93,6 +95,60 @@ public sealed class FakeLibraryTests
         Assert.Equal(3, episodes.Length);
         Assert.Equal(3, episodes.Select(item => item.SeriesId).Distinct(StringComparer.Ordinal).Count());
         Assert.All(episodes, item => Assert.Equal(4, item.IndexNumber));
+    }
+
+    [Fact]
+    public async Task RemoveFromRecentClearsResumeProgressAndRefreshesContinueAndRecentQueries()
+    {
+        var service = Create();
+        using var continueQuery = service.ObserveContinueWatching(TestContext.Current.CancellationToken);
+        using var recentQuery = service.ObserveRecent(scopeToken: TestContext.Current.CancellationToken);
+        await continueQuery.RefreshAsync(TestContext.Current.CancellationToken);
+        await recentQuery.LoadMoreAsync(TestContext.Current.CancellationToken);
+
+        var target = continueQuery.Current.First(item => item.Kind == MediaKind.Movie);
+        Assert.Contains(recentQuery.Items, item => item.Id == target.Id);
+
+        await service.RemoveFromRecentAsync(target.Id, TestContext.Current.CancellationToken);
+
+        Assert.DoesNotContain(continueQuery.Current, item => item.Id == target.Id);
+        Assert.DoesNotContain(recentQuery.Items, item => item.Id == target.Id);
+
+        using var detail = service.ObserveDetail(target.Id, TestContext.Current.CancellationToken);
+        await detail.RefreshAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(0, detail.Current!.UserData.PlaybackPositionTicks);
+        Assert.False(detail.Current.UserData.Played);
+    }
+
+    [Theory]
+    [InlineData("demo-movie-0007", "demo-movie-0007")]
+    [InlineData("demo-episode-001-01-03", "demo-episode-001-01-03")]
+    [InlineData("demo-series-001", "demo-episode-001-01-03")]
+    [InlineData("demo-season-001-01", "demo-episode-001-01-03")]
+    public async Task PlaybackStartsAtZeroAfterRemovingResumeProgress(string requestId, string expectedId)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var catalog = new DemoCatalog();
+        var library = Create(catalog);
+        var options = new FakeOptions { Delay = TimeSpan.Zero };
+        var clock = new FakeTimeProvider();
+        using var playback = new FakePlaybackService(catalog, new FakeOperation(options, clock), options,
+            clock, new FakeReadScheduler(), new WeakReferenceMessenger());
+
+        Assert.True(catalog.Find(expectedId)!.UserData.PlaybackPositionTicks > 0);
+        await library.RemoveFromRecentAsync(expectedId, token);
+        if (catalog.Find(requestId)!.Kind is MediaKind.Series or MediaKind.Season)
+            await library.RemoveFromRecentAsync("demo-episode-001-01-04", token);
+
+        var session = await playback.PlayAsync(new PlayRequest(requestId), token);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        while (session.Snapshot.Phase is PlayerPhase.Preparing or PlayerPhase.Opening)
+            await Task.Delay(1, timeout.Token);
+        Assert.Equal(PlayerPhase.Playing, session.Snapshot.Phase);
+        Assert.Equal(expectedId, session.Snapshot.Entry!.ItemId);
+        Assert.Equal(0, session.Snapshot.Entry.UserData.PlaybackPositionTicks);
+        Assert.Equal(0, session.Snapshot.PositionTicks);
     }
 
     [Fact]

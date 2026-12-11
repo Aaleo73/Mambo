@@ -27,7 +27,7 @@ public static class UiServices
         services.AddSingleton(p => new PlaybackLauncher(p.GetRequiredService<IPlaybackService>(), p.GetRequiredService<DialogService>(),
             p.GetRequiredService<ToastService>()));
         services.AddSingleton(p => new CardActions(p.GetRequiredService<Navigator>(), p.GetRequiredService<ILibraryService>(),
-            p.GetRequiredService<PlaybackLauncher>()));
+            p.GetRequiredService<PlaybackLauncher>(), p.GetRequiredService<ToastService>()));
         services.AddSingleton(p => new PageFactory(p));
         return services;
     }

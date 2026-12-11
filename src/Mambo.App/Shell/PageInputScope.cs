@@ -25,6 +25,8 @@ internal sealed class PageInputScope : IDisposable
         this.failed = failed;
         hitTestVisible = page.IsHitTestVisible;
         page.GettingFocus += OnGettingFocus;
+        // 保持页根 Loaded 订阅与作用域同生命周期，避免 SetEnabled 反复增删触发 WinUI 3 的 IsLoaded 状态失步。
+        page.Loaded += OnLoaded;
     }
 
     public bool CaptureFocus()
@@ -43,7 +45,6 @@ internal sealed class PageInputScope : IDisposable
         if (value)
         {
             page.LayoutUpdated -= OnLayoutUpdated;
-            page.Loaded -= OnLoaded;
             Restore();
         }
         else
@@ -51,14 +52,13 @@ internal sealed class PageInputScope : IDisposable
             // Composition opacity/translation never causes layout. This hook only discovers controls
             // materialized by real XAML layout (including nested repeaters and ItemsControl templates).
             page.LayoutUpdated += OnLayoutUpdated;
-            page.Loaded += OnLoaded;
             CaptureTree(page);
         }
     }
 
     public bool RestoreFocus()
     {
-        if (!enabled || disposed || !page.IsLoaded) return false;
+        if (!enabled || disposed || page.XamlRoot is null || page.Visibility != Visibility.Visible) return false;
         if (previousFocus is not null && previousFocus.TryGetTarget(out var previous) && CanFocus(previous) && previous.Focus(FocusState.Programmatic))
             return true;
         return FocusManager.FindFirstFocusableElement(page) is Control first && CanFocus(first) && first.Focus(FocusState.Programmatic);
@@ -66,7 +66,7 @@ internal sealed class PageInputScope : IDisposable
 
     private bool CanFocus(Control control)
     {
-        if (!control.IsLoaded || !control.IsEnabled || !control.IsTabStop || !ReferenceEquals(control.XamlRoot, page.XamlRoot)) return false;
+        if (!control.IsEnabled || !control.IsTabStop || !ReferenceEquals(control.XamlRoot, page.XamlRoot)) return false;
         for (DependencyObject? node = control; node is not null; node = VisualTreeHelper.GetParent(node))
         {
             if (node is UIElement { Visibility: Visibility.Collapsed }) return false;
@@ -118,7 +118,7 @@ internal sealed class PageInputScope : IDisposable
             state.AutomationToken = node.RegisterPropertyChangedCallback(AutomationProperties.AccessibilityViewProperty, OnPropertyChanged);
             if (node is Control)
                 state.TabToken = node.RegisterPropertyChangedCallback(Control.IsTabStopProperty, OnPropertyChanged);
-            if (node is FrameworkElement element) element.Unloaded += OnElementUnloaded;
+            if (node is FrameworkElement element && !ReferenceEquals(node, page)) element.Unloaded += OnElementUnloaded;
         }
         for (var index = 0; index < VisualTreeHelper.GetChildrenCount(node); index++) CaptureTree(VisualTreeHelper.GetChild(node, index));
     }
@@ -163,7 +163,7 @@ internal sealed class PageInputScope : IDisposable
             control.IsTabStop = state.TabStop;
         }
         AutomationProperties.SetAccessibilityView(node, state.Accessibility);
-        if (node is FrameworkElement element) element.Unloaded -= OnElementUnloaded;
+        if (node is FrameworkElement element && !ReferenceEquals(node, page)) element.Unloaded -= OnElementUnloaded;
     }
 
     private void Restore()

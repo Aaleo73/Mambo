@@ -14,6 +14,8 @@ public sealed partial class CardRail : UserControl, IMotionParticipant, IDisposa
     private static readonly ScrollingScrollOptions Instant = new(ScrollingAnimationMode.Disabled, ScrollingSnapPointsMode.Ignore);
     private static readonly ScrollingScrollOptions Animated = new(ScrollingAnimationMode.Enabled, ScrollingSnapPointsMode.Ignore);
     private readonly RailScroller rail;
+    private readonly ReflowAnimator reflow;
+    private RailViewModel? subscribedRail;
     private bool disposed;
     internal RailScroller RailInteraction => rail;
 
@@ -22,6 +24,7 @@ public sealed partial class CardRail : UserControl, IMotionParticipant, IDisposa
         InitializeComponent();
         rail = new RailScroller(Scroller, () => Scroller.HorizontalOffset, () => Scroller.ScrollableWidth, () => Scroller.ViewportWidth,
             (offset, animate) => Scroller.ScrollTo(offset, 0, animate && Motion.AnimationsEnabled ? Animated : Instant));
+        reflow = new ReflowAnimator(Repeater, () => Rail?.Items.Count ?? 0);
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }
@@ -33,16 +36,31 @@ public sealed partial class CardRail : UserControl, IMotionParticipant, IDisposa
         if (!disposed) rail.Attach();
     }
 
-    private void OnUnloaded(object sender, RoutedEventArgs e) => rail.Detach();
-    void IMotionParticipant.SettleMotion() => rail.Stop();
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        rail.Detach();
+        reflow.Cancel();
+    }
+
+    void IMotionParticipant.SettleMotion()
+    {
+        rail.Stop();
+        reflow.Cancel();
+    }
 
     public void Dispose()
     {
         if (disposed) return;
         disposed = true;
+        if (subscribedRail is not null)
+        {
+            subscribedRail.BeforeItemRemoved -= OnBeforeItemRemoved;
+            subscribedRail = null;
+        }
         Loaded -= OnLoaded;
         Unloaded -= OnUnloaded;
         rail.Dispose();
+        reflow.Dispose();
         Scroller.ViewChanged -= OnViewChanged;
         Scroller.ExtentChanged -= OnExtentChanged;
         Scroller.SizeChanged -= OnScrollerSizeChanged;
@@ -51,6 +69,10 @@ public sealed partial class CardRail : UserControl, IMotionParticipant, IDisposa
     private void OnRailChanged()
     {
         rail.Stop();
+        reflow.Cancel();
+        if (subscribedRail is not null) subscribedRail.BeforeItemRemoved -= OnBeforeItemRemoved;
+        subscribedRail = Rail;
+        if (subscribedRail is not null) subscribedRail.BeforeItemRemoved += OnBeforeItemRemoved;
         if (Rail is not { } model) return;
         Repeater.ItemTemplate = XamlResources.Template(Resources, model.IsLandscape ? "LandscapeTemplate" : "PosterTemplate");
         var resources = Application.Current.Resources;
@@ -58,6 +80,8 @@ public sealed partial class CardRail : UserControl, IMotionParticipant, IDisposa
         Skeleton.Children.Clear();
         for (var i = 0; i < 6; i++) Skeleton.Children.Add(CardSkeleton.Create(model.IsLandscape));
     }
+
+    private void OnBeforeItemRemoved() => reflow.Capture();
 
     private void OnViewChanged(ScrollView sender, object args) => UpdateArrows();
     private void OnExtentChanged(ScrollView sender, object args) => UpdateArrows();

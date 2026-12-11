@@ -39,6 +39,7 @@ public sealed partial class MediaCardViewModel
         var fraction = Progress(item);
         ProgressFraction = fraction;
         Played = item.UserData.Played;
+        CanRemoveFromRecent = context == CardContext.ContinueWatching;
     }
 
     internal MediaItem Item { get; }
@@ -49,10 +50,22 @@ public sealed partial class MediaCardViewModel
     public string RatingText { get; }
     public bool HasRating => RatingText.Length > 0;
     public bool Played { get; }
+    public bool CanRemoveFromRecent { get; }
     public double ProgressFraction { get; }
     public bool HasProgress => ProgressFraction > 0;
     public GridLength ProgressDone => new(Math.Max(ProgressFraction, 0.0001), GridUnitType.Star);
     public GridLength ProgressRest => new(Math.Max(1 - ProgressFraction, 0.0001), GridUnitType.Star);
+
+    /// <summary>按实际展示字段比较，避免后端刷新生成的新 ImmutableArray 实例触发整行/整页无谓重绑。</summary>
+    internal bool HasSameDisplay(MediaCardViewModel other) =>
+        Id == other.Id &&
+        Title == other.Title &&
+        Subtitle == other.Subtitle &&
+        Equals(Image, other.Image) &&
+        RatingText == other.RatingText &&
+        Played == other.Played &&
+        CanRemoveFromRecent == other.CanRemoveFromRecent &&
+        Math.Abs(ProgressFraction - other.ProgressFraction) < 0.0005;
 
     internal static double Progress(MediaItem item)
     {

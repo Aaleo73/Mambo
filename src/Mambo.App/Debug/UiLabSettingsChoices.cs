@@ -85,6 +85,56 @@ internal static partial class UiLabSmoke
         await window.Shell.PageHost.PendingTransition.WaitAsync(token);
         MotionCheck(report, "SettingsChoiceClosesWhenLeaving", !subtitle.IsOpen);
 
+        // 回归：注销进入引导登录页后，反复在引导页与设置页之间切换并快速连切，确认页面缓存复用与呈现不卡死。
+        report.Stage = "OnboardingSwitchLogout";
+        navigation.Navigate(Route.Settings);
+        await window.Shell.PageHost.PendingTransition.WaitAsync(token);
+        await services.GetRequiredService<ISessionService>().LogoutAsync(token);
+        await MotionUntilAsync(() => window.Shell.ViewModel.State == SessionState.LoggedOut, token);
+        await window.Shell.PageHost.PendingTransition.WaitAsync(token);
+        await AwaitNextRenderingAsync(token);
+
+        var homeBtn = window.Shell.Sidebar.FindName("HomeItem").As<RadioButton>();
+        var settingsBtn = window.Shell.Sidebar.FindName("SettingsItem").As<RadioButton>();
+
+        for (var round = 1; round <= 4; round++)
+        {
+            report.Stage = $"OnboardingRound{round}_ToHome";
+            homeBtn.IsChecked = true;
+            await window.Shell.PageHost.PendingTransition.WaitAsync(TimeSpan.FromSeconds(4), token);
+            await AwaitNextRenderingAsync(token);
+            var homePage = window.Shell.PageHost.CurrentPage.As<HomePage>();
+            var onbBtn = homePage.FindName("OnboardingButton").As<Button>();
+            MotionCheck(report, $"Round{round}_HomeOnboardingHittable",
+                ReferenceEquals(window.Shell.PageHost.PresentedPage, homePage) &&
+                homePage.FindName("Onboarding").As<Grid>().Visibility == Visibility.Visible && CanHit(onbBtn) &&
+                !window.Shell.PageHost.IsTransitioning && homeBtn.IsChecked == true && settingsBtn.IsChecked == false);
+
+            report.Stage = $"OnboardingRound{round}_ClickOnboardingToSettings";
+            InvokeMotionButton(onbBtn);
+            await window.Shell.PageHost.PendingTransition.WaitAsync(TimeSpan.FromSeconds(4), token);
+            await AwaitNextRenderingAsync(token);
+            var settingsPage = window.Shell.PageHost.CurrentPage.As<SettingsPage>();
+            MotionCheck(report, $"Round{round}_SettingsAfterOnboarding",
+                ReferenceEquals(window.Shell.PageHost.PresentedPage, settingsPage) &&
+                settingsPage.IsLoaded && settingsPage.ViewModel.IsLoggedOut && !window.Shell.PageHost.IsTransitioning &&
+                settingsBtn.IsChecked == true && homeBtn.IsChecked == false);
+        }
+
+        // 快速连切
+        report.Stage = "OnboardingRapidToggle";
+        homeBtn.IsChecked = true;
+        await Task.Delay(50, token);
+        settingsBtn.IsChecked = true;
+        await Task.Delay(50, token);
+        homeBtn.IsChecked = true;
+        await window.Shell.PageHost.PendingTransition.WaitAsync(TimeSpan.FromSeconds(4), token);
+        await AwaitNextRenderingAsync(token);
+        var finalHome = window.Shell.PageHost.CurrentPage.As<HomePage>();
+        MotionCheck(report, "RapidToggleSettlesOnOnboarding",
+            ReferenceEquals(window.Shell.PageHost.PresentedPage, finalHome) &&
+            CanHit(finalHome.FindName("OnboardingButton").As<Button>()) && !window.Shell.PageHost.IsTransitioning);
+
         async Task VerifyAsync(string name, string imageName, int count, string selectedLabel, Func<bool> isSaved)
         {
             report.Stage = name;

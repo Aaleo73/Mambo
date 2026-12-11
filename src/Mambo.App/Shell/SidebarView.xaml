@@ -5,63 +5,127 @@
     xmlns:shell="using:Mambo.App.Shell"
     xmlns:themes="using:Mambo.App.Themes"
     xmlns:vm="using:Mambo.App.ViewModels">
-    <Grid Padding="8,12,8,12">
+    <Grid x:Name="RootGrid" Padding="10,10,10,12">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
-        <Grid Margin="0,0,0,8" Background="Transparent" ToolTipService.ToolTip="{x:Bind ViewModel.SearchTip, Mode=OneWay}">
-            <TextBox x:Name="SearchBox" Style="{StaticResource SoftInputStyle}" Padding="36,9,8,9"
+
+        <!-- 跨项切页时的 GPU 滑移底色与液滴选中条：落在文字与图标之下，切完即交还给目标项自身，滚动全程原生锁定 -->
+        <Grid x:Name="MotionLayer" Grid.RowSpan="4" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
+            <Border x:Name="GlideFill" HorizontalAlignment="Left" VerticalAlignment="Top"
+                    CornerRadius="{StaticResource ItemCornerRadius}" Background="{ThemeResource NavActiveBrush}"/>
+            <Border x:Name="GlidePill" Width="3" Height="16" CornerRadius="1.5"
+                    HorizontalAlignment="Left" VerticalAlignment="Top" Background="{ThemeResource AccentBrush}"/>
+        </Grid>
+
+        <Grid Margin="0,0,0,10" Background="Transparent" ToolTipService.ToolTip="{x:Bind ViewModel.SearchTip, Mode=OneWay}">
+            <TextBox x:Name="SearchBox" Style="{StaticResource SidebarSearchInputStyle}"
                      Text="{x:Bind ViewModel.SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                      IsEnabled="{x:Bind ViewModel.IsLoggedIn, Mode=OneWay}" MaxLength="256"
-                     PlaceholderText="搜索" KeyDown="OnSearchKeyDown" AutomationProperties.Name="搜索" AutomationProperties.AcceleratorKey="Ctrl+F"/>
-            <Button Style="{StaticResource QuietIconButtonStyle}" Margin="5,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center"
+                     PlaceholderText="搜索" KeyDown="OnSearchKeyDown" AutomationProperties.Name="搜索" AutomationProperties.AcceleratorKey="Ctrl+F">
+                <TextBox.Resources>
+                    <ResourceDictionary>
+                        <ResourceDictionary.ThemeDictionaries>
+                            <ResourceDictionary x:Key="Light">
+                                <SolidColorBrush x:Key="TextControlBackground" Color="#08000000"/>
+                                <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#0D000000"/>
+                                <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="#11000000"/>
+                                <SolidColorBrush x:Key="TextControlBorderBrush" Color="Transparent"/>
+                                <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#0E000000"/>
+                                <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#33000000"/>
+                            </ResourceDictionary>
+                            <ResourceDictionary x:Key="Default">
+                                <SolidColorBrush x:Key="TextControlBackground" Color="#0BFFFFFF"/>
+                                <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#11FFFFFF"/>
+                                <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="#14FFFFFF"/>
+                                <SolidColorBrush x:Key="TextControlBorderBrush" Color="Transparent"/>
+                                <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#14FFFFFF"/>
+                                <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#42FFFFFF"/>
+                            </ResourceDictionary>
+                            <ResourceDictionary x:Key="HighContrast">
+                                <SolidColorBrush x:Key="TextControlBackground" Color="{ThemeResource SystemColorWindowColor}"/>
+                                <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="{ThemeResource SystemColorWindowColor}"/>
+                                <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="{ThemeResource SystemColorWindowColor}"/>
+                                <SolidColorBrush x:Key="TextControlBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                                <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="{ThemeResource SystemColorHighlightColor}"/>
+                                <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="{ThemeResource SystemColorHighlightColor}"/>
+                            </ResourceDictionary>
+                        </ResourceDictionary.ThemeDictionaries>
+                    </ResourceDictionary>
+                </TextBox.Resources>
+            </TextBox>
+            <Button Style="{StaticResource QuietIconButtonStyle}" Margin="4,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center"
                     IsEnabled="{x:Bind ViewModel.IsLoggedIn, Mode=OneWay}" IsTabStop="False"
                     Click="OnSearchClick" AutomationProperties.Name="开始搜索">
-                <themes:LineIcon Glyph="{StaticResource IconSearch}" Width="15" Height="15" StrokeWidth="2"/>
+                <themes:LineIcon Glyph="{StaticResource IconSearch}" Width="14" Height="14" StrokeWidth="2"/>
             </Button>
         </Grid>
-        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled">
-            <StackPanel Spacing="2">
-                <RadioButton x:Name="HomeItem" Style="{StaticResource NavItemStyle}" GroupName="SidebarNav" IsChecked="{x:Bind ViewModel.IsHomeActive, Mode=OneWay}"
-                             Checked="OnHomeChecked" AutomationProperties.Name="首页">
-                    <StackPanel Orientation="Horizontal" Spacing="14">
-                        <themes:LineIcon Glyph="{StaticResource IconHome}"/>
-                        <TextBlock Style="{StaticResource BodyTextStyle}" Text="首页"/>
-                    </StackPanel>
-                </RadioButton>
-                <RadioButton Style="{StaticResource NavItemStyle}" GroupName="SidebarNav" IsChecked="{x:Bind ViewModel.IsRecentActive, Mode=OneWay}"
-                             IsEnabled="{x:Bind ViewModel.IsLoggedIn, Mode=OneWay}" Checked="OnRecentChecked" AutomationProperties.Name="最近播放">
-                    <StackPanel Orientation="Horizontal" Spacing="14">
-                        <themes:LineIcon Glyph="{StaticResource IconClock}"/>
-                        <TextBlock Style="{StaticResource BodyTextStyle}" Text="最近播放"/>
-                    </StackPanel>
-                </RadioButton>
-                <!-- 固定项与媒体库之间只留 8px 间隔（含上面的 2px 行距），不加分组标题 -->
-                <ItemsRepeater ItemsSource="{x:Bind ViewModel.Libraries}" Margin="0,6,0,0">
-                    <ItemsRepeater.Layout>
-                        <StackLayout Spacing="2"/>
-                    </ItemsRepeater.Layout>
-                    <ItemsRepeater.ItemTemplate>
-                        <DataTemplate x:DataType="vm:SidebarLibraryItem">
-                            <RadioButton Style="{StaticResource NavItemStyle}" GroupName="SidebarNav" IsChecked="{x:Bind IsActive, Mode=OneWay}"
-                                         Tag="{x:Bind Id}" Checked="OnLibraryChecked" AutomationProperties.Name="{x:Bind Name}">
-                                <StackPanel Orientation="Horizontal" Spacing="14">
-                                    <themes:LineIcon Glyph="{x:Bind shell:SidebarView.Icon(IconKey)}"/>
-                                    <TextBlock Style="{StaticResource BodyTextStyle}" Text="{x:Bind Name}"/>
-                                </StackPanel>
-                            </RadioButton>
-                        </DataTemplate>
-                    </ItemsRepeater.ItemTemplate>
-                </ItemsRepeater>
-            </StackPanel>
+
+        <ScrollViewer x:Name="NavScroller" Grid.Row="1" VerticalScrollBarVisibility="Hidden"
+                      HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled"
+                      ViewChanged="OnNavScrollChanged">
+            <Grid x:Name="NavContent" Background="Transparent" PointerExited="OnNavAreaPointerExited">
+                <!-- 滚动列表内悬停时柔滑跟随的磁吸胶囊底 -->
+                <Border x:Name="NavHoverHighlight" HorizontalAlignment="Left" VerticalAlignment="Top"
+                        CornerRadius="{StaticResource ItemCornerRadius}" Background="{ThemeResource NavHoverBrush}"
+                        IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
+                <StackPanel Spacing="2" Padding="0,0,0,6">
+                    <RadioButton x:Name="HomeItem" Style="{StaticResource NavItemStyle}" GroupName="SidebarNav"
+                                 IsChecked="{x:Bind ViewModel.IsHomeActive, Mode=OneWay}"
+                                 Checked="OnHomeChecked" PointerEntered="OnNavItemPointerEntered"
+                                 AutomationProperties.Name="首页">
+                        <StackPanel Orientation="Horizontal" Spacing="13">
+                            <themes:LineIcon Glyph="{StaticResource IconHome}"/>
+                            <TextBlock Style="{StaticResource NavItemLabelStyle}" Text="首页"/>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="RecentItem" Style="{StaticResource NavItemStyle}" GroupName="SidebarNav"
+                                 IsChecked="{x:Bind ViewModel.IsRecentActive, Mode=OneWay}"
+                                 IsEnabled="{x:Bind ViewModel.IsLoggedIn, Mode=OneWay}"
+                                 Checked="OnRecentChecked" PointerEntered="OnNavItemPointerEntered"
+                                 AutomationProperties.Name="最近播放">
+                        <StackPanel Orientation="Horizontal" Spacing="13">
+                            <themes:LineIcon Glyph="{StaticResource IconClock}"/>
+                            <TextBlock Style="{StaticResource NavItemLabelStyle}" Text="最近播放"/>
+                        </StackPanel>
+                    </RadioButton>
+                    <Border Height="1" Margin="10,7,10,7" Background="{ThemeResource RuleBrush}"
+                            Visibility="{x:Bind ViewModel.HasLibraries, Mode=OneWay}"
+                            IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
+                    <ItemsRepeater x:Name="LibrariesRepeater" ItemsSource="{x:Bind ViewModel.Libraries}"
+                                   ElementPrepared="OnLibraryPrepared" ElementClearing="OnLibraryClearing">
+                        <ItemsRepeater.Layout>
+                            <StackLayout Spacing="2"/>
+                        </ItemsRepeater.Layout>
+                        <ItemsRepeater.ItemTemplate>
+                            <DataTemplate x:DataType="vm:SidebarLibraryItem">
+                                <RadioButton Style="{StaticResource NavItemStyle}" GroupName="SidebarNav"
+                                             IsChecked="{x:Bind IsActive, Mode=OneWay}" Tag="{x:Bind Id}"
+                                             Checked="OnLibraryChecked" AutomationProperties.Name="{x:Bind Name}">
+                                    <StackPanel Orientation="Horizontal" Spacing="13">
+                                        <themes:LineIcon Glyph="{x:Bind shell:SidebarView.Icon(IconKey)}"/>
+                                        <TextBlock Style="{StaticResource NavItemLabelStyle}" Text="{x:Bind Name}"/>
+                                    </StackPanel>
+                                </RadioButton>
+                            </DataTemplate>
+                        </ItemsRepeater.ItemTemplate>
+                    </ItemsRepeater>
+                </StackPanel>
+            </Grid>
         </ScrollViewer>
-        <RadioButton Grid.Row="2" Style="{StaticResource NavItemStyle}" GroupName="SidebarNav" IsChecked="{x:Bind ViewModel.IsSettingsActive, Mode=OneWay}"
+
+        <Border Grid.Row="2" Height="1" Margin="10,4,10,8" Background="{ThemeResource RuleBrush}"
+                IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
+
+        <RadioButton x:Name="SettingsItem" Grid.Row="3" Style="{StaticResource SettingsNavItemStyle}" GroupName="SidebarNav"
+                     IsChecked="{x:Bind ViewModel.IsSettingsActive, Mode=OneWay}"
                      Checked="OnSettingsChecked" AutomationProperties.Name="设置">
-            <StackPanel Orientation="Horizontal" Spacing="14">
+            <StackPanel Orientation="Horizontal" Spacing="13">
                 <themes:LineIcon Glyph="{StaticResource IconSettings}"/>
-                <TextBlock Style="{StaticResource BodyTextStyle}" Text="设置"/>
+                <TextBlock Style="{StaticResource NavItemLabelStyle}" Text="设置"/>
             </StackPanel>
         </RadioButton>
     </Grid>

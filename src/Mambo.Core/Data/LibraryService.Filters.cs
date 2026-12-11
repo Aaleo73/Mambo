@@ -219,6 +219,7 @@ public sealed partial class LibraryService
         }
         public Task LoadMoreAsync(CancellationToken cancellationToken = default) => query.LoadMoreAsync(cancellationToken);
         public override void Refresh() { if (!Disposed && !Lifetime.IsCancellationRequested) Start(() => RefreshAsync(CancellationToken.None)); }
+        public override Task RefreshTrackedAsync() => Disposed || Lifetime.IsCancellationRequested ? Task.CompletedTask : RefreshAsync(CancellationToken.None);
         protected override void Release() { query.Updated -= QueryUpdated; Updated = null; query.Dispose(); }
     }
 

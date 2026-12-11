@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Mambo.Core.Contracts;
@@ -42,6 +43,31 @@ public sealed class EmbyApi : IDisposable
         JsonSerializer.SerializeToUtf8Bytes(report, EmbyJsonContext.Default.PlaybackReport), "上报播放", token);
     public Task CleanupAsync(AccountSession account, string playSessionId, CancellationToken token) => SendStatusAsync(account,
         "Videos/ActiveEncodings?DeviceId=" + deviceId.ToString("D") + "&PlaySessionId=" + Escape(playSessionId), HttpMethod.Delete, null, "清理转码", token);
+    public async Task ClearResumeAsync(AccountSession account, string id, CancellationToken token)
+    {
+        const string stage = "移除最近播放";
+        var path = "Users/" + Escape(account.Secret.UserId) + "/PlayedItems/" + Escape(id);
+        var data = await SendOptionalJsonAsync(account, path, HttpMethod.Delete, EmbyJsonContext.Default.EmbyUserData, stage, token).ConfigureAwait(false);
+        // 某些 Emby 版本在条目本就未看时不会通过单次 DELETE 清零续播位置，此时回退为先标记再取消，最终保持未看且进度归零。
+        if (data?.PlaybackPositionTicks is not > 0) return;
+        await SendStatusAsync(account, path, HttpMethod.Post, null, stage, token).ConfigureAwait(false);
+        try
+        {
+            await SendStatusAsync(account, path, HttpMethod.Delete, null, stage, token).ConfigureAwait(false);
+        }
+        catch (Exception original) when (original is AppException { Error.Retryable: true } or OperationCanceledException)
+        {
+            using var compensation = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            bool cleared = false;
+            try
+            {
+                await SendStatusAsync(account, path, HttpMethod.Delete, null, stage, compensation.Token).ConfigureAwait(false);
+                cleared = true;
+            }
+            catch (Exception) { /* 补偿失败时保留 POST 之后的原始异常。 */ }
+            if (!cleared || original is OperationCanceledException) throw;
+        }
+    }
     private async Task<T> SendJsonAsync<T>(ServerAddress address, AccountSession? account, string path, HttpMethod method, byte[]? body, JsonTypeInfo<T> type, string stage, CancellationToken token, TimeSpan? timeout = null)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -58,6 +84,26 @@ public sealed class EmbyApi : IDisposable
         catch (HttpRequestException) { throw new AppException(ErrorText.Network(stage)); }
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new AppException(ErrorText.Network(stage)); }
         catch (JsonException) { throw new AppException(ErrorText.InvalidResponse(stage)); }
+        catch (IOException) { throw new AppException(ErrorText.Network(stage)); }
+    }
+    private async Task<T?> SendOptionalJsonAsync<T>(AccountSession account, string path, HttpMethod method, JsonTypeInfo<T> type, string stage, CancellationToken token)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token);
+        linked.CancelAfter(TimeSpan.FromSeconds(30));
+        try
+        {
+            using var request = Create(account.Address, account, path, method, null);
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token).ConfigureAwait(false);
+            Check(response, account, stage);
+            if (response.StatusCode == HttpStatusCode.NoContent) return default;
+            await using var stream = await response.Content.ReadAsStreamAsync(linked.Token).ConfigureAwait(false);
+            var bytes = await ReadBoundedAsync(stream, 1024 * 1024, linked.Token).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(Encoding.UTF8.GetString(bytes))) return default;
+            return JsonSerializer.Deserialize(bytes, type);
+        }
+        catch (JsonException) { throw new AppException(ErrorText.InvalidResponse(stage)); }
+        catch (HttpRequestException) { throw new AppException(ErrorText.Network(stage)); }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new AppException(ErrorText.Network(stage)); }
         catch (IOException) { throw new AppException(ErrorText.Network(stage)); }
     }
     private async Task SendStatusAsync(AccountSession account, string path, HttpMethod method, byte[]? body, string stage, CancellationToken token, bool logout = false)

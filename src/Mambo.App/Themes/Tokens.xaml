@@ -37,9 +37,9 @@
             <SolidColorBrush x:Key="InputCaretBrush" Color="#FF60656F"/>
             <SolidColorBrush x:Key="FocusStrokeBrush" Color="#B8181818"/>
             <SolidColorBrush x:Key="FocusGlowBrush" Color="#1F000000"/>
-            <SolidColorBrush x:Key="NavActiveBrush" Color="#1F000000"/>
-            <SolidColorBrush x:Key="NavHoverBrush" Color="#0A000000"/>
-            <SolidColorBrush x:Key="NavPressedBrush" Color="#14000000"/>
+            <SolidColorBrush x:Key="NavActiveBrush" Color="#14000000"/>
+            <SolidColorBrush x:Key="NavHoverBrush" Color="#09000000"/>
+            <SolidColorBrush x:Key="NavPressedBrush" Color="#10000000"/>
             <SolidColorBrush x:Key="ChipFillBrush" Color="#08000000"/>
             <SolidColorBrush x:Key="ChipFillHoverBrush" Color="#12000000"/>
             <SolidColorBrush x:Key="SwitchOffBrush" Color="#2E000000"/>
@@ -80,6 +80,11 @@
             <SolidColorBrush x:Key="PosterRatingBackgroundBrush" Color="#7A0C0E12"/>
             <SolidColorBrush x:Key="PosterRatingBorderBrush" Color="Transparent"/>
             <SolidColorBrush x:Key="PosterRatingForegroundBrush" Color="#FFFFFFFF"/>
+            <SolidColorBrush x:Key="CardRemoveBackgroundBrush" Color="#7A0C0E12"/>
+            <SolidColorBrush x:Key="CardRemoveHoverBrush" Color="#CCBF2618"/>
+            <SolidColorBrush x:Key="CardRemovePressedBrush" Color="#E6A52315"/>
+            <SolidColorBrush x:Key="CardRemoveBorderBrush" Color="#24FFFFFF"/>
+            <SolidColorBrush x:Key="CardRemoveForegroundBrush" Color="#F5FFFFFF"/>
             <SolidColorBrush x:Key="PopupItemHoverBrush" Color="#0F000000"/>
             <SolidColorBrush x:Key="PopupItemPressedBrush" Color="#1A000000"/>
             <SolidColorBrush x:Key="PopupDividerBrush" Color="#14000000"/>
@@ -262,9 +267,9 @@
             <SolidColorBrush x:Key="InputCaretBrush" Color="#FFA4A9B3"/>
             <SolidColorBrush x:Key="FocusStrokeBrush" Color="#D9FFFFFF"/>
             <SolidColorBrush x:Key="FocusGlowBrush" Color="#24FFFFFF"/>
-            <SolidColorBrush x:Key="NavActiveBrush" Color="#1FFFFFFF"/>
-            <SolidColorBrush x:Key="NavHoverBrush" Color="#0DFFFFFF"/>
-            <SolidColorBrush x:Key="NavPressedBrush" Color="#14FFFFFF"/>
+            <SolidColorBrush x:Key="NavActiveBrush" Color="#17FFFFFF"/>
+            <SolidColorBrush x:Key="NavHoverBrush" Color="#0BFFFFFF"/>
+            <SolidColorBrush x:Key="NavPressedBrush" Color="#13FFFFFF"/>
             <SolidColorBrush x:Key="ChipFillBrush" Color="#0CFFFFFF"/>
             <SolidColorBrush x:Key="ChipFillHoverBrush" Color="#17FFFFFF"/>
             <SolidColorBrush x:Key="SwitchOffBrush" Color="#29FFFFFF"/>
@@ -304,6 +309,11 @@
             <SolidColorBrush x:Key="PosterRatingBackgroundBrush" Color="#7A0C0E12"/>
             <SolidColorBrush x:Key="PosterRatingBorderBrush" Color="Transparent"/>
             <SolidColorBrush x:Key="PosterRatingForegroundBrush" Color="#FFFFFFFF"/>
+            <SolidColorBrush x:Key="CardRemoveBackgroundBrush" Color="#7A0C0E12"/>
+            <SolidColorBrush x:Key="CardRemoveHoverBrush" Color="#CCBF2618"/>
+            <SolidColorBrush x:Key="CardRemovePressedBrush" Color="#E6A52315"/>
+            <SolidColorBrush x:Key="CardRemoveBorderBrush" Color="#24FFFFFF"/>
+            <SolidColorBrush x:Key="CardRemoveForegroundBrush" Color="#F5FFFFFF"/>
             <SolidColorBrush x:Key="PopupItemHoverBrush" Color="#17FFFFFF"/>
             <SolidColorBrush x:Key="PopupItemPressedBrush" Color="#24FFFFFF"/>
             <SolidColorBrush x:Key="PopupDividerBrush" Color="#1AFFFFFF"/>
@@ -529,6 +539,11 @@
             <SolidColorBrush x:Key="PosterRatingBackgroundBrush" Color="{ThemeResource SystemColorWindowColor}"/>
             <SolidColorBrush x:Key="PosterRatingBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
             <SolidColorBrush x:Key="PosterRatingForegroundBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+            <SolidColorBrush x:Key="CardRemoveBackgroundBrush" Color="{ThemeResource SystemColorButtonFaceColor}"/>
+            <SolidColorBrush x:Key="CardRemoveHoverBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
+            <SolidColorBrush x:Key="CardRemovePressedBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
+            <SolidColorBrush x:Key="CardRemoveBorderBrush" Color="{ThemeResource SystemColorButtonTextColor}"/>
+            <SolidColorBrush x:Key="CardRemoveForegroundBrush" Color="{ThemeResource SystemColorButtonTextColor}"/>
             <SolidColorBrush x:Key="PopupItemHoverBrush" Color="{ThemeResource SystemColorWindowColor}"/>
             <SolidColorBrush x:Key="PopupItemPressedBrush" Color="{ThemeResource SystemColorWindowColor}"/>
             <SolidColorBrush x:Key="PopupDividerBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
@@ -701,7 +716,7 @@
     <CornerRadius x:Key="CornerRadiusXL">16</CornerRadius>
     <CornerRadius x:Key="CornerRadiusPill">999</CornerRadius>
     <CornerRadius x:Key="SoftControlCornerRadius">12</CornerRadius>
-    <CornerRadius x:Key="ItemCornerRadius">8</CornerRadius>
+    <CornerRadius x:Key="ItemCornerRadius">10</CornerRadius>
     <CornerRadius x:Key="PopupCornerRadius">14</CornerRadius>
     <CornerRadius x:Key="MenuCornerRadius">10</CornerRadius>
     <CornerRadius x:Key="MenuItemCornerRadius">6</CornerRadius>

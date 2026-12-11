@@ -412,7 +412,13 @@ public sealed class QueryCache(IUiScheduler scheduler, QueryPersistence persiste
         public void Invalidate()
         {
             Observation[] all;
-            lock (sync) { if (ended) return; updated = DateTimeOffset.MinValue; all = observers.ToArray(); }
+            lock (sync)
+            {
+                if (ended) return;
+                StopLocked();
+                updated = DateTimeOffset.MinValue;
+                all = observers.ToArray();
+            }
             foreach (var observer in all) _ = Start(observer);
         }
         public void Reset()
