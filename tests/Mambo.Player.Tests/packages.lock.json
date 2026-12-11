@@ -180,7 +180,7 @@
       "mambo.player": {
         "type": "Project",
         "dependencies": {
-          "Mambo.Core": "[1.0.0, )"
+          "Mambo.Core": "[0.2.0, )"
         }
       },
       "CommunityToolkit.Mvvm": {
