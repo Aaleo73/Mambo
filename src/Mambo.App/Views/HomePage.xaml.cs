@@ -44,7 +44,6 @@ public sealed partial class HomePage : UserControl, INavigablePage, IDisposable
         try
         {
             Hero.Initialize(window, transitions);
-            for (var i = 0; i < 6; i++) SkeletonCards.Children.Add(CardSkeleton.Create(landscape: true));
             shell.PropertyChanged += OnShellPropertyChanged;
             SizeChanged += OnSizeChanged;
             Loaded += OnLoaded;
@@ -170,9 +169,9 @@ public sealed partial class HomePage : UserControl, INavigablePage, IDisposable
     {
         var loading = content?.IsLoading ?? false;
         var failed = content?.HasError ?? false;
-        SkeletonPanel.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
+        UpdateHeroVisibility();
         LoadFailed.Visibility = failed ? Visibility.Visible : Visibility.Collapsed;
-        ContentPanel.Visibility = content?.HasContent == true ? Visibility.Visible : Visibility.Collapsed;
+        ContentPanel.Visibility = loading || content?.HasContent == true ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void OnSlidesChanged(object? sender, EventArgs e)
@@ -185,7 +184,11 @@ public sealed partial class HomePage : UserControl, INavigablePage, IDisposable
     private void UpdateHeroVisibility()
     {
         Hero.Visibility = Hero.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        RailList.Margin = new Thickness(0, Hero.Count > 0 ? 0 : 20, 0, 0);
+        var pending = Hero.Count == 0 && content?.IsHeroLoading == true;
+        HeroSkeleton.Visibility = pending ? Visibility.Visible : Visibility.Collapsed;
+        var showStage = pending || Hero.Count > 0;
+        HeroStage.Visibility = showStage ? Visibility.Visible : Visibility.Collapsed;
+        RailList.Margin = new Thickness(0, showStage ? 0 : 20, 0, 0);
     }
 
     private void UpdateDots()
@@ -196,15 +199,13 @@ public sealed partial class HomePage : UserControl, INavigablePage, IDisposable
 
     private void UpdateHeroHeight()
     {
-        var height = HeroArt.Height(XamlRoot?.Size.Height ?? ActualHeight, ActualWidth);
-        Hero.Height = height;
-        HeroSkeleton.Height = height;
+        HeroStage.Height = HeroArt.Height(XamlRoot?.Size.Height ?? ActualHeight, ActualWidth);
         UpdateBackdropGeometry();
     }
 
     private void OnScrollViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
     {
-        if (Hero.Height > 0) Hero.SetVisibleFraction(Math.Max(0, (Hero.Height - Scroller.VerticalOffset) / Hero.Height));
+        if (HeroStage.Height > 0) Hero.SetVisibleFraction(Math.Max(0, (HeroStage.Height - Scroller.VerticalOffset) / HeroStage.Height));
         UpdateBackdropGeometry();
     }
 
@@ -214,7 +215,7 @@ public sealed partial class HomePage : UserControl, INavigablePage, IDisposable
     {
         if (!active || owner is null || disposed) return;
         scrollProperties ??= Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetScrollViewerManipulationPropertySet(Scroller);
-        transitions.UpdateBackdropGeometry(owner, Scroller.VerticalOffset, ActualWidth, Hero.Height + HeroArt.FadeExtent, scrollProperties);
+        transitions.UpdateBackdropGeometry(owner, Scroller.VerticalOffset, ActualWidth, HeroStage.Height + HeroArt.FadeExtent, scrollProperties);
     }
 
     /// <summary>引导标题按内容宽度（去掉左右各 40 的留白）定字号。</summary>

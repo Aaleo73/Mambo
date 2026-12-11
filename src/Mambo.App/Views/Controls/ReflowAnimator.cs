@@ -3,49 +3,55 @@ using Mambo.App.Themes;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
 
 namespace Mambo.App.Views.Controls;
 
 /// <summary>
-/// 卡片移除后的 GPU FLIP 补位动效：
-/// 移除前快照当前已实现卡片在容器内的坐标，在下一次 LayoutUpdated 同帧把发生位移的兄弟卡片
+/// 修改网格前快照当前已实现卡片在容器内的坐标，在下一次 LayoutUpdated 同帧把发生位移的卡片
 /// 通过合成层 Translation 从旧位置平滑滑到新位置，不触碰 CardBase 内部 Layout 的悬停上浮动画。
 /// </summary>
 internal sealed class ReflowAnimator : IDisposable
 {
     private readonly ItemsRepeater repeater;
-    private readonly Func<int> itemCount;
     private readonly Dictionary<string, Point> snapshot = new(StringComparer.Ordinal);
+    private readonly HashSet<CardBase> translated = [];
     private bool armed;
     private bool disposed;
 
-    public ReflowAnimator(ItemsRepeater repeater, Func<int> itemCount)
+    public ReflowAnimator(ItemsRepeater repeater)
     {
         ArgumentNullException.ThrowIfNull(repeater);
-        ArgumentNullException.ThrowIfNull(itemCount);
         this.repeater = repeater;
-        this.itemCount = itemCount;
+        repeater.ElementClearing += OnElementClearing;
     }
 
     public void Capture()
     {
-        if (disposed || !repeater.IsLoaded || !Motion.AnimationsEnabled || !Motion.IsActive(repeater) || Motion.IsEntranceSuppressed(repeater))
-            return;
+        if (armed || !CanAnimate) return;
 
-        snapshot.Clear();
-        var count = itemCount();
-        for (var i = 0; i < count; i++)
+        foreach (var card in RealizedCards())
         {
-            if (repeater.TryGetElement(i) is not CardBase { Item: { } model, IsLoaded: true } card) continue;
-            if (TryOrigin(card, out var origin)) snapshot[model.Id] = origin;
+            if (card.Item is { } model && TryOrigin(card, out var origin)) snapshot[model.Id] = origin;
         }
         if (snapshot.Count == 0) return;
 
-        if (!armed)
+        ResetTranslations();
+        armed = true;
+        repeater.LayoutUpdated += OnLayoutUpdated;
+    }
+
+    private bool CanAnimate => !disposed && repeater.IsLoaded && Motion.AnimationsEnabled && Motion.IsActive(repeater)
+        && !Motion.IsEntranceSuppressed(repeater);
+
+    private IEnumerable<CardBase> RealizedCards()
+    {
+        var count = VisualTreeHelper.GetChildrenCount(repeater);
+        for (var i = 0; i < count; i++)
         {
-            armed = true;
-            repeater.LayoutUpdated += OnLayoutUpdated;
+            if (VisualTreeHelper.GetChild(repeater, i) is CardBase { IsLoaded: true } card && repeater.GetElementIndex(card) >= 0)
+                yield return card;
         }
     }
 
@@ -57,12 +63,14 @@ internal sealed class ReflowAnimator : IDisposable
             repeater.LayoutUpdated -= OnLayoutUpdated;
         }
         snapshot.Clear();
+        ResetTranslations();
     }
 
     public void Dispose()
     {
         if (disposed) return;
         disposed = true;
+        repeater.ElementClearing -= OnElementClearing;
         Cancel();
     }
 
@@ -70,17 +78,15 @@ internal sealed class ReflowAnimator : IDisposable
     {
         armed = false;
         repeater.LayoutUpdated -= OnLayoutUpdated;
-        if (disposed || snapshot.Count == 0 || !repeater.IsLoaded || !Motion.AnimationsEnabled || !Motion.IsActive(repeater))
+        if (!CanAnimate)
         {
             snapshot.Clear();
             return;
         }
 
-        var count = itemCount();
-        for (var i = 0; i < count; i++)
+        foreach (var card in RealizedCards())
         {
-            if (repeater.TryGetElement(i) is not CardBase { Item: { } model, IsLoaded: true } card) continue;
-            if (!snapshot.TryGetValue(model.Id, out var oldOrigin)) continue;
+            if (card.Item is not { } model || !snapshot.TryGetValue(model.Id, out var oldOrigin)) continue;
             if (!TryOrigin(card, out var newOrigin)) continue;
 
             var dx = oldOrigin.X - newOrigin.X;
@@ -97,9 +103,28 @@ internal sealed class ReflowAnimator : IDisposable
             move.InsertKeyFrame(0f, new Vector3((float)dx, (float)dy, 0));
             move.InsertKeyFrame(1f, Vector3.Zero, ease);
             visual.Properties.StartAnimation("Translation", move);
+            translated.Add(card);
         }
 
         snapshot.Clear();
+    }
+
+    private void OnElementClearing(ItemsRepeater sender, ItemsRepeaterElementClearingEventArgs args)
+    {
+        if (translated.Count > 0 && args.Element is CardBase card && translated.Remove(card)) ResetTranslation(card);
+    }
+
+    private void ResetTranslations()
+    {
+        foreach (var card in translated) ResetTranslation(card);
+        translated.Clear();
+    }
+
+    private static void ResetTranslation(CardBase card)
+    {
+        var properties = ElementCompositionPreview.GetElementVisual(card).Properties;
+        properties.StopAnimation("Translation");
+        properties.InsertVector3("Translation", Vector3.Zero);
     }
 
     private bool TryOrigin(UIElement element, out Point origin)

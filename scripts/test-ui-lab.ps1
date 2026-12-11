@@ -5,7 +5,8 @@ param(
     [string]$AppDirectory,
     [string]$ReportPath,
     [ValidateRange(1, 5)][int]$MaxAttempts = 3,
-    [ValidateSet('All', 'InputCaret', 'LibraryFilters')][string]$Focus = 'All',
+    [ValidateSet('All', 'InputCaret', 'LibraryFilters', 'Performance')][string]$Focus = 'All',
+    [switch]$FromStartup,
     [switch]$NoBuild
 )
 $ErrorActionPreference = 'Stop'
@@ -22,8 +23,13 @@ $launch = @{ ArgumentList = @('--ui-smoke'); WorkingDirectory = $repoRoot; PassT
 $timeout = 330000
 $effectiveReportPath = Join-Path $repoRoot "artifacts/ui-$kind.json"
 if ($Focus -ne 'All') {
-    $probe = if ($Focus -eq 'InputCaret') { 'input-caret' } else { 'library-filters' }
+    $probe = switch ($Focus) {
+        'InputCaret' { 'input-caret' }
+        'LibraryFilters' { 'library-filters' }
+        'Performance' { 'perf-probe' }
+    }
     $launch.ArgumentList += "--$probe-only"
+    if ($Focus -eq 'Performance' -and $FromStartup) { $launch.ArgumentList += '--perf-from-startup' }
     $launch.WorkingDirectory = Join-Path $repoRoot "artifacts/$probe/$([Guid]::NewGuid().ToString('N'))"
     $null = [IO.Directory]::CreateDirectory($launch.WorkingDirectory)
     $effectiveReportPath = Join-Path $launch.WorkingDirectory 'report.json'
@@ -114,6 +120,14 @@ try {
         if ($process.ExitCode -ne 0) { throw "界面验证退出码 $($process.ExitCode)。" }
         if (-not (Test-Path -LiteralPath $effectiveReportPath) -or (Get-Item -LiteralPath $effectiveReportPath).LastWriteTimeUtc -le $stamp) { throw '界面验证没有写出新报告。' }
         $report = Get-Content -LiteralPath $effectiveReportPath -Raw | ConvertFrom-Json
+        if ($Focus -eq 'Performance') {
+            if (-not $report.Passed) {
+                $failure = if ($report.Performance -and $report.Performance.Reason) { $report.Performance.Reason } else { $report.FailureStage }
+                throw "大库采样未完成（$failure）。报告：$effectiveReportPath"
+            }
+            Write-Host "大库采样完成，共 $($report.Performance.LoadedItems) 项。报告：$effectiveReportPath"
+            return
+        }
         if ($Focus -ne 'All') {
             if (-not $report.Passed) { throw "专项检查未通过（$($report.Stage)，$($report.FailureKind)）。报告：$effectiveReportPath" }
             Write-Host "专项检查通过，共 $(@($report.Checks.PSObject.Properties).Count) 项。报告：$effectiveReportPath"

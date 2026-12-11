@@ -13,19 +13,6 @@ public sealed partial class PosterCard : CardBase
     public static readonly DependencyProperty IsAdaptiveProperty = DependencyProperty.Register(nameof(IsAdaptive), typeof(bool), typeof(PosterCard),
         new PropertyMetadata(false, (d, _) => ((PosterCard)d).ApplySizing()));
 
-    private static double cachedPosterWidth;
-    private static double cachedPosterHeight;
-
-    private static (double Width, double Height) BaseSize()
-    {
-        if (cachedPosterWidth <= 0)
-        {
-            cachedPosterWidth = (double)Application.Current.Resources["PosterWidth"];
-            cachedPosterHeight = (double)Application.Current.Resources["PosterHeight"];
-        }
-        return (cachedPosterWidth, cachedPosterHeight);
-    }
-
     public PosterCard()
     {
         InitializeComponent();
@@ -42,7 +29,7 @@ public sealed partial class PosterCard : CardBase
 
     private void ApplySizing()
     {
-        var (width, _) = BaseSize();
+        var width = CardArtSize.Poster.Width;
         Width = IsAdaptive ? double.NaN : width;
         Picture.DecodeWidth = IsAdaptive ? 0 : width;
         UpdateArtHeight(IsAdaptive ? double.NaN : width);
@@ -58,8 +45,7 @@ public sealed partial class PosterCard : CardBase
 
     private void UpdateArtHeight(double width)
     {
-        var (baseWidth, baseHeight) = BaseSize();
-        var height = double.IsFinite(width) && width > 0 ? Math.Round(width * baseHeight / baseWidth) : baseHeight;
+        var height = CardArtSize.Poster.HeightAt(width);
         if (ArtRow.Height.GridUnitType != GridUnitType.Pixel || ArtRow.Height.Value != height)
             ArtRow.Height = new GridLength(height);
     }

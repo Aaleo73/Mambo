@@ -4,7 +4,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     IsHitTestVisible="False">
     <!-- 单轴左对齐杂志排版：与下方分区标题、第一张卡片共守 24px 左网格线 -->
-    <StackPanel HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="24,0,32,20" MaxWidth="620" Spacing="10">
+    <StackPanel HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="{StaticResource HomeHeroCopyMargin}" MaxWidth="620" Spacing="{StaticResource HeroCopySpacing}">
         <Grid x:Name="LogoArea" MaxWidth="360" HorizontalAlignment="Left">
             <Border x:Name="TitleShadow"/>
             <Image x:Name="LogoImage" MaxWidth="340" MaxHeight="110" Stretch="Uniform" HorizontalAlignment="Left" VerticalAlignment="Bottom"/>

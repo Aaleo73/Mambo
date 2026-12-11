@@ -3,7 +3,7 @@ using Mambo.Core.Contracts;
 
 namespace Mambo.Core.Data;
 
-public sealed record QueryPage<T>(ImmutableArray<T> Items, int? TotalCount, bool HasMore)
+public record QueryPage<T>(ImmutableArray<T> Items, int? TotalCount, bool HasMore)
 {
     public int? NextOffset { get; init; }
 }
@@ -23,6 +23,8 @@ public class ObservablePagedQuery<T> : IPagedQuery<T>
     private bool disposed;
     private bool notificationQueued;
     private ImmutableArray<T> items = [];
+    private long itemsGeneration;
+    private QueryPage<T>? lastPage;
     private AppError? error;
     private int? totalCount;
     private bool initialized;
@@ -44,11 +46,14 @@ public class ObservablePagedQuery<T> : IPagedQuery<T>
         if (initial is not null)
         {
             if (initial.Items.IsDefault) throw new ArgumentException("缓存页条目无效。", nameof(initial));
+            lastPage = initial;
             items = initial.Items; totalCount = initial.TotalCount; hasMore = initial.HasMore; initialized = true;
         }
     }
 
     public ImmutableArray<T> Items { get { lock (gate) return items; } }
+    public PagedItemsSnapshot<T> ItemsSnapshot { get { lock (gate) return new(items, itemsGeneration); } }
+    internal QueryPage<T>? LastPage { get { lock (gate) return lastPage; } }
     public AppError? Error { get { lock (gate) return error; } }
     public int? TotalCount { get { lock (gate) return totalCount; } }
     public bool IsInitialized { get { lock (gate) return initialized; } }
@@ -109,6 +114,8 @@ public class ObservablePagedQuery<T> : IPagedQuery<T>
                 if (!disposed && !cancellation.IsCancellationRequested && requestGeneration == generation)
                 {
                     items = refresh ? page.Items : items.AddRange(page.Items);
+                    if (refresh) itemsGeneration++;
+                    lastPage = page;
                     totalCount = page.TotalCount;
                     hasMore = page.HasMore;
                     initialized = true;

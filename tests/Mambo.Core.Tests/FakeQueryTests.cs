@@ -157,11 +157,17 @@ public sealed class FakeQueryTests
             offset > 0 ? latePage.Task : Task.FromResult(++calls == 1 ?
                 new FakePage<int>([1, 2], 4, true) : new FakePage<int>([7, 8], 2, false)), 2);
         await query.LoadMoreAsync(TestContext.Current.CancellationToken);
+        var previous = query.ItemsSnapshot;
         var loadingMore = query.LoadMoreAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(previous, query.ItemsSnapshot);
         await query.RefreshAsync(TestContext.Current.CancellationToken);
+        var refreshed = query.ItemsSnapshot;
+        Assert.NotEqual(previous.Generation, refreshed.Generation);
+        Assert.Equal(previous.Items.Length, refreshed.Items.Length);
         if (lateFailure) latePage.SetException(Failure());
         else latePage.SetResult(new([3, 4], 4, false));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => loadingMore);
+        Assert.Equal(refreshed, query.ItemsSnapshot);
         Assert.Equal([7, 8], query.Items);
         Assert.Equal(2, query.TotalCount);
         Assert.False(query.IsLoading);

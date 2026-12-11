@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using Mambo.App.Images;
 using Mambo.App.ViewModels;
 using Mambo.App.Views;
+using Mambo.App.Views.Controls;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -22,13 +23,21 @@ internal static class UiPerformanceProbe
     private static readonly TimeSpan ScrollWindow = TimeSpan.FromSeconds(1.8);
     private static readonly TimeSpan SamplePeriod = TimeSpan.FromMilliseconds(250);
 
-    public static async Task<UiPerformanceReport> RunAsync(LibraryPage page, CancellationToken cancellationToken)
+    public static async Task<UiPerformanceReport> RunAsync(LibraryPage page, CancellationToken cancellationToken,
+        long? navigationStart = null, int? refreshRate = null)
     {
         ArgumentNullException.ThrowIfNull(page);
-        var report = new UiPerformanceReport();
+        var report = new UiPerformanceReport { RefreshRateHz = refreshRate };
+        var performanceFocus = navigationStart.HasValue;
+        if (performanceFocus)
+        {
+            report.MemoryMetric = "Whole-process private bytes after the first viewport and at load/scroll checkpoints. During each scroll, a background worker samples private bytes and active image calls about every 250 ms without forcing GC.";
+            report.VisualMetric = "SampleCount and visual-tree maxima cover only the start and end of each scroll. PrivateMemorySampleCount counts independent background samples.";
+        }
         var watch = Stopwatch.StartNew();
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(Budget);
+        var budget = navigationStart.HasValue ? Budget + TimeSpan.FromSeconds(12) : Budget;
+        deadline.CancelAfter(budget);
         var token = deadline.Token;
         using var process = Process.GetCurrentProcess();
         var scroller = page.FindName("Scroller") as ScrollViewer;
@@ -49,7 +58,7 @@ internal static class UiPerformanceProbe
             report.ViewportWidth = scroller.ViewportWidth;
             report.ViewportHeight = scroller.ViewportHeight;
             report.RasterizationScale = page.XamlRoot.RasterizationScale;
-            report.PrivateBytesBeforeLoad = ReadPrivateBytes(process);
+            if (!performanceFocus) report.PrivateBytesBeforeLoad = ReadPrivateBytes(process);
             var cards = page.ViewModel.Cards;
             report.Stage = "WaitForLibrary";
             await WaitForReadyAsync(cards, token);
@@ -65,6 +74,35 @@ internal static class UiPerformanceProbe
                 report.Status = "Unsupported";
                 report.Reason = "当前资料库或筛选结果不是 5000 项演示电影库。";
                 return report;
+            }
+
+            if (navigationStart is { } started)
+            {
+                report.Stage = "FirstViewport";
+                await MeasureFirstViewportAsync(report, scroller, repeater, started, token);
+                report.PrivateBytesBeforeLoad = ReadPrivateBytes(process);
+                report.Stage = "PageBoundary";
+                var initialCount = cards.Items.Count;
+                var oldInspected = cards.ExistingCardsInspected;
+                var oldCreated = cards.CreatedCardCount;
+                var pageEnd = scroller.ScrollableHeight + scroller.ViewportHeight;
+                var forward = await MeasureWindowAsync("PageBoundary", scroller.VerticalOffset, pageEnd,
+                    scroller, repeater, process, loader, refreshRate, performanceFocus, token);
+                report.AppendedItems = cards.Items.Count - initialCount;
+                report.OldCardsInspectedOnAppend = cards.ExistingCardsInspected - oldInspected;
+                report.CardsCreatedOnAppend = cards.CreatedCardCount - oldCreated;
+                report.Stage = "ReturnTwoViewports";
+                var from = scroller.VerticalOffset;
+                var backward = await MeasureWindowAsync("ReturnTwoViewports", from,
+                    Math.Max(0, from - 2 * scroller.ViewportHeight), scroller, repeater, process, loader, refreshRate, performanceFocus, token);
+                report.BrowsingWindows = [forward, backward];
+                report.PeakPrivateBytes = Math.Max(forward.PeakPrivateBytes, backward.PeakPrivateBytes);
+                if (report.AppendedItems <= 0)
+                {
+                    report.Status = "Failed";
+                    report.Reason = "滚过分页边界时未自动追加卡片。";
+                    return report;
+                }
             }
 
             report.Stage = "LoadMetadata";
@@ -105,7 +143,7 @@ internal static class UiPerformanceProbe
             scroller.UpdateLayout();
             report.ScrollableHeight = scroller.ScrollableHeight;
             report.PrivateBytesAfterLoad = ReadPrivateBytes(process);
-            report.PeakPrivateBytes = Math.Max(report.PrivateBytesBeforeLoad, report.PrivateBytesAfterLoad);
+            report.PeakPrivateBytes = Math.Max(report.PeakPrivateBytes, Math.Max(report.PrivateBytesBeforeLoad, report.PrivateBytesAfterLoad));
             if (scroller.ViewportHeight <= 0 || scroller.ScrollableHeight <= scroller.ViewportHeight)
             {
                 report.Status = "Unsupported";
@@ -128,12 +166,12 @@ internal static class UiPerformanceProbe
                 await Task.Delay(250, token);
                 scroller.UpdateLayout();
                 var measurement = await MeasureWindowAsync(window.Name, window.Start, window.Start + distance,
-                    scroller, repeater, process, loader, token);
+                    scroller, repeater, process, loader, refreshRate, performanceFocus, token);
                 measurements.Add(measurement);
                 report.Windows = measurements.ToArray();
                 report.PeakPrivateBytes = Math.Max(report.PeakPrivateBytes, measurement.PeakPrivateBytes);
             }
-            report.FrameTimingSupported = report.Windows.All(window => window.FrameTimingSupported);
+            report.FrameTimingSupported = report.Windows.Concat(report.BrowsingWindows).All(window => window.FrameTimingSupported);
             report.Status = report.FrameTimingSupported ? "Measured" : "Unsupported";
             report.Reason = report.FrameTimingSupported ? "" : "至少一个滚动窗口没有足够的有效渲染时间戳；不推算帧率。";
             report.Stage = "Complete";
@@ -141,7 +179,7 @@ internal static class UiPerformanceProbe
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             report.Status = "Failed";
-            report.Reason = "性能采样超过 20 秒总预算，已在 " + report.Stage + " 阶段取消；不据此推断性能通过。";
+            report.Reason = $"性能采样超过 {budget.TotalSeconds} 秒预算，已在 {report.Stage} 阶段取消。";
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
@@ -172,35 +210,70 @@ internal static class UiPerformanceProbe
             await Task.Delay(10, token);
     }
 
+    private static async Task MeasureFirstViewportAsync(UiPerformanceReport report, ScrollViewer scroller,
+        ItemsRepeater repeater, long navigationStart, CancellationToken token)
+    {
+        while (true)
+        {
+            await GridLoader.NextRenderAsync(token);
+            var visible = 0;
+            var withImage = 0;
+            var ready = 0;
+            for (var index = 0; index < VisualTreeHelper.GetChildrenCount(repeater); index++)
+            {
+                if (VisualTreeHelper.GetChild(repeater, index) is not PosterCard card ||
+                    repeater.GetElementIndex(card) < 0 || !IsVisibleInViewport(card, scroller)) continue;
+                visible++;
+                if (card.Item?.Image is null) continue;
+                withImage++;
+                if (card.FindName("Picture") is RemoteImage { CurrentImage: not null }) ready++;
+            }
+            var elapsed = Stopwatch.GetElapsedTime(navigationStart).TotalMilliseconds;
+            if (visible > 0) report.FirstVisibleCardsMilliseconds ??= elapsed;
+            if (withImage > 0 && ready * 10 >= withImage * 9)
+            {
+                report.FirstViewportPosters90Milliseconds = elapsed;
+                report.FirstViewportPostersReady = ready;
+                report.FirstViewportPostersExpected = withImage;
+                return;
+            }
+        }
+    }
+
+    private static bool IsVisibleInViewport(FrameworkElement element, ScrollViewer scroller)
+    {
+        if (element.ActualWidth <= 0 || element.ActualHeight <= 0 || element.Visibility != Visibility.Visible) return false;
+        var bounds = element.TransformToVisual(scroller)
+            .TransformBounds(new Rect(0, 0, element.ActualWidth, element.ActualHeight));
+        return bounds.Right > 0 && bounds.Left < scroller.ViewportWidth &&
+            bounds.Bottom > 0 && bounds.Top < scroller.ViewportHeight;
+    }
+
     private static async Task<UiScrollMeasurement> MeasureWindowAsync(string name, double start, double end,
-        ScrollViewer scroller, ItemsRepeater repeater, Process process, ImageLoader? loader, CancellationToken token)
+        ScrollViewer scroller, ItemsRepeater repeater, Process process, ImageLoader? loader, int? refreshRate,
+        bool performanceFocus, CancellationToken token)
     {
         var report = new UiScrollMeasurement { Name = name, RequestedStartOffset = start, RequestedEndOffset = end };
         var complete = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var watch = Stopwatch.StartNew();
+        var watch = new Stopwatch();
         var intervals = new List<double>();
         TimeSpan? previousTimestamp = null;
         var unsupportedTimestamp = false;
         var nextSample = TimeSpan.Zero;
         var fetchBefore = loader?.FetchStartedCount;
         var hitBefore = loader?.DecodedHitCount;
-        void Sample()
+        void SampleVisuals()
         {
             var visualChildren = VisualTreeHelper.GetChildrenCount(repeater);
             var realized = 0;
             var visible = 0;
             var visibleImages = 0;
-            var viewport = new Rect(0, 0, scroller.ViewportWidth, scroller.ViewportHeight);
             for (var index = 0; index < visualChildren; index++)
             {
                 if (VisualTreeHelper.GetChild(repeater, index) is not FrameworkElement element ||
                     repeater.GetElementIndex(element) < 0) continue;
                 realized++;
-                if (element.ActualWidth <= 0 || element.ActualHeight <= 0 || element.Visibility != Visibility.Visible) continue;
-                var bounds = element.TransformToVisual(scroller)
-                    .TransformBounds(new Rect(0, 0, element.ActualWidth, element.ActualHeight));
-                if (bounds.Right <= viewport.Left || bounds.Left >= viewport.Right ||
-                    bounds.Bottom <= viewport.Top || bounds.Top >= viewport.Bottom) continue;
+                if (!IsVisibleInViewport(element, scroller)) continue;
                 visible++;
                 visibleImages += CountRemoteImages(element);
             }
@@ -209,8 +282,12 @@ internal static class UiPerformanceProbe
             report.PeakRealizedCards = Math.Max(report.PeakRealizedCards, realized);
             report.PeakVisibleCards = Math.Max(report.PeakVisibleCards, visible);
             report.PeakVisibleRemoteImages = Math.Max(report.PeakVisibleRemoteImages, visibleImages);
-            report.PeakPrivateBytes = Math.Max(report.PeakPrivateBytes, ReadPrivateBytes(process));
-            report.PeakActiveImageCalls = Math.Max(report.PeakActiveImageCalls, loader?.ActiveFetchCount ?? 0);
+            if (!performanceFocus)
+            {
+                report.PeakPrivateBytes = Math.Max(report.PeakPrivateBytes, ReadPrivateBytes(process));
+                report.PrivateMemorySampleCount++;
+                report.PeakActiveImageCalls = Math.Max(report.PeakActiveImageCalls, loader?.ActiveFetchCount ?? 0);
+            }
         }
         void OnRendering(object? sender, object args)
         {
@@ -236,9 +313,9 @@ internal static class UiPerformanceProbe
                 {
                     unsupportedTimestamp = true;
                 }
-                if (watch.Elapsed >= nextSample)
+                if (!performanceFocus && watch.Elapsed >= nextSample)
                 {
-                    Sample();
+                    SampleVisuals();
                     nextSample = watch.Elapsed + SamplePeriod;
                 }
                 var progress = Math.Clamp(watch.Elapsed.TotalMilliseconds / ScrollWindow.TotalMilliseconds, 0, 1);
@@ -248,23 +325,41 @@ internal static class UiPerformanceProbe
             catch (Exception error) { complete.TrySetException(error); }
         }
 
-        CompositionTarget.Rendering += OnRendering;
+        if (performanceFocus) SampleVisuals();
+        using var stopSampling = performanceFocus ? CancellationTokenSource.CreateLinkedTokenSource(token) : null;
+        var backgroundSamples = stopSampling is null ? null :
+            Task.Run(() => SampleProcessAsync(loader, stopSampling.Token), CancellationToken.None);
         try
         {
+            watch.Start();
+            CompositionTarget.Rendering += OnRendering;
             // 启动一个真实滚动更新；后续位置只由真实渲染回调推进。
-            scroller.ChangeView(null, Math.Min(end, start + 1), null, true);
+            scroller.ChangeView(null, start + Math.Sign(end - start), null, true);
             var watchdog = Task.Delay(ScrollWindow + TimeSpan.FromMilliseconds(400), token);
             var finished = await Task.WhenAny(complete.Task, watchdog);
             token.ThrowIfCancellationRequested();
             if (ReferenceEquals(finished, complete.Task)) await complete.Task;
             else report.Reason = "渲染回调没有在采样窗口内驱动完成滚动。";
         }
-        finally { CompositionTarget.Rendering -= OnRendering; }
+        finally
+        {
+            CompositionTarget.Rendering -= OnRendering;
+            if (backgroundSamples is not null)
+            {
+                watch.Stop();
+                await stopSampling!.CancelAsync();
+                var sample = await backgroundSamples;
+                report.PeakPrivateBytes = sample.PeakPrivateBytes;
+                report.PrivateMemorySampleCount = sample.Count;
+                report.PeakActiveImageCalls = sample.PeakActiveImageCalls;
+            }
+        }
 
-        Sample();
+        SampleVisuals();
         report.ElapsedMilliseconds = watch.Elapsed.TotalMilliseconds;
         report.ActualEndOffset = scroller.VerticalOffset;
-        report.ScrollRangeCovered = report.ActualEndOffset - start >= (end - start) * 0.9;
+        report.ScrollRangeCovered = Math.Abs(end - start) > 0 &&
+            Math.Abs(report.ActualEndOffset - end) <= Math.Max(1, Math.Abs(end - start) * 0.1);
         report.FrameTimingSupported = !unsupportedTimestamp && intervals.Count >= 10 && complete.Task.IsCompletedSuccessfully && report.ScrollRangeCovered;
         report.ValidFrameIntervals = intervals.Count;
         if (report.FrameTimingSupported)
@@ -274,6 +369,8 @@ internal static class UiPerformanceProbe
             report.P95FrameMilliseconds = Percentile(intervals, 0.95);
             report.MaximumFrameMilliseconds = intervals[^1];
             report.IntervalsOver60HzBudget = intervals.Count(value => value > 1000d / 60);
+            if (refreshRate is > 0)
+                report.IntervalsOverTwoRefreshPeriods = intervals.Count(value => value > 2000d / refreshRate.Value);
         }
         else if (!report.ScrollRangeCovered) report.Reason = "真实滚动没有覆盖至少 90% 的请求范围，不据此报告帧间隔。";
         else if (report.Reason.Length == 0) report.Reason = "没有足够的单调 RenderingTime 时间戳，不计算帧间隔。";
@@ -283,6 +380,29 @@ internal static class UiPerformanceProbe
             report.DecodedCacheHits = loader.DecodedHitCount - hitBefore!.Value;
         }
         return report;
+    }
+
+    private static async Task<(long PeakPrivateBytes, int Count, int PeakActiveImageCalls)> SampleProcessAsync(
+        ImageLoader? loader, CancellationToken stop)
+    {
+        using var process = Process.GetCurrentProcess();
+        using var timer = new PeriodicTimer(SamplePeriod);
+        var peakPrivateBytes = 0L;
+        var peakActiveImageCalls = 0;
+        var count = 0;
+        try
+        {
+            do
+            {
+                peakPrivateBytes = Math.Max(peakPrivateBytes, ReadPrivateBytes(process));
+                // ActiveFetchCount reads an atomic counter; all XAML objects remain on the UI thread.
+                peakActiveImageCalls = Math.Max(peakActiveImageCalls, loader?.ActiveFetchCount ?? 0);
+                count++;
+            }
+            while (await timer.WaitForNextTickAsync(stop).ConfigureAwait(false));
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        return (peakPrivateBytes, count, peakActiveImageCalls);
     }
 
     private static int CountRemoteImages(DependencyObject parent)
@@ -310,12 +430,23 @@ internal sealed class UiPerformanceReport
     public string Stage { get; set; } = "ValidatePage";
     public string Reason { get; set; } = "";
     public string FrameMetric { get; set; } = "XAML RenderingEventArgs.RenderingTime interval; not GPU presentation";
-    public string Scope { get; set; } = "Local fake 5000-item movie library; 3 windows, 5 viewport heights each; no universal FPS guarantee";
+    public string Scope { get; set; } = "Local fake 5000-item movie library; top/middle/bottom after preload. Performance focus also measures the first viewport, automatic paging and a two-viewport return.";
     public string MemoryMetric { get; set; } = "Whole-process private bytes; sampled every 250 ms; no forced GC";
+    public string VisualMetric { get; set; } = "Realized and visible XAML elements sampled with process memory in the render callback about every 250 ms and once at the end.";
     public string ImageMetric { get; set; } = "IImageService.FetchAsync calls including byte-cache hits; decoded-cache hits counted separately";
     public int ExpectedItems { get; set; } = 5000;
     public int LoadedItems { get; set; }
     public int? TotalItems { get; set; }
+    public int? RefreshRateHz { get; set; }
+    public string? NavigationOrigin { get; set; }
+    public double? FirstVisibleCardsMilliseconds { get; set; }
+    public double? FirstViewportPosters90Milliseconds { get; set; }
+    public int FirstViewportPostersReady { get; set; }
+    public int FirstViewportPostersExpected { get; set; }
+    public int AppendedItems { get; set; }
+    public long OldCardsInspectedOnAppend { get; set; }
+    public long CardsCreatedOnAppend { get; set; }
+    public UiScrollMeasurement[] BrowsingWindows { get; set; } = [];
     public bool AllItemsLoaded { get; set; }
     public bool FrameTimingSupported { get; set; }
     public double ElapsedMilliseconds { get; set; }
@@ -350,7 +481,9 @@ internal sealed class UiScrollMeasurement
     public double? P95FrameMilliseconds { get; set; }
     public double? MaximumFrameMilliseconds { get; set; }
     public int? IntervalsOver60HzBudget { get; set; }
+    public int? IntervalsOverTwoRefreshPeriods { get; set; }
     public int SampleCount { get; set; }
+    public int PrivateMemorySampleCount { get; set; }
     public int PeakVisualChildren { get; set; }
     public int PeakRealizedCards { get; set; }
     public int PeakVisibleCards { get; set; }

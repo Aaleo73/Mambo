@@ -7,40 +7,45 @@ using Microsoft.UI.Xaml.Hosting;
 namespace Mambo.App.Views.Controls;
 
 /// <summary>Card feedback: hover/focus −4 DIP, press −2 DIP, release with Feedback/EaseOut. Rails keep 8 DIP of headroom above the cards.</summary>
-internal static class CardMotion
+internal sealed class CardMotion(UIElement target)
 {
     private const float HoverLift = -4;
     private const float PressLift = -2;
 
-    public static void Lift(UIElement element, bool up) => Move(element, up ? HoverLift : 0, Motion.Feedback);
+    private Visual? visual;
+    internal UIElement Target { get; } = target;
 
-    public static void Press(UIElement element, bool pressed, bool hovering) =>
-        Move(element, pressed ? PressLift : hovering ? HoverLift : 0, pressed ? Motion.Press : Motion.Feedback);
+    public void Lift(bool up) => Move(up ? HoverLift : 0, Motion.Feedback);
 
-    public static void Reset(UIElement element)
+    public void Press(bool pressed, bool hovering) =>
+        Move(pressed ? PressLift : hovering ? HoverLift : 0, pressed ? Motion.Press : Motion.Feedback);
+
+    public void Reset()
     {
-        var visual = ElementCompositionPreview.GetElementVisual(element);
-        if (visual.Properties.TryGetVector3("Translation", out _) != CompositionGetValueStatus.Succeeded) return;
+        // 大多数滚过的卡片从未悬停，换绑和离页时无需为它们取得交接 Visual。
+        if (visual is null) return;
         visual.Properties.StopAnimation("Translation");
         visual.Properties.InsertVector3("Translation", Vector3.Zero);
+        visual = null;
     }
 
-    private static void Move(UIElement element, float y, TimeSpan duration)
+    private void Move(float y, TimeSpan duration)
     {
-        ElementCompositionPreview.SetIsTranslationEnabled(element, true);
-        var visual = ElementCompositionPreview.GetElementVisual(element);
-        if (visual.Properties.TryGetVector3("Translation", out _) != CompositionGetValueStatus.Succeeded)
-            visual.Properties.InsertVector3("Translation", Vector3.Zero);
-        var target = new Vector3(0, y, 0);
-        if (!Motion.AnimationsEnabled || !Motion.IsActive(element) || Motion.IsEntranceSuppressed(element))
+        if (!Motion.AnimationsEnabled || !Motion.IsActive(Target) || Motion.IsEntranceSuppressed(Target))
         {
-            Reset(element);
+            Reset();
             return;
+        }
+        if (visual is null)
+        {
+            ElementCompositionPreview.SetIsTranslationEnabled(Target, true);
+            visual = ElementCompositionPreview.GetElementVisual(Target);
+            visual.Properties.InsertVector3("Translation", Vector3.Zero);
         }
         var compositor = visual.Compositor;
         using var animation = compositor.CreateVector3KeyFrameAnimation();
         using var easing = Motion.CreateEasing(compositor, Motion.EaseOut);
-        animation.InsertKeyFrame(1, target, easing);
+        animation.InsertKeyFrame(1, new Vector3(0, y, 0), easing);
         animation.Duration = duration;
         visual.Properties.StartAnimation("Translation", animation);
     }

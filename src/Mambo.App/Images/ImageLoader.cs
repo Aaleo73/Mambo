@@ -33,6 +33,7 @@ public sealed class ImageLoader : IDisposable
     internal long FetchStartedCount => Interlocked.Read(ref fetchStartedCount);
     internal long DecodedHitCount => Interlocked.Read(ref decodedHitCount);
     internal int ActiveFetchCount => Volatile.Read(ref activeFetchCount);
+    internal bool HasPendingDecodes => inFlight.Count != 0;
 
     /// <summary>缓存键使用物理像素宽度，避免不同 DPI 下复用低分辨率位图。</summary>
     public BitmapImage? TryGetDecoded(ImageRef image, int pixelWidth)

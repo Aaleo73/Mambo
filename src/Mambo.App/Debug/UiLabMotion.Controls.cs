@@ -138,9 +138,14 @@ internal static partial class UiLabSmoke
             poster.Item = firstModel;
             await MotionUntilAsync(() => Equals(picture.Source, firstImage) && picture.CurrentImage is not null && !picture.IsLoading, token);
             await MotionUntilAsync(() => !picture.IsRevealing, token);
+            var pendingOnCacheHit = 0;
+            void CountPending(object? sender, EventArgs args) => pendingOnCacheHit++;
+            picture.Pending += CountPending;
             poster.Item = secondModel;
             await MotionUntilAsync(() => ReferenceEquals(secondBitmap, picture.CurrentImage), token);
-            MotionCheck(report, "CachedImageDoesNotRevealAgain", !picture.IsRevealing && poster.FindName("Copy").As<FrameworkElement>().Opacity == 1);
+            picture.Pending -= CountPending;
+            MotionCheck(report, "CachedImageDoesNotRevealAgain", pendingOnCacheHit == 0 && !picture.IsRevealing &&
+                poster.FindName("Copy").As<FrameworkElement>().Opacity == 1);
             var noImage = new MediaCardViewModel(data.Items[0] with { Images = [] }, CardContext.Library, false);
             poster.Item = noImage;
             await AwaitNextRenderingAsync(token);

@@ -17,6 +17,7 @@ public sealed partial class EpisodeCard : UserControl, IMotionParticipant
         new PropertyMetadata(null, (d, _) => ((EpisodeCard)d).SettleMotion()));
 
     private static readonly Vector3 HiddenPlayScale = new(0.86f, 0.86f, 1f);
+    private readonly CardMotion motion;
     private bool hovering;
     private bool pressed;
     private bool active;
@@ -28,6 +29,7 @@ public sealed partial class EpisodeCard : UserControl, IMotionParticipant
     public EpisodeCard()
     {
         InitializeComponent();
+        motion = new CardMotion(Layout);
         SetRevealed(false);
         SetPlayButtonVisual(visible: false, animate: false);
         Picture.Pending += (_, _) => SetRevealed(false);
@@ -84,20 +86,21 @@ public sealed partial class EpisodeCard : UserControl, IMotionParticipant
         hovering = pressed = false;
         active = IsCardFocused();
         if (Layout is null) return;
-        CardMotion.Reset(Layout);
+        motion?.Reset();
         VisualStateManager.GoToState(this, active ? "Hover" : "Rest", false);
         SetPlayButtonVisual(active, animate: false);
     }
 
     private void SetActive(bool value)
     {
+        if (value == active) return;
+        if (value && ScrollHoverGuard.IsSuppressed && !IsCardFocused()) return;
         if (!IsLoaded || !Motion.IsActive(this)) { SettleMotion(); return; }
-        if (value && !IsCardFocused() && ScrollHoverGuard.IsSuppressed) return;
         active = value;
         VisualStateManager.GoToState(this, value ? "Hover" : "Rest", true);
         SetPlayButtonVisual(value, animate: true);
         if (pressed) return;
-        CardMotion.Lift(Layout, value);
+        motion.Lift(value);
     }
 
     private void OnPointerEntered(object sender, PointerRoutedEventArgs e)
@@ -132,8 +135,9 @@ public sealed partial class EpisodeCard : UserControl, IMotionParticipant
 
     private void Press(bool down)
     {
+        if (pressed == down) return;
         if (!IsLoaded || !Motion.IsActive(this)) { SettleMotion(); return; }
         pressed = down;
-        CardMotion.Press(Layout, down, active);
+        motion.Press(down, active);
     }
 }

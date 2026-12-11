@@ -24,7 +24,7 @@ public sealed partial class RemoteImage : Grid, IMotionParticipant
     public static readonly DependencyProperty StretchProperty = DependencyProperty.Register(nameof(Stretch), typeof(Stretch), typeof(RemoteImage),
         new PropertyMetadata(Stretch.UniformToFill, (d, e) => ((RemoteImage)d).brush.Stretch = (Stretch)e.NewValue));
 
-    private readonly Border picture = new() { Opacity = 0 };
+    private readonly Border picture = new();
     private readonly ImageBrush brush = new() { Stretch = Stretch.UniformToFill };
     private CompositionScopedBatch? fadeBatch;
     private CancellationTokenSource? loading;
@@ -85,7 +85,6 @@ public sealed partial class RemoteImage : Grid, IMotionParticipant
         Cancel();
         brush.ImageSource = null;
         displayedPixelWidth = 0;
-        SettleMotion();
     }
 
     private void OnRootChanged(XamlRoot sender, XamlRootChangedEventArgs args)
@@ -99,7 +98,9 @@ public sealed partial class RemoteImage : Grid, IMotionParticipant
 
     private void QueueResolutionRefresh()
     {
-        if (!IsLoaded) return;
+        if (!IsLoaded || XamlRoot is not { } root) return;
+        var width = ImageLoader.GetPixelWidth(DisplayWidth, root.RasterizationScale);
+        if (width <= Math.Max(displayedPixelWidth, requestedPixelWidth)) return;
         // 已有成图且正在调整窗口尺寸时防抖 110ms，拖动期间靠 GPU 平滑缩放、停手后再补齐精确分辨率，避免整屏连续重解码。
         if (brush.ImageSource is not null)
         {
@@ -154,29 +155,40 @@ public sealed partial class RemoteImage : Grid, IMotionParticipant
     private async void Reload(bool keepCurrent = false)
     {
         Cancel();
-        if (!keepCurrent)
+        if (!IsLoaded || XamlRoot is not { } root)
         {
-            picture.Opacity = 0;
-            brush.ImageSource = null;
-            displayedPixelWidth = 0;
-            Pending?.Invoke(this, EventArgs.Empty);
+            if (!keepCurrent && displayedPixelWidth > 0)
+            {
+                brush.ImageSource = null;
+                displayedPixelWidth = 0;
+                Pending?.Invoke(this, EventArgs.Empty);
+            }
+            return;
         }
-        if (!IsLoaded || XamlRoot is null) return;
         if (Source is not ImageRef image || ImageLoader.Current is not { } loader)
         {
+            brush.ImageSource = null;
+            displayedPixelWidth = 0;
             Settled?.Invoke(this, false);
             return;
         }
         var width = DisplayWidth;
-        var scale = XamlRoot.RasterizationScale;
+        var scale = root.RasterizationScale;
         var pixelWidth = ImageLoader.GetPixelWidth(width, scale);
-        if (pixelWidth == 0) return;
-        if (loader.TryGetDecoded(image, pixelWidth) is { } cached)
+        if (pixelWidth > 0 && loader.TryGetDecoded(image, pixelWidth) is { } cached)
         {
+            // 复用容器时让缓存命中的新图直接替换旧图，角标无需先隐藏再显示。
             displayedPixelWidth = pixelWidth;
             Show(cached, animate: false);
             return;
         }
+        if (!keepCurrent)
+        {
+            brush.ImageSource = null;
+            displayedPixelWidth = 0;
+            Pending?.Invoke(this, EventArgs.Empty);
+        }
+        if (pixelWidth == 0) return;
         var cts = new CancellationTokenSource();
         var version = generation;
         var token = cts.Token;
@@ -215,10 +227,9 @@ public sealed partial class RemoteImage : Grid, IMotionParticipant
     {
         brush.ImageSource = source;
         var reveal = animate && IsLoaded && Motion.IsActive(this) && Motion.AnimationsEnabled && !Motion.IsEntranceSuppressed(this);
-        picture.Opacity = 1;
-        var visual = ElementCompositionPreview.GetElementVisual(picture);
         if (reveal)
         {
+            var visual = ElementCompositionPreview.GetElementVisual(picture);
             visual.Opacity = 0;
             var compositor = visual.Compositor;
             using var easing = Motion.CreateEasing(compositor, Motion.EaseOut);
@@ -230,7 +241,6 @@ public sealed partial class RemoteImage : Grid, IMotionParticipant
             visual.StartAnimation("Opacity", animation);
             fadeBatch.End();
         }
-        else visual.Opacity = 1;
         ImageOpened?.Invoke(this, EventArgs.Empty);
         Settled?.Invoke(this, reveal);
     }
@@ -240,16 +250,13 @@ public sealed partial class RemoteImage : Grid, IMotionParticipant
 
     public void SettleMotion()
     {
-        if (fadeBatch is { } batch)
-        {
-            fadeBatch = null;
-            batch.Completed -= OnFadeCompleted;
-            batch.Dispose();
-        }
+        if (fadeBatch is not { } batch) return;
+        fadeBatch = null;
+        batch.Completed -= OnFadeCompleted;
+        batch.Dispose();
         var visual = ElementCompositionPreview.GetElementVisual(picture);
         visual.StopAnimation("Opacity");
-        picture.Opacity = brush.ImageSource is null ? 0 : 1;
-        visual.Opacity = (float)picture.Opacity;
+        visual.Opacity = 1;
     }
 
     private void OnFadeCompleted(object sender, CompositionBatchCompletedEventArgs args)

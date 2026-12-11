@@ -92,8 +92,8 @@ public sealed partial class SearchGroupViewModel : ObservableObject, IDisposable
 
     private void Update()
     {
-        CountText = Cards.TotalCount is { } total ? $"{total} 项" : $"{Cards.Items.Count} 项";
-        IsVisible = Cards.Items.Count > 0 || Cards.HasError;
+        CountText = Cards.IsLoadingFirst ? "" : $"{Cards.TotalCount ?? Cards.Items.Count} 项";
+        IsVisible = Cards.IsLoadingFirst || Cards.Items.Count > 0 || Cards.HasError;
         CanLoadMore = Cards.HasMore && !Cards.IsLoadingMore && !Cards.HasMoreError;
     }
 }
@@ -138,6 +138,9 @@ public sealed partial class SearchViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     public partial bool IsLoading { get; private set; }
+
+    [ObservableProperty]
+    public partial bool IsDiscoveringGroups { get; private set; }
 
     [ObservableProperty]
     public partial bool HasNoResults { get; private set; }
@@ -217,7 +220,8 @@ public sealed partial class SearchViewModel : ObservableObject, IDisposable
 
     private void UpdateState()
     {
-        IsLoading = (!groups.IsInitialized && groups.Error is null) || Groups.Any(g => g.Cards.IsLoadingFirst);
+        IsDiscoveringGroups = Groups.Count == 0 && !groups.IsInitialized && groups.Error is null;
+        IsLoading = IsDiscoveringGroups || Groups.Any(g => g.Cards.IsLoadingFirst);
         HasError = groups.Error is not null && !groups.IsInitialized;
         HasNoResults = groups.IsInitialized && !IsLoading && Groups.All(g => g.Cards.IsEmpty);
     }

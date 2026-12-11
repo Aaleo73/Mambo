@@ -383,6 +383,7 @@ public sealed partial class PageHost : Grid, IDisposable, IMotionParticipant
 
     private void Hide(CachedPage page)
     {
+        if (page.Page.Visibility == Visibility.Collapsed) return;
         page.Input.SetEnabled(false);
         Motion.SetActive(page.Page, false);
         SetVisual(page.Page, 0);

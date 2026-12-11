@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Mambo.App.ViewModels;
 using Mambo.App.Themes;
 using Microsoft.UI.Xaml;
@@ -16,6 +17,7 @@ public sealed partial class CardRail : UserControl, IMotionParticipant, IDisposa
     private readonly RailScroller rail;
     private readonly ReflowAnimator reflow;
     private RailViewModel? subscribedRail;
+    private bool? skeletonLandscape;
     private bool disposed;
     internal RailScroller RailInteraction => rail;
 
@@ -24,9 +26,10 @@ public sealed partial class CardRail : UserControl, IMotionParticipant, IDisposa
         InitializeComponent();
         rail = new RailScroller(Scroller, () => Scroller.HorizontalOffset, () => Scroller.ScrollableWidth, () => Scroller.ViewportWidth,
             (offset, animate) => Scroller.ScrollTo(offset, 0, animate && Motion.AnimationsEnabled ? Animated : Instant));
-        reflow = new ReflowAnimator(Repeater, () => Rail?.Items.Count ?? 0);
+        reflow = new ReflowAnimator(Repeater);
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
+        SizeChanged += OnSizeChanged;
     }
 
     public RailViewModel? Rail { get => (RailViewModel?)GetValue(RailProperty); set => SetValue(RailProperty, value); }
@@ -54,11 +57,13 @@ public sealed partial class CardRail : UserControl, IMotionParticipant, IDisposa
         disposed = true;
         if (subscribedRail is not null)
         {
-            subscribedRail.BeforeItemRemoved -= OnBeforeItemRemoved;
+            subscribedRail.BeforeItemsShift -= reflow.Capture;
+            subscribedRail.PropertyChanged -= OnRailPropertyChanged;
             subscribedRail = null;
         }
         Loaded -= OnLoaded;
         Unloaded -= OnUnloaded;
+        SizeChanged -= OnSizeChanged;
         rail.Dispose();
         reflow.Dispose();
         Scroller.ViewChanged -= OnViewChanged;
@@ -70,18 +75,41 @@ public sealed partial class CardRail : UserControl, IMotionParticipant, IDisposa
     {
         rail.Stop();
         reflow.Cancel();
-        if (subscribedRail is not null) subscribedRail.BeforeItemRemoved -= OnBeforeItemRemoved;
+        if (subscribedRail is not null)
+        {
+            subscribedRail.BeforeItemsShift -= reflow.Capture;
+            subscribedRail.PropertyChanged -= OnRailPropertyChanged;
+        }
         subscribedRail = Rail;
-        if (subscribedRail is not null) subscribedRail.BeforeItemRemoved += OnBeforeItemRemoved;
         if (Rail is not { } model) return;
+        model.BeforeItemsShift += reflow.Capture;
+        model.PropertyChanged += OnRailPropertyChanged;
         Repeater.ItemTemplate = XamlResources.Template(Resources, model.IsLandscape ? "LandscapeTemplate" : "PosterTemplate");
         var resources = Application.Current.Resources;
         rail.Pitch = (double)resources[model.IsLandscape ? "LandscapeWidth" : "PosterWidth"] + (double)resources["RailSpacing"];
-        Skeleton.Children.Clear();
-        for (var i = 0; i < 6; i++) Skeleton.Children.Add(CardSkeleton.Create(model.IsLandscape));
+        EnsureLoadingSkeleton(model);
     }
 
-    private void OnBeforeItemRemoved() => reflow.Capture();
+    private void OnRailPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(RailViewModel.IsLoading) && sender is RailViewModel model) EnsureLoadingSkeleton(model);
+    }
+
+    private void EnsureLoadingSkeleton(RailViewModel model)
+    {
+        if (!model.IsLoading) return;
+        if (skeletonLandscape != model.IsLandscape)
+        {
+            Skeleton.Children.Clear();
+            skeletonLandscape = model.IsLandscape;
+        }
+        CardSkeleton.FitRail(Skeleton, ActualWidth, model.IsLandscape);
+    }
+
+    private void OnSizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        if (Rail is { IsLoading: true } model) EnsureLoadingSkeleton(model);
+    }
 
     private void OnViewChanged(ScrollView sender, object args) => UpdateArrows();
     private void OnExtentChanged(ScrollView sender, object args) => UpdateArrows();

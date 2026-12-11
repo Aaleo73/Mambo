@@ -187,7 +187,7 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
         IQuery<QueryPage<MediaItem>> first = account is null ? new ObservableQuery<QueryPage<MediaItem>>(scheduler,
             _ => Task.FromException<QueryPage<MediaItem>>(NotLoggedIn()), cancellation.Token) :
             cache.Observe(new(account.Scope, kind, args + "|size=" + Number(pageSize)), account,
-                ct => PageAsync(account, fetch, 0, pageSize, libraryId, foldEpisodes, [], ct), scopeToken: cancellation.Token);
+                ct => PageAsync(account, fetch, 0, pageSize, libraryId, foldEpisodes, ImmutableHashSet<string>.Empty, ct), scopeToken: cancellation.Token);
         var initial = first.IsInitialized ? first.Current : null;
         var observation = new PageObservation(this, account, kind, args, cancellation, first, scheduler, pageSize, initial,
             (offset, seen, token) => account is null ? Task.FromException<QueryPage<MediaItem>>(NotLoggedIn()) :
@@ -198,11 +198,19 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
         return observation;
     }
 
+    // The immutable ID index and raw cursor are accepted or discarded together with the page.
+    // A late response from a cancelled append cannot pollute the next request's deduplication.
+    private sealed record LibraryPage(ImmutableArray<MediaItem> Items, int? TotalCount, bool HasMore,
+        ImmutableHashSet<string> SeenIds) : QueryPage<MediaItem>(Items, TotalCount, HasMore)
+    {
+        public LibraryScan? Scan { get; init; }
+    }
+
     private async Task<QueryPage<MediaItem>> PageAsync(AccountSession account,
         Func<AccountSession, int, int, CancellationToken, Task<EmbyItems>> fetch, int offset, int pageSize,
-        string? libraryId, bool foldEpisodes, ImmutableArray<string> seen, CancellationToken token)
+        string? libraryId, bool foldEpisodes, ImmutableHashSet<string> seen, CancellationToken token)
     {
-        var known = seen.ToHashSet(StringComparer.Ordinal);
+        var known = seen.ToBuilder();
         var totalUnknown = foldEpisodes;
         while (true)
         {
@@ -227,7 +235,7 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
             var distinct = mapped.Where(item => known.Add(item.Id)).ToImmutableArray();
             totalUnknown |= distinct.Length != raw.Length;
             if (!distinct.IsEmpty || !more)
-                return new(distinct, totalUnknown ? null : response.TotalRecordCount, more) { NextOffset = next };
+                return new LibraryPage(distinct, totalUnknown ? null : response.TotalRecordCount, more, known.ToImmutable()) { NextOffset = next };
             offset = next;
         }
     }
@@ -520,23 +528,22 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
     {
         private readonly IQuery<QueryPage<MediaItem>> first;
         private readonly ObservablePagedQuery<MediaItem> query;
-        private readonly Func<int, ImmutableArray<string>, CancellationToken, Task<QueryPage<MediaItem>>> next;
+        private readonly Func<int, ImmutableHashSet<string>, CancellationToken, Task<QueryPage<MediaItem>>> next;
         private readonly Action? beforeRefresh;
         private readonly object sync = new();
         private QueryPage<MediaItem>? lastFirst;
         private AppError? lastError;
         private bool consumeUpdate;
-        private int rawOffset;
         private long generation;
 
         public PageObservation(LibraryService owner, AccountSession? account, string kind, string args,
             CancellationTokenSource cancellation, IQuery<QueryPage<MediaItem>> first, IUiScheduler scheduler, int pageSize,
-            QueryPage<MediaItem>? initial, Func<int, ImmutableArray<string>, CancellationToken, Task<QueryPage<MediaItem>>> next,
+            QueryPage<MediaItem>? initial, Func<int, ImmutableHashSet<string>, CancellationToken, Task<QueryPage<MediaItem>>> next,
             Action? beforeRefresh)
             : base(owner, account, kind, args, cancellation)
         {
             this.first = first; this.next = next; this.beforeRefresh = beforeRefresh;
-            lastFirst = initial; rawOffset = initial?.NextOffset ?? initial?.Items.Length ?? 0;
+            lastFirst = initial;
             query = new(scheduler, LoadAsync, pageSize, initial: initial, scopeToken: cancellation.Token);
             first.Updated += FirstUpdated;
             query.Updated += QueryUpdated;
@@ -544,9 +551,8 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
         private async Task<QueryPage<MediaItem>> LoadAsync(int offset, int count, CancellationToken token)
         {
             long request;
-            int sourceOffset;
             bool useUpdate;
-            lock (sync) { if (offset == 0) generation++; request = generation; sourceOffset = rawOffset; useUpdate = consumeUpdate; consumeUpdate = false; }
+            lock (sync) { if (offset == 0) generation++; request = generation; useUpdate = consumeUpdate; consumeUpdate = false; }
             QueryPage<MediaItem> page;
             if (offset == 0)
             {
@@ -555,13 +561,20 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
                 if (first.Error is { } error) throw new AppException(error);
                 page = first.Current ?? throw InvalidResponse();
             }
-            else page = await next(sourceOffset, query.Items.Select(item => item.Id).ToImmutableArray(), token).ConfigureAwait(false);
-            if (offset > 0 && query.TotalCount is null) page = page with { TotalCount = null };
+            else
+            {
+                var previous = query.LastPage!;
+                // A restored first-page snapshot predates the in-memory ID index.
+                var seen = previous is LibraryPage indexed ? indexed.SeenIds :
+                    previous.Items.Select(item => item.Id).ToImmutableHashSet(StringComparer.Ordinal);
+                page = await next(previous.NextOffset ?? offset, seen, token).ConfigureAwait(false);
+                if (previous.TotalCount is null) page = page with { TotalCount = null };
+            }
             token.ThrowIfCancellationRequested();
             lock (sync)
             {
-                if (request == generation && !token.IsCancellationRequested)
-                { rawOffset = page.NextOffset ?? (offset == 0 ? 0 : sourceOffset) + page.Items.Length; if (offset == 0) { lastFirst = page; lastError = null; } }
+                if (offset == 0 && request == generation && !token.IsCancellationRequested)
+                { lastFirst = page; lastError = null; }
             }
             return page;
         }
@@ -583,6 +596,7 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
         }
         public override bool IsPaged => true;
         public ImmutableArray<MediaItem> Items => query.Items;
+        public PagedItemsSnapshot<MediaItem> ItemsSnapshot => query.ItemsSnapshot;
         public int? TotalCount => query.TotalCount;
         public bool IsInitialized => query.IsInitialized;
         public bool HasMore => query.HasMore;

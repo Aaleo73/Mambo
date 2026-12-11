@@ -19,6 +19,10 @@ internal sealed class MotionLibraryFixture(ILibraryService fallback, IUiSchedule
     public IReadOnlyList<MotionLibraryRequest> LibraryRequests => libraryRequests;
     public IReadOnlyList<MotionEpisodeRequest> EpisodeRequests => episodeRequests;
     internal IQuery<FilterOptions>? FilterOptionsOverride { get; set; }
+    internal IPagedQuery<MediaItem>? RecentOverride { get; init; }
+    internal Func<string, CancellationToken, IPagedQuery<MediaItem>>? SearchOverride { get; init; }
+    internal Task? PendingRecentRemoval { get; set; }
+    internal int FilterObservationCount { get; private set; }
 
     public void HoldLibrary(string id)
     {
@@ -79,9 +83,12 @@ internal sealed class MotionLibraryFixture(ILibraryService fallback, IUiSchedule
     public IQuery<ImmutableArray<MediaItem>> ObserveLatest(string libraryId, CancellationToken scopeToken = default) =>
         fallback.ObserveLatest(libraryId, scopeToken);
     public IPagedQuery<MediaItem> ObserveRecent(int pageSize = 120, CancellationToken scopeToken = default) =>
-        fallback.ObserveRecent(pageSize, scopeToken);
-    public IQuery<FilterOptions> ObserveFilters(string libraryId, CancellationToken scopeToken = default) =>
-        FilterOptionsOverride ?? fallback.ObserveFilters(libraryId, scopeToken);
+        RecentOverride ?? fallback.ObserveRecent(pageSize, scopeToken);
+    public IQuery<FilterOptions> ObserveFilters(string libraryId, CancellationToken scopeToken = default)
+    {
+        FilterObservationCount++;
+        return FilterOptionsOverride ?? fallback.ObserveFilters(libraryId, scopeToken);
+    }
     public IQuery<MediaItem> ObserveDetail(string itemId, CancellationToken scopeToken = default) =>
         fallback.ObserveDetail(itemId, scopeToken);
     public IQuery<MediaItem> ObserveNextUp(string seriesId, CancellationToken scopeToken = default) =>
@@ -91,10 +98,11 @@ internal sealed class MotionLibraryFixture(ILibraryService fallback, IUiSchedule
     public IQuery<ImmutableArray<SearchGroup>> ObserveSearchGroups(CancellationToken scopeToken = default) =>
         fallback.ObserveSearchGroups(scopeToken);
     public IPagedQuery<MediaItem> ObserveSearch(string libraryId, string searchText, int pageSize = 24,
-        CancellationToken scopeToken = default) => fallback.ObserveSearch(libraryId, searchText, pageSize, scopeToken);
+        CancellationToken scopeToken = default) =>
+        SearchOverride?.Invoke(libraryId, scopeToken) ?? fallback.ObserveSearch(libraryId, searchText, pageSize, scopeToken);
     public void PrefetchDetail(string itemId) => fallback.PrefetchDetail(itemId);
     public Task RemoveFromRecentAsync(string itemId, CancellationToken cancellationToken = default) =>
-        fallback.RemoveFromRecentAsync(itemId, cancellationToken);
+        PendingRecentRemoval ?? fallback.RemoveFromRecentAsync(itemId, cancellationToken);
 
     public void Dispose()
     {
@@ -116,6 +124,7 @@ internal sealed class MotionPagedQuery<T> : IPagedQuery<T>
     private readonly CancellationTokenRegistration scopeRegistration;
     private TaskCompletionSource? pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private ImmutableArray<T> items = [];
+    private long itemsGeneration;
     private AppError? error;
     private bool initialized;
     private bool hasMore = true;
@@ -136,6 +145,7 @@ internal sealed class MotionPagedQuery<T> : IPagedQuery<T>
     }
 
     public ImmutableArray<T> Items { get { lock (gate) return items; } }
+    public PagedItemsSnapshot<T> ItemsSnapshot { get { lock (gate) return new(items, itemsGeneration); } }
     public int? TotalCount { get { lock (gate) return totalCount; } }
     public bool IsInitialized { get { lock (gate) return initialized; } }
     public bool HasMore { get { lock (gate) return hasMore && !disposed; } }
@@ -154,6 +164,7 @@ internal sealed class MotionPagedQuery<T> : IPagedQuery<T>
             if (disposed || pending is null) return;
             if (page.IsDefault) throw new ArgumentException("A completed query requires an initialized array.", nameof(page));
             items = initialized && !refreshing ? items.AddRange(page) : page;
+            if (refreshing) itemsGeneration++;
             this.hasMore = hasMore;
             this.totalCount = totalCount ?? (hasMore ? null : items.Length);
             initialized = true;

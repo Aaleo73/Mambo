@@ -54,7 +54,9 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
     private readonly ILibraryPreferences preferences;
     private readonly string libraryId;
     private readonly CancellationTokenSource scope = new();
-    private readonly IQuery<FilterOptions> filters = null!;
+    private IQuery<FilterOptions>? filters;
+    private FilterOptions knownOptions = new();
+    private bool refreshFiltersOnOpen;
     private PagedCards? pending;
     private LibraryQuery query;
     private LibraryQuery displayedQuery;
@@ -89,8 +91,6 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
         if (model.Kind == LibraryKind.Movies) Sorts.Add(new(LibrarySort.Runtime, SortDirection.Descending, "时长"));
         try
         {
-            filters = library.ObserveFilters(libraryId, scope.Token);
-            filters.Updated += OnFiltersUpdated;
             Cards = Observe(query);
             Cards.PropertyChanged += OnCardsPropertyChanged;
             Cards.Items.CollectionChanged += OnCardItemsChanged;
@@ -103,9 +103,7 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
             FailedConstruction.Release(scope.Cancel,
                 () => { if (Cards is not null) Cards.PropertyChanged -= OnCardsPropertyChanged; },
                 () => { if (Cards is not null) Cards.Items.CollectionChanged -= OnCardItemsChanged; },
-                () => Cards?.Dispose(),
-                () => { if (filters is not null) filters.Updated -= OnFiltersUpdated; },
-                () => filters?.Dispose(), scope.Dispose);
+                () => Cards?.Dispose(), scope.Dispose);
             throw;
         }
     }
@@ -201,10 +199,46 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
     });
 
     public Task LoadMoreAsync() => IsApplying ? Task.CompletedTask : Cards.LoadMoreAsync();
-    public Task RefreshAsync() => Task.WhenAll(RetryResultsAsync(), RefreshFiltersAsync());
+    public Task RefreshAsync()
+    {
+        if (filters is not null) return Task.WhenAll(RetryResultsAsync(), RefreshFiltersAsync());
+        refreshFiltersOnOpen = true;
+        return RetryResultsAsync();
+    }
+
+    internal void SetFilterOptionsActive(bool active)
+    {
+        if (disposed) return;
+        if (!active)
+        {
+            ReleaseFilterOptions();
+            return;
+        }
+        if (filters is not null) return;
+        filters = library.ObserveFilters(libraryId, scope.Token);
+        filters.Updated += OnFiltersUpdated;
+        // ObserveFilters 已经自动刷新过期项；关闭面板时的 F5 只需补刷仍被视为新鲜的缓存。
+        if (refreshFiltersOnOpen && filters.IsInitialized && !filters.IsRefreshing) _ = RefreshFiltersAsync();
+        refreshFiltersOnOpen = false;
+        BuildChips();
+    }
+
+    private void ReleaseFilterOptions()
+    {
+        if (filters is null) return;
+        // 中断带旧值的刷新时，旧缓存仍可能在五分钟新鲜期内；下次打开要继续这次更新。
+        refreshFiltersOnOpen |= filters.IsInitialized && filters.IsRefreshing;
+        filters.Updated -= OnFiltersUpdated;
+        filters.Dispose();
+        filters = null;
+        IsLoadingFilters = false;
+        FilterErrorText = "";
+    }
+
     public async Task RefreshFiltersAsync()
     {
-        try { await filters.RefreshAsync(scope.Token); }
+        if (filters is not { } observation) return;
+        try { await observation.RefreshAsync(scope.Token); }
         catch (OperationCanceledException) { }
     }
     public Task RetryResultsAsync()
@@ -236,8 +270,7 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
         Cards.PropertyChanged -= OnCardsPropertyChanged;
         Cards.Items.CollectionChanged -= OnCardItemsChanged;
         Cards.Dispose();
-        filters.Updated -= OnFiltersUpdated;
-        filters.Dispose();
+        ReleaseFilterOptions();
         scope.Dispose();
     }
 
@@ -383,7 +416,10 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
         ShowEmpty = Cards.IsEmpty && !displayedHasFilters;
     }
 
-    private void OnFiltersUpdated(object? sender, EventArgs e) => BuildChips(forceRebuild: true);
+    private void OnFiltersUpdated(object? sender, EventArgs e)
+    {
+        if (!disposed && ReferenceEquals(sender, filters)) BuildChips();
+    }
 
     private void ResetScannedCards()
     {
@@ -419,12 +455,13 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
     private void BuildChips(bool forceRebuild = true)
     {
         var discovered = ScanNewCards();
-        IsLoadingFilters = filters.IsRefreshing;
-        FilterErrorText = filters.Error?.Message ?? "";
+        IsLoadingFilters = filters?.IsRefreshing == true;
+        FilterErrorText = filters?.Error?.Message ?? "";
         // 大库翻页追加时绝大多数新页不会引入新的筛选项；直接跳过全量拷贝与排序。
         if (!forceRebuild && !discovered && GenreChips.Count > 0 && DecadeChips.Count > 0 && RatingChips.Count > 0) return;
 
-        var options = filters.Current ?? new FilterOptions();
+        if (filters?.Current is { } current) knownOptions = current;
+        var options = knownOptions;
         Sync(GenreChips, options.Genres.Concat(scannedGenres).Concat(query.Genres)
             .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).Select(g => (g, g)));
         Sync(DecadeChips, options.Years.Select(y => y is > 0 and <= 9999 ? y / 10 * 10 : -1).Where(d => d >= 0)

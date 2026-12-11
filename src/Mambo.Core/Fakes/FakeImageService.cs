@@ -17,11 +17,19 @@ public sealed class FakeImageService(DemoCatalog catalog, FakeOperation operatio
             throw new AppException(new AppError(AppErrorKind.Contract, ErrorCodes.InvalidArgument, "图片请求参数无效。", false));
         await operation.ExecuteAsync(cancellationToken).ConfigureAwait(false);
         var item = catalog.Find(image.ItemId);
-        var person = catalog.AllItems.SelectMany(candidate => candidate.People).FirstOrDefault(person => person.Id == image.ItemId);
-        if (!(item?.Images.Any(candidate => candidate.ItemId == image.ItemId && candidate.Kind == image.Kind && candidate.Index == image.Index) ?? false) &&
-            !(person?.Image is { } portraitImage && portraitImage.Kind == image.Kind && portraitImage.Index == image.Index))
-            throw new AppException(new AppError(AppErrorKind.Contract, ErrorCodes.ImageNotFound, "图片不存在。", false));
-        var title = item?.Name ?? person!.Name;
+        string title;
+        if (item is not null && item.Images.Any(candidate => candidate.ItemId == image.ItemId &&
+            candidate.Kind == image.Kind && candidate.Index == image.Index))
+        {
+            title = item.Name;
+        }
+        else
+        {
+            var person = catalog.AllItems.SelectMany(candidate => candidate.People).FirstOrDefault(person => person.Id == image.ItemId);
+            if (person?.Image is not { } portraitImage || portraitImage.Kind != image.Kind || portraitImage.Index != image.Index)
+                throw new AppException(new AppError(AppErrorKind.Contract, ErrorCodes.ImageNotFound, "图片不存在。", false));
+            title = item?.Name ?? person.Name;
+        }
         var portrait = image.Kind == ImageKind.Primary && item?.Kind is not (MediaKind.Episode or MediaKind.Video);
         // Keep even the largest generated poster below the real image pipeline's 16 MB per-entry limit.
         var width = Math.Clamp(pixelWidth, 16, portrait ? 960 : 2560);

@@ -70,6 +70,41 @@ public sealed class RealLibraryTests
     }
 
     [Fact]
+    public async Task RejectedPageKeepsRawCursorAndSeenIdsForRetry()
+    {
+        var offsets = new List<int>();
+        using var harness = new LibraryHarness((request, _) =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/Views", StringComparison.Ordinal))
+                return Task.FromResult(Items([View("movies", "movies")]));
+            var offset = int.Parse(Parameters(request)["StartIndex"], System.Globalization.CultureInfo.InvariantCulture);
+            offsets.Add(offset);
+            return Task.FromResult(offsets.Count switch
+            {
+                1 => Items([Movie("a"), Movie("b")], 6),
+                2 => Items([Movie("c"), Movie("d")], 3), // Invalid total for four accumulated rows.
+                3 => Items([Movie("b"), Movie("c")], 6),
+                _ => Items([Movie("a"), Movie("d")], 6),
+            });
+        });
+        var token = TestContext.Current.CancellationToken;
+        using var query = harness.Library.ObserveLibrary("movies", new(), pageSize: 2, scopeToken: token);
+        await InitializedAsync(query);
+        var first = query.ItemsSnapshot;
+        await query.LoadMoreAsync(token);
+        Assert.NotNull(query.Error);
+        Assert.Equal(first, query.ItemsSnapshot);
+        await query.LoadMoreAsync(token);
+        await query.LoadMoreAsync(token);
+        Assert.Null(query.Error);
+        Assert.Equal([0, 2, 2, 4], offsets);
+        Assert.Equal(["a", "b", "c", "d"], query.Items.Select(item => item.Id));
+        Assert.Null(query.TotalCount);
+        Assert.False(query.HasMore);
+        Assert.Equal(first.Generation, query.ItemsSnapshot.Generation);
+    }
+
+    [Fact]
     public void MetadataInputLimitsRejectUtf8IdsAndOversizedSearchTerms()
     {
         Assert.Null(EmbyMapper.Identity(new string('中', 86)));

@@ -115,10 +115,12 @@ public sealed partial class HeroCarousel : UserControl, IDisposable, IMotionPart
         var unchanged = count == slides.Count;
         for (var i = 0; unchanged && i < count; i++) unchanged = items[i].HasSameContent(slides[i]);
         if (unchanged) return;
+        var countChanged = count != slides.Count;
         slides.Clear();
         for (var i = 0; i < count; i++) slides.Add(items[i]);
-        Dots.Build(count);
-        Dots.SetActive(IndexOf(displayedSlide), animate: false);
+        if (countChanged) Dots.Build(count);
+        var displayedIndex = IndexOf(displayedSlide);
+        if (displayedIndex != Dots.ActiveIndex) Dots.SetActive(displayedIndex, animate: false);
         if (count == 0 && restoredSlide is null)
         {
             CancelRequest();
@@ -157,7 +159,9 @@ public sealed partial class HeroCarousel : UserControl, IDisposable, IMotionPart
 
     public void SetVisibleFraction(double fraction)
     {
-        visibleEnough = fraction >= 0.15;
+        var visible = fraction >= 0.15;
+        if (visibleEnough == visible) return;
+        visibleEnough = visible;
         UpdateTimer();
     }
 

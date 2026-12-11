@@ -66,16 +66,31 @@ public sealed class ImageFetcher : IImageService, IDisposable, IAsyncDisposable
         catch (ObjectDisposedException) { throw new AppException(new(AppErrorKind.Cancelled, ErrorCodes.SessionChanged, "账号已切换，请重新加载图片。", false)); }
         var key = new ImageRequestKey(account.Address.Uri.AbsoluteUri, image.ItemId, image.Kind, image.Tag, width, Index: image.Index);
         using var scope = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, accountToken, shutdown.Token);
+        var generation = cache.Generation;
         var cached = await cache.TryGetAsync(key, scope.Token).ConfigureAwait(false);
+        scope.Token.ThrowIfCancellationRequested();
         if (cached is not null) return cached.Value;
+        try { return await JoinDownloadAsync(account, key, generation, priority, scope.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested &&
+            !accountToken.IsCancellationRequested && !shutdown.IsCancellationRequested)
+        { throw new AppException(ErrorText.Network("加载图片")); }
+    }
+
+    internal async Task<ReadOnlyMemory<byte>> JoinDownloadAsync(AccountSession account, ImageRequestKey key, int generation,
+        ImagePriority priority, CancellationToken scope)
+    {
+        var hash = key.Hash;
         Flight flight;
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
-            var identity = account.Scope + ":" + key.Hash;
+            scope.ThrowIfCancellationRequested();
+            var identity = string.Create(CultureInfo.InvariantCulture, $"{account.Scope}:{generation}:{hash}");
             if (!flights.TryGetValue(identity, out flight!))
             {
-                flight = new Flight(identity, key, account, clock, priority, cache.Generation, accountToken, shutdown.Token);
+                // A previous flight may have published while this caller awaited its disk miss.
+                if (cache.TryGetPublished(hash, generation) is { } published) return published;
+                flight = new Flight(identity, key, account, clock, priority, generation, account.Token, shutdown.Token);
                 flights.Add(identity, flight);
                 queue.Enqueue(new Ticket(flight, flight.QueueVersion), ((int)priority, sequence++));
             }
@@ -90,11 +105,9 @@ public sealed class ImageFetcher : IImageService, IDisposable, IAsyncDisposable
         }
         try
         {
-            using var wait = CancellationTokenSource.CreateLinkedTokenSource(scope.Token, flight.Token);
+            using var wait = CancellationTokenSource.CreateLinkedTokenSource(scope, flight.Token);
             return await flight.Completion.Task.WaitAsync(wait.Token).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && !accountToken.IsCancellationRequested && !shutdown.IsCancellationRequested)
-        { throw new AppException(ErrorText.Network("加载图片")); }
         finally { ReleaseWaiter(flight); }
     }
 
@@ -122,8 +135,8 @@ public sealed class ImageFetcher : IImageService, IDisposable, IAsyncDisposable
         try
         {
             var bytes = await DownloadBytesAsync(flight.Account, flight.Key, flight.Token).ConfigureAwait(false);
-            await cache.StoreAsync(flight.Key, bytes, flight.CacheGeneration, flight.Token).ConfigureAwait(false);
             flight.Token.ThrowIfCancellationRequested();
+            cache.PublishDownloaded(flight.Key, bytes, flight.CacheGeneration, flight.Account.Token);
             flight.Completion.TrySetResult(bytes);
         }
         catch (OperationCanceledException) { flight.Completion.TrySetCanceled(flight.Token); }

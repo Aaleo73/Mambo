@@ -17,7 +17,7 @@
 | 播放与视频 | [playback-issued-redirect.md](playback-issued-redirect.md) | 已认证登录服务器签发跨域 302 重定向的凭据边界 |
 | 播放与视频 | [P7-external-handoff.md](P7-external-handoff.md) | 外置 mpv 接管、原生 IPC 队列与 `mambo-playlist.lua` |
 | 数据与性能 | [episode-pagination.md](episode-pagination.md) | 长篇剧集完整分页与防服务器短页截断 |
-| 数据与性能 | [library-filter-responsiveness.md](library-filter-responsiveness.md) | 资料库筛选项推导与客户端二次校验 |
+| 数据与性能 | [library-filter-responsiveness.md](library-filter-responsiveness.md) | 资料库按需筛选、增量翻页、海报交付与大库性能测量 |
 | 更新与分发 | [component-updates.md](component-updates.md) | 安装版与便携版的分组件应用内原位更新与事务恢复 |
 | 更新与分发 | [github-auto-update.md](github-auto-update.md) | GitHub Releases 自动更新与 HTTPS 来源安全边界 |
 | 更新与分发 | [native-distribution.md](native-distribution.md) | MSYS2 精确版本原生组件、对应源码分包与发布审查绑定 |

@@ -34,26 +34,17 @@
         <ScrollViewer x:Name="Scroller" Visibility="Collapsed" VerticalScrollBarVisibility="Hidden" ViewChanged="OnScrollViewChanged">
             <Grid>
                 <StackPanel x:Name="ContentPanel" Padding="0,0,0,32">
-                    <controls:HeroCarousel x:Name="Hero" Height="560"/>
-                    <!-- hero 底部留 20，第一行标题再让 12，整体保持 32 呼吸距并与 24px 左网格线齐平 -->
-                    <ItemsRepeater x:Name="RailList" Margin="0,12,0,0">
+                    <Grid x:Name="HeroStage" Height="560">
+                        <controls:HeroCarousel x:Name="Hero"/>
+                        <controls:HeroCopySkeleton x:Name="HeroSkeleton" VerticalAlignment="Bottom" Margin="{StaticResource HomeHeroCopyMargin}" Visibility="Collapsed"/>
+                    </Grid>
+                    <ItemsRepeater x:Name="RailList">
                         <ItemsRepeater.ItemTemplate>
                             <DataTemplate x:DataType="vm:RailViewModel">
                                 <controls:CardRail Rail="{x:Bind}"/>
                             </DataTemplate>
                         </ItemsRepeater.ItemTemplate>
                     </ItemsRepeater>
-                </StackPanel>
-                <StackPanel x:Name="SkeletonPanel" Visibility="Collapsed">
-                    <Grid x:Name="HeroSkeleton" Height="560">
-                        <StackPanel VerticalAlignment="Bottom" Margin="24,0,32,20">
-                            <Border Style="{StaticResource SkeletonBlockStyle}" Width="256" Height="40" CornerRadius="20" Margin="0,0,0,12" HorizontalAlignment="Left"/>
-                            <Border Style="{StaticResource SkeletonBlockStyle}" Width="384" Height="16" CornerRadius="8" Margin="0,0,0,8" HorizontalAlignment="Left"/>
-                            <Border Style="{StaticResource SkeletonBlockStyle}" Width="320" Height="16" CornerRadius="8" HorizontalAlignment="Left"/>
-                        </StackPanel>
-                    </Grid>
-                    <Border Style="{StaticResource SkeletonBlockStyle}" Width="128" Height="24" CornerRadius="12" Margin="24,20,0,12" HorizontalAlignment="Left"/>
-                    <StackPanel x:Name="SkeletonCards" Orientation="Horizontal" Spacing="{StaticResource RailSpacing}" Padding="24,0"/>
                 </StackPanel>
                 <controls:StateView x:Name="LoadFailed" Title="首页加载失败" Visibility="Collapsed">
                     <controls:StateView.Actions>

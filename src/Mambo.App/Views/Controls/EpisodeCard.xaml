@@ -50,7 +50,8 @@
                     <Border x:Name="SelectedStroke" CornerRadius="{StaticResource LandscapeCornerRadius}" BorderThickness="2" BorderBrush="{ThemeResource AccentBrush}"
                             Visibility="{x:Bind Episode.IsSelected, Mode=OneWay}" IsHitTestVisible="False"/>
                 </Grid>
-                <StackPanel x:Name="Copy" Grid.Row="1" Height="47" Margin="0,7,0,0" Spacing="5">
+                <StackPanel x:Name="Copy" Grid.Row="1" Height="{StaticResource LandscapeCopyHeight}"
+                            Margin="{StaticResource EpisodeCopyMargin}" Spacing="{StaticResource EpisodeCopySpacing}">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>

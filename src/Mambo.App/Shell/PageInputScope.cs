@@ -104,6 +104,9 @@ internal sealed class PageInputScope : IDisposable
 
     private void CaptureTree(DependencyObject node)
     {
+        // Collapsed branches are outside the focus and automation trees. LayoutUpdated
+        // discovers their children if they become visible while the scope is still disabled.
+        if (node is UIElement { Visibility: Visibility.Collapsed }) return;
         if (!saved.ContainsKey(node))
         {
             var state = new SavedState(AutomationProperties.GetAccessibilityView(node), node is Control control && control.IsTabStop);

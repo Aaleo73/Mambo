@@ -78,7 +78,6 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
         SoftShadow.AttachDrop(EpisodeShadow, EpisodeText, HeroArt.TextShadowBlur, 1, HeroArt.TextShadowOpacity);
         SoftShadow.AttachDrop(HintShadow, PlayHintText, HeroArt.TextShadowBlur, 1, HeroArt.TextShadowOpacity);
         SoftShadow.AttachDrop(OverviewShadow, OverviewText, HeroArt.TextShadowBlur, 1, HeroArt.TextShadowOpacity);
-        for (var i = 0; i < 4; i++) EpisodeSkeleton.Children.Add(CardSkeleton.Create(landscape: true));
         ViewModel.TargetEpisodeAvailable += OnTargetEpisodeAvailable;
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
         Loaded += OnLoaded;
@@ -252,7 +251,6 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
     {
         var baseHeight = HeroArt.Height(XamlRoot?.Size.Height ?? ActualHeight, ActualWidth);
         Hero.MinHeight = baseHeight;
-        LoadingSkeleton.Height = baseHeight;
         UpdateBackdropGeometry();
         _ = LoadBackdropAsync();
     }
@@ -410,11 +408,21 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
 
     private void OnTargetEpisodeAvailable(object? sender, EventArgs e) => RequestEpisodePosition();
 
+    internal static Visibility SeasonSkeletonVisibility(bool loading, int seasonCount) =>
+        loading && seasonCount == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    private void OnEpisodeTrackSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (EpisodeSkeleton.Visibility == Visibility.Visible)
+            CardSkeleton.FitRail(EpisodeSkeleton, e.NewSize.Width, landscape: true, episode: true);
+    }
+
     private void ApplyEpisodeTrack()
     {
         var loading = ViewModel.IsEpisodesLoading || (ViewModel.IsSeriesLoading && ViewModel.Episodes.Count == 0);
         EpisodeSkeleton.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
         EpisodeScroller.Visibility = loading ? Visibility.Collapsed : Visibility.Visible;
+        if (loading) CardSkeleton.FitRail(EpisodeSkeleton, EpisodeTrack.ActualWidth, landscape: true, episode: true);
     }
 
     private void CancelEpisodePosition()

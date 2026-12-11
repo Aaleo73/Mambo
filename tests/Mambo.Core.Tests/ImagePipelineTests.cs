@@ -9,7 +9,7 @@ using Xunit;
 
 namespace Mambo.Core.Tests;
 
-public sealed class ImagePipelineTests
+public sealed partial class ImagePipelineTests
 {
     [Theory]
     [InlineData(1, 160)]
@@ -43,7 +43,7 @@ public sealed class ImagePipelineTests
         using var sandbox = new Sandbox();
         using var accounts = new AccountContext();
         accounts.Set(Account());
-        using var cache = new ImageByteCache(sandbox.Paths);
+        await using var cache = new ImageByteCache(sandbox.Paths);
         using var handler = new Handler((request, _) =>
         {
             Assert.Equal("/Items/item%20with%20space/Images/Backdrop", request.RequestUri!.AbsolutePath);
@@ -123,6 +123,208 @@ public sealed class ImagePipelineTests
         await cache.ClearAsync(TestContext.Current.CancellationToken);
         await cache.StoreAsync(Key("late", "v1"), new byte[100], generation, TestContext.Current.CancellationToken);
         Assert.Empty(Directory.EnumerateFiles(sandbox.Paths.Images, "*.img", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task BlockedWriteAllowsDeliveryMemoryHitAndNextNetworkRequest()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var sandbox = new Sandbox();
+        using var accounts = new AccountContext();
+        accounts.Set(Account());
+        var writing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var cache = new ImageByteCache(sandbox.Paths, null, null, async (path, data, ct) =>
+        {
+            writing.TrySetResult();
+            await release.Task.WaitAsync(ct);
+            await AtomicFile.WriteAsync(path, data, cancellationToken: ct);
+        });
+        var calls = 0;
+        using var handler = new Handler((_, _) => Task.FromResult(Bytes((byte)Interlocked.Increment(ref calls))));
+        await using var fetcher = new ImageFetcher(accounts, cache, Guid.NewGuid(), handler: handler, maxConcurrent: 1);
+        ImageRef cover = new("cover", ImageKind.Primary, "v1");
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(10));
+        try
+        {
+            var first = fetcher.FetchAsync(cover, 160, cancellationToken: deadline.Token);
+            await writing.Task.WaitAsync(deadline.Token);
+            Assert.Equal(new byte[] { 1 }, (await first).ToArray());
+            Assert.Equal(new byte[] { 1 }, (await fetcher.FetchAsync(cover, 160, cancellationToken: deadline.Token)).ToArray());
+            Assert.Equal(new byte[] { 2 }, (await fetcher.FetchAsync(new("next", ImageKind.Primary), 160,
+                cancellationToken: deadline.Token)).ToArray());
+            Assert.Equal(2, calls);
+        }
+        finally { release.TrySetResult(); }
+        await cache.WaitForPendingWritesAsync().WaitAsync(deadline.Token);
+        using var reopened = new ImageByteCache(sandbox.Paths);
+        var key = new ImageRequestKey(accounts.Current!.Address.Uri.AbsoluteUri, cover.ItemId, cover.Kind, cover.Tag, 160);
+        Assert.Equal(new byte[] { 1 }, (await reopened.TryGetAsync(key, token))!.Value.ToArray());
+    }
+
+    [Theory]
+    [InlineData(2, 100)]
+    [InlineData(10, 8)]
+    public async Task SaturationCountsActiveAndQueuedBytesAndOnlyDropsDiskCopy(int maxEntries, long maxBytes)
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var sandbox = new Sandbox();
+        var writing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var cache = new ImageByteCache(sandbox.Paths, null, null, async (path, data, ct) =>
+        {
+            writing.TrySetResult();
+            await release.Task.WaitAsync(ct);
+            await AtomicFile.WriteAsync(path, data, cancellationToken: ct);
+        }, maxEntries, maxBytes);
+        cache.PublishDownloaded(Key("active", "v1"), new byte[4], cache.Generation, token);
+        try
+        {
+            await writing.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+            foreach (var id in new[] { "queued", "overflow" })
+                cache.PublishDownloaded(Key(id, "v1"), new byte[4], cache.Generation, token);
+            Assert.NotNull(await cache.TryGetAsync(Key("overflow", "v1"), token));
+        }
+        finally { release.TrySetResult(); }
+        await cache.WaitForPendingWritesAsync().WaitAsync(token);
+        using var reopened = new ImageByteCache(sandbox.Paths);
+        Assert.NotNull(await reopened.TryGetAsync(Key("active", "v1"), token));
+        Assert.NotNull(await reopened.TryGetAsync(Key("queued", "v1"), token));
+        Assert.Null(await reopened.TryGetAsync(Key("overflow", "v1"), token));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ClearDiscardsOldWritesAndAllowsNewGenerationWithOrWithoutAccountCancellation(bool cancelAccount)
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var sandbox = new Sandbox();
+        using var account = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var copies = 0;
+        await using var cache = new ImageByteCache(sandbox.Paths, null, null, async (path, data, ct) =>
+        {
+            if (Interlocked.Increment(ref copies) == 1)
+            {
+                started.TrySetResult();
+                await Task.Delay(Timeout.Infinite, ct);
+            }
+            await AtomicFile.WriteAsync(path, data, cancellationToken: ct);
+        });
+        var previous = cache.Generation;
+        cache.PublishDownloaded(Key("active", "v1"), [1], previous, account.Token);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10), token);
+        cache.PublishDownloaded(Key("queued", "v1"), [2], previous, account.Token);
+        if (cancelAccount) await account.CancelAsync();
+        await cache.ClearAsync(token).WaitAsync(TimeSpan.FromSeconds(10), token);
+        cache.PublishDownloaded(Key("late", "v1"), [3], previous, token);
+        cache.PublishDownloaded(Key("new", "v1"), [4], cache.Generation, token);
+        await cache.WaitForPendingWritesAsync().WaitAsync(token);
+        Assert.Equal(2, copies);
+        foreach (var id in new[] { "active", "queued", "late" }) Assert.Null(await cache.TryGetAsync(Key(id, "v1"), token));
+        using var reopened = new ImageByteCache(sandbox.Paths);
+        Assert.Equal(new byte[] { 4 }, (await reopened.TryGetAsync(Key("new", "v1"), token))!.Value.ToArray());
+        Assert.Single(Directory.EnumerateFiles(sandbox.Paths.Images, "*.img", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task FailedDiskWriteKeepsMemoryAndShutdownCancelsAndJoinsActiveWrite()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var sandbox = new Sandbox();
+        var active = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attempts = 0;
+        await using var cache = new ImageByteCache(sandbox.Paths, null, null, async (_, _, ct) =>
+        {
+            if (Interlocked.Increment(ref attempts) == 1) throw new IOException();
+            active.TrySetResult();
+            try { await Task.Delay(Timeout.Infinite, ct); }
+            finally { finished.TrySetResult(); }
+        });
+        cache.PublishDownloaded(Key("failed", "v1"), [1], cache.Generation, token);
+        await cache.WaitForPendingWritesAsync().WaitAsync(token);
+        Assert.NotNull(await cache.TryGetAsync(Key("failed", "v1"), token));
+        cache.PublishDownloaded(Key("active", "v1"), [2], cache.Generation, token);
+        await active.Task.WaitAsync(TimeSpan.FromSeconds(10), token);
+        cache.PublishDownloaded(Key("queued", "v1"), [3], cache.Generation, token);
+        await cache.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10), token);
+        Assert.True(finished.Task.IsCompletedSuccessfully);
+        Assert.Equal(2, attempts);
+    }
+
+    [Fact]
+    public async Task NewRequestAfterClearDoesNotJoinOrGetOverwrittenByPreviousDownload()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var sandbox = new Sandbox();
+        using var accounts = new AccountContext();
+        accounts.Set(Account());
+        await using var cache = new ImageByteCache(sandbox.Paths);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        using var handler = new Handler(async (_, ct) =>
+        {
+            if (Interlocked.Increment(ref calls) > 1) return Bytes(2);
+            started.TrySetResult();
+            await release.Task.WaitAsync(ct);
+            return Bytes(1);
+        });
+        await using var fetcher = new ImageFetcher(accounts, cache, Guid.NewGuid(), handler: handler);
+        ImageRef cover = new("cover", ImageKind.Primary, "v1");
+        var first = fetcher.FetchAsync(cover, 160, cancellationToken: token);
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(10), token);
+            await cache.ClearAsync(token);
+            var second = await fetcher.FetchAsync(cover, 160, cancellationToken: token).WaitAsync(TimeSpan.FromSeconds(10), token);
+            Assert.Equal(new byte[] { 2 }, second.ToArray());
+        }
+        finally { release.TrySetResult(); }
+        Assert.Equal(new byte[] { 1 }, (await first).ToArray());
+        Assert.Equal(new byte[] { 2 }, (await fetcher.FetchAsync(cover, 160, cancellationToken: token)).ToArray());
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task CallerWithCompletedDiskMissRechecksMemoryBeforeCreatingFlight()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var sandbox = new Sandbox();
+        using var accounts = new AccountContext();
+        var account = Account();
+        accounts.Set(account);
+        await using var cache = new ImageByteCache(sandbox.Paths);
+        using var handler = new Handler((_, _) => throw new InvalidOperationException("同一张图片重复下载。"));
+        await using var fetcher = new ImageFetcher(accounts, cache, Guid.NewGuid(), handler: handler);
+        var key = new ImageRequestKey(account.Address.Uri.AbsoluteUri, "cover", ImageKind.Primary, "v1", 160);
+        var generation = cache.Generation;
+        Assert.Null(await cache.TryGetAsync(key, token));
+        cache.PublishDownloaded(key, [1, 2, 3], generation, account.Token);
+        var result = await fetcher.JoinDownloadAsync(account, key, generation, ImagePriority.Visible, token);
+        Assert.Equal(new byte[] { 1, 2, 3 }, result.ToArray());
+    }
+
+    [Fact]
+    public async Task UnexpectedPersistenceErrorDoesNotPreventNextFileFromBeingCommitted()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var sandbox = new Sandbox();
+        var attempts = 0;
+        await using var cache = new ImageByteCache(sandbox.Paths, null, null, (path, data, ct) =>
+            Interlocked.Increment(ref attempts) == 1 ? throw new InvalidOperationException() :
+                AtomicFile.WriteAsync(path, data, cancellationToken: ct));
+        cache.PublishDownloaded(Key("broken", "v1"), [1], cache.Generation, token);
+        await cache.WaitForPendingWritesAsync().WaitAsync(token);
+        cache.PublishDownloaded(Key("valid", "v1"), [2], cache.Generation, token);
+        await cache.WaitForPendingWritesAsync().WaitAsync(token);
+        using var reopened = new ImageByteCache(sandbox.Paths);
+        Assert.Null(await reopened.TryGetAsync(Key("broken", "v1"), token));
+        Assert.Equal(new byte[] { 2 }, (await reopened.TryGetAsync(Key("valid", "v1"), token))!.Value.ToArray());
+        Assert.Equal(2, attempts);
     }
 
     [Fact]

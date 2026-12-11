@@ -19,9 +19,10 @@ public partial class CardBase : UserControl, IMotionParticipant
 
     private DispatcherQueueTimer? prefetch;
     private UIElement[] revealed = [];
+    private bool? overlaysVisible;
     private bool active;
     private bool pressed;
-    private UIElement? motionTarget;
+    private CardMotion? motion;
     private int focusGeneration;
     protected bool Hovering { get; set; }
     protected virtual bool IsCardFocused() => false;
@@ -29,7 +30,7 @@ public partial class CardBase : UserControl, IMotionParticipant
     protected virtual void OnCardReset() { }
     internal bool IsMotionPressed => pressed;
     internal bool IsMotionHovered => Hovering;
-    internal UIElement? MotionTarget => motionTarget;
+    internal UIElement? MotionTarget => motion?.Target;
 
     public CardBase()
     {
@@ -71,13 +72,15 @@ public partial class CardBase : UserControl, IMotionParticipant
 
     private void SetRevealed(bool visible)
     {
+        if (overlaysVisible == visible) return;
+        overlaysVisible = visible;
         foreach (var target in revealed)
         {
             target.Opacity = visible ? 1 : 0;
         }
     }
 
-    protected void TrackMotion(UIElement target) => motionTarget = target;
+    protected void TrackMotion(UIElement target) => motion = new CardMotion(target);
     protected void HandleCancel() => SettleMotion();
 
     void IMotionParticipant.SettleMotion() => SettleMotion();
@@ -88,8 +91,8 @@ public partial class CardBase : UserControl, IMotionParticipant
         Hovering = pressed = false;
         active = IsCardFocused();
         prefetch?.Stop();
-        if (motionTarget is null) return;
-        CardMotion.Reset(motionTarget);
+        if (motion is null) return;
+        motion.Reset();
         VisualStateManager.GoToState(this, active ? "Hover" : "Rest", false);
         OnCardReset();
         OnVisualActiveChanged(active, animate: false);
@@ -108,12 +111,13 @@ public partial class CardBase : UserControl, IMotionParticipant
     /// <summary>Hover and actual keyboard focus share one card feedback root.</summary>
     protected void HandleHover(bool hover)
     {
+        if (hover == active) return;
+        if (hover && ScrollHoverGuard.IsSuppressed && !IsCardFocused()) return;
         if (!IsLoaded || !Motion.IsActive(this)) { SettleMotion(); return; }
-        if (hover && !IsCardFocused() && ScrollHoverGuard.IsSuppressed) return;
         active = hover;
         VisualStateManager.GoToState(this, hover ? "Hover" : "Rest", true);
         OnVisualActiveChanged(hover, animate: true);
-        if (!pressed && motionTarget is not null) CardMotion.Lift(motionTarget, hover);
+        if (!pressed) motion?.Lift(hover);
         if (!hover)
         {
             prefetch?.Stop();
@@ -131,8 +135,9 @@ public partial class CardBase : UserControl, IMotionParticipant
 
     protected void HandlePress(bool down)
     {
+        if (pressed == down) return;
         if (!IsLoaded || !Motion.IsActive(this)) { SettleMotion(); return; }
         pressed = down;
-        if (motionTarget is not null) CardMotion.Press(motionTarget, down, active);
+        motion?.Press(down, active);
     }
 }

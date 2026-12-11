@@ -33,6 +33,16 @@ public sealed class ImageByteCache : IDisposable, IAsyncDisposable
     private readonly SemaphoreSlim ioSlots = new(MaxConcurrentIo, MaxConcurrentIo);
     private readonly Dictionary<string, LinkedListNode<MemoryEntry>> memory = new(StringComparer.Ordinal);
     private readonly LinkedList<MemoryEntry> lru = new();
+    private readonly Queue<PendingWrite> pending = new();
+    private readonly CancellationTokenSource shutdown = new();
+    private readonly Func<string, ReadOnlyMemory<byte>, CancellationToken, Task> writeFile;
+    private readonly int maxPendingEntries;
+    private readonly long maxPendingBytes;
+    private Task? writer;
+    private CancellationTokenSource? activeWrite;
+    private int clearsInProgress;
+    private int pendingEntries;
+    private long pendingBytes;
     private long memoryBytes;
     private long writtenSinceCheck;
     private int generation;
@@ -40,11 +50,20 @@ public sealed class ImageByteCache : IDisposable, IAsyncDisposable
     private Task? cleanupTask;
 
     public ImageByteCache(AppPaths paths, TimeProvider? timeProvider = null, ImageCacheLimits? limits = null)
+        : this(paths, timeProvider, limits,
+            static (path, data, token) => AtomicFile.WriteAsync(path, data, cancellationToken: token)) { }
+
+    internal ImageByteCache(AppPaths paths, TimeProvider? timeProvider, ImageCacheLimits? limits,
+        Func<string, ReadOnlyMemory<byte>, CancellationToken, Task> writeFile,
+        int maxPendingEntries = 32, long maxPendingBytes = 32 * 1024 * 1024)
     {
         ArgumentNullException.ThrowIfNull(paths);
         directory = paths.Images;
         clock = timeProvider ?? TimeProvider.System;
         this.limits = limits ?? new();
+        this.writeFile = writeFile;
+        this.maxPendingEntries = maxPendingEntries;
+        this.maxPendingBytes = maxPendingBytes;
         if (this.limits.MemoryBytes < 0 || this.limits.DiskBytes < 0 || this.limits.MaxEntryBytes <= 0 || this.limits.DiskCheckBytes <= 0)
             throw new ArgumentOutOfRangeException(nameof(limits));
     }
@@ -57,21 +76,18 @@ public sealed class ImageByteCache : IDisposable, IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(key);
         cancellationToken.ThrowIfCancellationRequested();
+        var hash = key.Hash;
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
-            if (memory.TryGetValue(key.Hash, out var node))
-            {
-                lru.Remove(node);
-                lru.AddFirst(node);
-                return node.Value.Bytes;
-            }
+            if (clearsInProgress != 0) return null;
+            if (FindMemory(hash) is { } cached) return cached;
         }
         if (string.IsNullOrEmpty(key.Tag)) return null;
         await ioSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var path = PathFor(key);
+            var path = PathFor(hash);
             if (!File.Exists(path)) return null;
             byte[] data;
             await using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 4096, FileOptions.Asynchronous))
@@ -93,11 +109,28 @@ public sealed class ImageByteCache : IDisposable, IAsyncDisposable
             var lastWrite = File.GetLastWriteTimeUtc(path);
             if (now - lastWrite >= AccessTimeTouchInterval || lastWrite - now >= AccessTimeTouchInterval)
                 File.SetLastWriteTimeUtc(path, now);
-            Remember(key.Hash, bytes);
+            lock (gate) Remember(hash, bytes);
             return bytes;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
         finally { ioSlots.Release(); }
+    }
+
+    internal ReadOnlyMemory<byte>? TryGetPublished(string hash, int version)
+    {
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            return clearsInProgress == 0 && version == generation ? FindMemory(hash) : null;
+        }
+    }
+
+    private ReadOnlyMemory<byte>? FindMemory(string hash)
+    {
+        if (!memory.TryGetValue(hash, out var node)) return null;
+        lru.Remove(node);
+        lru.AddFirst(node);
+        return node.Value.Bytes;
     }
 
     public async Task StoreAsync(ImageRequestKey key, ReadOnlyMemory<byte> bytes,
@@ -105,54 +138,129 @@ public sealed class ImageByteCache : IDisposable, IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(key);
         cancellationToken.ThrowIfCancellationRequested();
-        lock (gate) ObjectDisposedException.ThrowIf(disposed, this);
-        if (bytes.Length == 0 || bytes.Length > limits.MaxEntryBytes) return;
-        var shouldTrim = false;
-        await ioSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var hash = key.Hash;
+        int version;
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            version = expectedGeneration ?? generation;
+            if (clearsInProgress != 0 || version != generation || bytes.IsEmpty || bytes.Length > limits.MaxEntryBytes) return;
+            Remember(hash, bytes.ToArray());
+        }
+        if (!string.IsNullOrEmpty(key.Tag) && limits.DiskBytes > 0)
+            await PersistAsync(hash, bytes, version, cancellationToken).ConfigureAwait(false);
+    }
+
+    // DownloadBytesAsync owns this array. The memory LRU and disk queue share it without copying.
+    internal void PublishDownloaded(ImageRequestKey key, byte[] bytes, int version, CancellationToken accountToken)
+    {
+        var hash = key.Hash;
+        lock (gate)
+        {
+            if (disposed || clearsInProgress != 0 || version != generation || accountToken.IsCancellationRequested) return;
+            Remember(hash, bytes);
+            if (string.IsNullOrEmpty(key.Tag) || limits.DiskBytes == 0 ||
+                pendingEntries >= maxPendingEntries || bytes.Length > maxPendingBytes - pendingBytes) return;
+            pending.Enqueue(new(hash, bytes, version, accountToken));
+            pendingEntries++;
+            pendingBytes += bytes.Length;
+            writer ??= Task.Run(ProcessPendingAsync, CancellationToken.None);
+        }
+    }
+
+    internal Task WaitForPendingWritesAsync()
+    {
+        lock (gate) return writer ?? Task.CompletedTask;
+    }
+
+    private async Task ProcessPendingAsync()
+    {
+        while (true)
+        {
+            PendingWrite item;
+            CancellationTokenSource lifetime;
+            lock (gate)
+            {
+                if (!pending.TryDequeue(out item!))
+                {
+                    writer = null;
+                    return;
+                }
+                lifetime = CancellationTokenSource.CreateLinkedTokenSource(item.AccountToken, shutdown.Token);
+                activeWrite = lifetime;
+            }
+            try
+            {
+                await PersistAsync(item.Hash, item.Bytes, item.Generation, lifetime.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+            // Persistence is best effort. A failure in one file must not stop subsequent writes.
+            catch (Exception error) when (error is not (OutOfMemoryException or AccessViolationException)) { }
+            finally
+            {
+                lock (gate)
+                {
+                    activeWrite = null;
+                    pendingEntries--;
+                    pendingBytes -= item.Bytes.Length;
+                }
+                lifetime.Dispose();
+            }
+        }
+    }
+
+    private async Task PersistAsync(string hash, ReadOnlyMemory<byte> bytes, int version, CancellationToken cancellationToken)
+    {
+        await exclusiveGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (expectedGeneration is not null && expectedGeneration != Generation) return;
-            Remember(key.Hash, bytes.ToArray());
-            if (string.IsNullOrEmpty(key.Tag) || limits.DiskBytes == 0) return;
+            if (version != Generation) return;
             var data = new byte[HeaderSize + bytes.Length];
             Magic.CopyTo(data);
             BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(8), 1);
             BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(12), bytes.Length);
             bytes.CopyTo(data.AsMemory(HeaderSize));
-            var path = PathFor(key);
-            await AtomicFile.WriteAsync(path, data, cancellationToken: cancellationToken).ConfigureAwait(false);
+            var path = PathFor(hash);
+            await writeFile(path, data, cancellationToken).ConfigureAwait(false);
             File.SetLastWriteTimeUtc(path, clock.GetUtcNow().UtcDateTime);
-            var written = Interlocked.Add(ref writtenSinceCheck, data.Length);
-            if (written >= limits.DiskCheckBytes) shouldTrim = true;
+            writtenSinceCheck += data.Length;
+            if (writtenSinceCheck >= limits.DiskCheckBytes)
+            {
+                writtenSinceCheck = 0;
+                TrimDisk(cancellationToken);
+            }
         }
         catch (AppException error) when (error.Error.Kind == AppErrorKind.Persistence) { }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-        finally { ioSlots.Release(); }
-
-        if (shouldTrim)
-        {
-            await AcquireExclusiveAsync(cancellationToken).ConfigureAwait(false);
-            try
-            {
-                if (Interlocked.Read(ref writtenSinceCheck) >= limits.DiskCheckBytes)
-                {
-                    Interlocked.Exchange(ref writtenSinceCheck, 0);
-                    TrimDisk();
-                }
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-            finally { ReleaseExclusive(); }
-        }
+        finally { exclusiveGate.Release(); }
     }
 
     public async Task ClearAsync(CancellationToken cancellationToken = default)
     {
-        lock (gate) ObjectDisposedException.ThrowIf(disposed, this);
-        await AcquireExclusiveAsync(cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        Task writeCanceled;
+        Task barrier;
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            clearsInProgress++;
+            DiscardPending();
+            writeCanceled = activeWrite?.CancelAsync() ?? Task.CompletedTask;
+            barrier = AcquireExclusiveAsync(cancellationToken);
+        }
+        var acquired = false;
         try
         {
-            Interlocked.Increment(ref generation);
-            lock (gate) { memory.Clear(); lru.Clear(); memoryBytes = 0; }
+            await barrier.ConfigureAwait(false);
+            acquired = true;
+            await writeCanceled.ConfigureAwait(false);
+            lock (gate)
+            {
+                Interlocked.Increment(ref generation);
+                memory.Clear();
+                lru.Clear();
+                memoryBytes = 0;
+            }
             if (Directory.Exists(directory))
             {
                 foreach (var file in Directory.EnumerateFiles(directory, "*.img", SearchOption.AllDirectories))
@@ -161,11 +269,15 @@ public sealed class ImageByteCache : IDisposable, IAsyncDisposable
                     File.Delete(file);
                 }
             }
-            Interlocked.Exchange(ref writtenSinceCheck, 0);
+            writtenSinceCheck = 0;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         { throw new AppException(new(AppErrorKind.Persistence, ErrorCodes.PersistenceFailed, "无法清除图片缓存，请检查磁盘权限。", true)); }
-        finally { ReleaseExclusive(); }
+        finally
+        {
+            if (acquired) ReleaseExclusive();
+            lock (gate) clearsInProgress--;
+        }
     }
 
     private async Task AcquireExclusiveAsync(CancellationToken cancellationToken = default)
@@ -191,27 +303,34 @@ public sealed class ImageByteCache : IDisposable, IAsyncDisposable
         exclusiveGate.Release();
     }
 
-    private void Remember(string hash, byte[] bytes)
+    private void DiscardPending()
     {
-        lock (gate)
+        while (pending.TryDequeue(out var item))
         {
-            if (bytes.Length > limits.MemoryBytes) return;
-            if (memory.Remove(hash, out var previous)) { lru.Remove(previous); memoryBytes -= previous.Value.Bytes.Length; }
-            var node = lru.AddFirst(new MemoryEntry(hash, bytes));
-            memory.Add(hash, node);
-            memoryBytes += bytes.Length;
-            while (memoryBytes > limits.MemoryBytes && lru.Last is { } last)
-            {
-                memory.Remove(last.Value.Hash);
-                lru.RemoveLast();
-                memoryBytes -= last.Value.Bytes.Length;
-            }
+            pendingEntries--;
+            pendingBytes -= item.Bytes.Length;
         }
     }
 
-    private string PathFor(ImageRequestKey key) => Path.Combine(directory, key.Hash[..2], key.Hash + ".img");
+    // Called with gate held.
+    private void Remember(string hash, byte[] bytes)
+    {
+        if (bytes.Length > limits.MemoryBytes) return;
+        if (memory.Remove(hash, out var previous)) { lru.Remove(previous); memoryBytes -= previous.Value.Bytes.Length; }
+        var node = lru.AddFirst(new MemoryEntry(hash, bytes));
+        memory.Add(hash, node);
+        memoryBytes += bytes.Length;
+        while (memoryBytes > limits.MemoryBytes && lru.Last is { } last)
+        {
+            memory.Remove(last.Value.Hash);
+            lru.RemoveLast();
+            memoryBytes -= last.Value.Bytes.Length;
+        }
+    }
 
-    private void TrimDisk()
+    private string PathFor(string hash) => Path.Combine(directory, hash[..2], hash + ".img");
+
+    private void TrimDisk(CancellationToken token)
     {
         if (!Directory.Exists(directory)) return;
         var files = Directory.EnumerateFiles(directory, "*.img", SearchOption.AllDirectories).Select(path => new FileInfo(path))
@@ -221,6 +340,7 @@ public sealed class ImageByteCache : IDisposable, IAsyncDisposable
         var target = (long)(limits.DiskBytes * 0.9);
         foreach (var file in files)
         {
+            token.ThrowIfCancellationRequested();
             var length = file.Length;
             file.Delete();
             total -= length;
@@ -234,16 +354,26 @@ public sealed class ImageByteCache : IDisposable, IAsyncDisposable
         {
             if (disposed) return;
             disposed = true;
+            DiscardPending();
+            shutdown.Cancel();
             cleanupTask = CleanupAsync();
         }
     }
 
     private async Task CleanupAsync()
     {
-        await AcquireExclusiveAsync().ConfigureAwait(false);
-        ReleaseExclusive();
-        ioSlots.Dispose();
-        exclusiveGate.Dispose();
+        try
+        {
+            if (writer is not null) await writer.ConfigureAwait(false);
+        }
+        finally
+        {
+            await AcquireExclusiveAsync().ConfigureAwait(false);
+            ReleaseExclusive();
+            ioSlots.Dispose();
+            exclusiveGate.Dispose();
+            shutdown.Dispose();
+        }
     }
 
     public async ValueTask DisposeAsync()
@@ -254,4 +384,5 @@ public sealed class ImageByteCache : IDisposable, IAsyncDisposable
         await cleanup.ConfigureAwait(false);
     }
     private sealed record MemoryEntry(string Hash, byte[] Bytes);
+    private sealed record PendingWrite(string Hash, byte[] Bytes, int Generation, CancellationToken AccountToken);
 }

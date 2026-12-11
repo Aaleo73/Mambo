@@ -40,6 +40,8 @@ jobs:
         run: dotnet build -p:Platform=x64 --no-restore
       - name: 测试
         run: dotnet test --no-build --no-restore
+      - name: 无窗口检查大库卡片增量分页
+        run: dotnet ./src/Mambo.App/bin/x64/Debug/net10.0-windows10.0.26100.0/win-x64/Mambo.dll --check-paged-cards
       - name: 编译无桌面诊断工具
         shell: pwsh
         run: |

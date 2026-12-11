@@ -33,6 +33,7 @@ internal sealed class SmoothWheelScroller : IDisposable
     private double targetOffset;
     private double lastAppliedOffset;
     private long lastFrameTicks;
+    private long activityVersion;
     private long lastWheelTicks;
     private int lastWheelSign;
     private int consecutiveFlicks;
@@ -82,6 +83,7 @@ internal sealed class SmoothWheelScroller : IDisposable
         if (disposed || e.Handled) return;
         ScrollHoverGuard.NotifyWheelScroll();
         if (!Motion.AnimationsEnabled || !Motion.IsActive(scroller) || !scroller.IsLoaded) return;
+        activityVersion = Motion.ActivityVersion;
         if (e.Pointer.PointerDeviceType != PointerDeviceType.Mouse) return;
 
         var properties = e.GetCurrentPoint(scroller).Properties;
@@ -142,10 +144,16 @@ internal sealed class SmoothWheelScroller : IDisposable
 
     private void OnRendering(object? sender, object args)
     {
-        if (!active || disposed || !scroller.IsLoaded || !Motion.AnimationsEnabled || !Motion.IsActive(scroller))
+        if (!active || disposed || !scroller.IsLoaded || !Motion.AnimationsEnabled)
         {
             Stop();
             return;
+        }
+        // 失活会立即使祖先检查失效；同一次滚动的其余帧复用输入时的结果。
+        if (activityVersion != Motion.ActivityVersion)
+        {
+            if (!Motion.IsActive(scroller)) { Stop(); return; }
+            activityVersion = Motion.ActivityVersion;
         }
 
         // 外部（拖动滚动条、键盘翻页、筛选重置回顶）改动了位置时立即交还控制权。

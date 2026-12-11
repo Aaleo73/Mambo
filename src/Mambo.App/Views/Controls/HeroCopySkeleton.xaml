@@ -1,0 +1,26 @@
+<UserControl
+    x:Class="Mambo.App.Views.Controls.HeroCopySkeleton"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    IsHitTestVisible="False">
+    <!-- 每个骨架占对应文案的行盒，宽度不超过可用空间。 -->
+    <StackPanel Spacing="{StaticResource HeroCopySpacing}">
+        <Grid Height="45">
+            <Grid.ColumnDefinitions><ColumnDefinition MaxWidth="280"/></Grid.ColumnDefinitions>
+            <Border Style="{StaticResource SkeletonBlockStyle}" Height="34" CornerRadius="17" VerticalAlignment="Center"/>
+        </Grid>
+        <Grid Height="{StaticResource BodyLineHeight}" Margin="0,2,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition MaxWidth="196"/></Grid.ColumnDefinitions>
+            <Border Style="{StaticResource SkeletonBlockStyle}" Height="14" CornerRadius="7" VerticalAlignment="Center"/>
+        </Grid>
+        <Grid>
+            <Grid.RowDefinitions><RowDefinition Height="22"/><RowDefinition Height="22"/></Grid.RowDefinitions>
+            <Grid.ColumnDefinitions><ColumnDefinition MaxWidth="580"/></Grid.ColumnDefinitions>
+            <Border Style="{StaticResource SkeletonBlockStyle}" Height="14" CornerRadius="7" VerticalAlignment="Center"/>
+            <Grid Grid.Row="1">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Border Style="{StaticResource SkeletonBlockStyle}" Height="14" CornerRadius="7" VerticalAlignment="Center"/>
+            </Grid>
+        </Grid>
+    </StackPanel>
+</UserControl>

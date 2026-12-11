@@ -22,6 +22,7 @@ namespace Mambo.App.Views;
 public sealed partial class LibraryPage : UserControl, INavigablePage, ITransitionReadyPage, IMotionParticipant, IDisposable
 {
     private readonly GridLoader loader;
+    private readonly ReflowAnimator reflow;
     private readonly WindowContext window;
     private readonly Dictionary<UIElement, CompositionScopedBatch> animations = [];
     private readonly PageInputScope resultsInput;
@@ -79,15 +80,12 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
         window.ActiveChanged += OnWindowActiveChanged;
         loader = new GridLoader(Scroller, () => ViewModel.Cards);
         observedCards = ViewModel.Cards;
+        reflow = new ReflowAnimator(Grid);
+        observedCards.BeforeItemsShift += OnBeforeItemsShift;
         observedCards.PropertyChanged += OnCardsChanged;
         displayedBranch = GetBranch();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
-        for (var i = 0; i < 12; i++)
-        {
-            Skeleton.Children.Add(CardSkeleton.Create(landscape: false));
-            MoreSkeleton.Children.Add(CardSkeleton.Create(landscape: false));
-        }
         viewModel.PropertyChanged += OnViewModelPropertyChanged;
         viewModel.ResultsReplaced += OnResultsReplaced;
         ApplyFilterState();
@@ -114,6 +112,7 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
         ArgumentNullException.ThrowIfNull(entry);
         active = true;
         SettleFilter(remeasure: true);
+        ViewModel.SetFilterOptionsActive(IsLoaded && ViewModel.FiltersOpen);
         displayedBranch = GetBranch();
         loader.SetActive(true);
         if (created) _ = loader.RestoreAsync(entry.VerticalOffset);
@@ -124,6 +123,7 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
     {
         ArgumentNullException.ThrowIfNull(entry);
         active = false;
+        ViewModel.SetFilterOptionsActive(false);
         SettleMotion();
         RequestSortOpen(false, animate: false, restoreFocus: false);
         loader.SetActive(false);
@@ -157,6 +157,8 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
         FilterButton.Click -= OnFilterClick;
         SortButton.Click -= OnSortButtonClick;
         observedCards.PropertyChanged -= OnCardsChanged;
+        observedCards.BeforeItemsShift -= OnBeforeItemsShift;
+        reflow.Dispose();
         ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
         ViewModel.ResultsReplaced -= OnResultsReplaced;
         loader.Dispose();
@@ -168,6 +170,7 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
         if (disposed) return;
         motionObserver ??= new WindowMotionObserver(window, DispatcherQueue, OnMotionChanged);
         loader.SetActive(active);
+        ViewModel.SetFilterOptionsActive(active && ViewModel.FiltersOpen);
         SettleFilter(remeasure: true);
         if (!motionObserver.AnimationsEnabled) SettleMotion();
     }
@@ -175,6 +178,7 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         if (disposed) return;
+        ViewModel.SetFilterOptionsActive(false);
         loader.SetActive(false);
         RequestSortOpen(false, animate: false, restoreFocus: false);
         SettleMotion();
@@ -199,6 +203,7 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
 
     private void SettleMotion()
     {
+        reflow.Cancel();
         while (animations.Count > 0) SettleElement(animations.Keys.First());
         SettleFilter();
         if (!active || !IsLoaded || !Motion.IsActive(this))
@@ -222,18 +227,30 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(LibraryViewModel.FiltersOpen) or nameof(LibraryViewModel.HasFilters) or nameof(LibraryViewModel.FilterCount)) ApplyFilterState();
-        if (e.PropertyName == nameof(LibraryViewModel.FiltersOpen)) ChangeFilterPresentation();
+        if (e.PropertyName == nameof(LibraryViewModel.FiltersOpen))
+        {
+            ChangeFilterPresentation();
+            ViewModel.SetFilterOptionsActive(active && IsLoaded && ViewModel.FiltersOpen);
+        }
         if (e.PropertyName == nameof(LibraryViewModel.SortLabel)) ApplySortState();
         if (e.PropertyName == nameof(LibraryViewModel.IsApplying)) loader.SetActive(active && !ViewModel.IsApplying);
         if (e.PropertyName == nameof(LibraryViewModel.Cards))
         {
+            reflow.Cancel();
+            observedCards.BeforeItemsShift -= OnBeforeItemsShift;
             observedCards.PropertyChanged -= OnCardsChanged;
             observedCards = ViewModel.Cards;
+            observedCards.BeforeItemsShift += OnBeforeItemsShift;
             observedCards.PropertyChanged += OnCardsChanged;
             loader.NotifySourceChanged();
             QueueBranch();
         }
         if (e.PropertyName is nameof(LibraryViewModel.ShowFilteredEmpty) or nameof(LibraryViewModel.ShowEmpty)) QueueBranch();
+    }
+
+    private void OnBeforeItemsShift()
+    {
+        if (active && window.IsActive) reflow.Capture();
     }
 
     private void OnCardsChanged(object? sender, PropertyChangedEventArgs e) => QueueBranch();
@@ -634,7 +651,7 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
     private void OnRetryFiltersClick(object sender, RoutedEventArgs e) => _ = ViewModel.RefreshFiltersAsync();
     private void OnCancelApplyClick(object sender, RoutedEventArgs e) => ViewModel.CancelApply();
     private void OnLoadMoreClick(object sender, RoutedEventArgs e) => _ = ViewModel.LoadMoreAsync();
-    private void OnScrollViewChanged(object? sender, ScrollViewerViewChangedEventArgs e) => loader.Check();
+    private void OnScrollViewChanged(object? sender, ScrollViewerViewChangedEventArgs e) => loader.CheckScroll();
     private void OnGridSizeChanged(object sender, SizeChangedEventArgs e) => loader.Check();
 
     private enum ResultBranch { Loading, Items, FilteredEmpty, Empty, Error }

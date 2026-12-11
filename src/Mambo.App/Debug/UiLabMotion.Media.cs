@@ -1,4 +1,6 @@
 using System.Collections.Immutable;
+using System.Collections.Specialized;
+using System.ComponentModel;
 using Mambo.App.Images;
 using Mambo.App.Shell;
 using Mambo.App.Themes;
@@ -203,6 +205,7 @@ internal static partial class UiLabSmoke
         MotionCheck(report, "ReboundEpisodeClearsMotionAndKeepsKeyboardRing", !selected.IsMotionHovered && !selected.IsMotionPressed &&
             HasResetCardMotion(selected.MotionTarget) && selected.FindName("InnerStroke").As<Border>().Opacity == 1);
         selected.Episode = selectedModel;
+        await CheckEpisodeRefreshAsync(detail.ViewModel, read, pages, report, token);
         firstButton.Focus(FocusState.Programmatic);
         scroller.ScrollTo(0, 0, new(ScrollingAnimationMode.Disabled, ScrollingSnapPointsMode.Ignore));
         await AwaitNextRenderingAsync(token);
@@ -220,5 +223,43 @@ internal static partial class UiLabSmoke
         await MotionUntilAsync(() => peopleScroller.ScrollableWidth > 1, token);
         await ExerciseMotionRailAsync("People", peopleScroller, detail.PeopleRailInteraction,
             detail.FindName("PeopleRight").As<Button>(), () => peopleScroller.HorizontalOffset, input, report, token);
+    }
+
+    private static async Task CheckEpisodeRefreshAsync(DetailViewModel model, MotionPagedQuery<MediaItem> query,
+        ImmutableArray<MediaItem> pages, MotionReport report, CancellationToken token)
+    {
+        var selected = model.Episodes[35];
+        var neighbor = model.Episodes[34];
+        var hadProgress = selected.HasProgress;
+        var refreshed = pages.Select(item => item with { Images = [.. item.Images] }).ToImmutableArray();
+        refreshed = refreshed.SetItem(35, refreshed[35] with
+        {
+            RunTimeTicks = TimeSpan.FromMinutes(45).Ticks,
+            UserData = new UserDataState(hadProgress ? 0 : TimeSpan.FromMinutes(1).Ticks),
+        }).Insert(0, pages[0] with { Id = "motion-episode-inserted" });
+        var changes = new List<NotifyCollectionChangedAction>();
+        var properties = new List<string?>();
+        void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => changes.Add(e.Action);
+        void OnCardChanged(object? sender, PropertyChangedEventArgs e) => properties.Add(e.PropertyName);
+        model.Episodes.CollectionChanged += OnCollectionChanged;
+        selected.PropertyChanged += OnCardChanged;
+        try
+        {
+            var refresh = query.RefreshAsync(token);
+            query.Complete(refreshed);
+            await refresh;
+            await MotionUntilAsync(() => model.Episodes.Count == refreshed.Length, token);
+            MotionCheck(report, "EpisodeRefreshRetainsCardsAndUpdatesProgress",
+                changes is [NotifyCollectionChangedAction.Add] &&
+                ReferenceEquals(model.Episodes[36], selected) && ReferenceEquals(model.Episodes[35], neighbor) &&
+                selected.IsSelected && selected.HasProgress != hadProgress &&
+                properties.Contains(nameof(DetailEpisodeViewModel.HasProgress)) &&
+                !properties.Contains(nameof(DetailEpisodeViewModel.Image)));
+        }
+        finally
+        {
+            model.Episodes.CollectionChanged -= OnCollectionChanged;
+            selected.PropertyChanged -= OnCardChanged;
+        }
     }
 }

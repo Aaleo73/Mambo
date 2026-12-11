@@ -19,6 +19,8 @@ public sealed partial class HomeViewModel : ObservableObject, IDisposable
     private readonly IQuery<ImmutableArray<MediaItem>> hero = null!;
     private readonly RailViewModel continueRail = null!;
     private readonly Dictionary<string, RailViewModel> latest = [];
+    private ImmutableArray<MediaLibrary> lastLibraries;
+    private ImmutableArray<MediaItem> lastHero;
 
     public HomeViewModel(ILibraryService library, Navigator navigator)
     {
@@ -56,6 +58,9 @@ public sealed partial class HomeViewModel : ObservableObject, IDisposable
     public partial bool IsLoading { get; private set; }
 
     [ObservableProperty]
+    internal partial bool IsHeroLoading { get; private set; }
+
+    [ObservableProperty]
     public partial bool HasError { get; private set; }
 
     [ObservableProperty]
@@ -85,6 +90,18 @@ public sealed partial class HomeViewModel : ObservableObject, IDisposable
     private void OnLibrariesUpdated(object? sender, EventArgs e)
     {
         var items = libraries.ItemsOrEmpty();
+        if (items != lastLibraries)
+        {
+            SyncLibraries(items);
+            lastLibraries = items;
+        }
+        IsLoading = !libraries.IsInitialized && libraries.Error is null;
+        HasError = libraries.Error is not null && !libraries.IsInitialized;
+        HasContent = libraries.IsInitialized;
+    }
+
+    private void SyncLibraries(ImmutableArray<MediaLibrary> items)
+    {
         var wanted = items.Select(l => l.Id).ToHashSet(StringComparer.Ordinal);
         foreach (var stale in latest.Keys.Where(id => !wanted.Contains(id)).ToList())
         {
@@ -109,14 +126,15 @@ public sealed partial class HomeViewModel : ObservableObject, IDisposable
             }
             position++;
         }
-        IsLoading = !libraries.IsInitialized && libraries.Error is null;
-        HasError = libraries.Error is not null && !libraries.IsInitialized;
-        HasContent = libraries.IsInitialized;
     }
 
     private void OnHeroUpdated(object? sender, EventArgs e)
     {
-        var slides = hero.ItemsOrEmpty().Where(i => i.Images.Length > 0).Select(i => new HeroSlideViewModel(i)).ToList();
+        IsHeroLoading = !hero.IsInitialized && hero.Error is null;
+        var items = hero.ItemsOrEmpty();
+        if (items == lastHero) return;
+        lastHero = items;
+        var slides = items.Where(i => i.Images.Length > 0).Select(i => new HeroSlideViewModel(i)).ToList();
         if (slides.Count == Slides.Count && slides.Where((slide, index) => !slide.HasSameContent(Slides[index])).Any() == false) return;
         Slides = slides;
         SlidesChanged?.Invoke(this, EventArgs.Empty);

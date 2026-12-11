@@ -442,6 +442,7 @@ internal static partial class UiLabSmoke
             var settings = services.GetRequiredService<ISettingsService>();
             var navigation = services.GetRequiredService<Navigator>();
             var backdrop = window.Shell.FindName("HeroBackdrop").As<HeroBackdropPresenter>();
+            await CheckGridSkeletonsAsync(window, report, token);
             await settings.UpdateAsync(value => value with { ThemeMode = SettingsThemeMode.Light }, token);
             await MotionUntilAsync(() => window.Shell.ActualTheme == ElementTheme.Light, token);
 
@@ -958,7 +959,9 @@ internal static partial class UiLabSmoke
             images.Source.Fail(failedLogo);
             var altered = slides.ToArray();
             altered[1] = new HeroSlideViewModel(items[1] with { Images = [failedBackdrop, failedLogo] });
+            var secondDot = hero.Dots.DotButton(1);
             hero.SetSlides(altered);
+            MotionCheck(report, "HeroRefreshPreservesDotButtons", ReferenceEquals(secondDot, hero.Dots.DotButton(1)));
             await SelectHeroAsync(hero, 1, token);
             await SettleHeroAsync(hero, backdrop, token);
             MotionCheck(report, "FailedHeroUsesFallbackNotPreviousArtwork", hero.DisplayedSlide?.Id == slides[1].Id &&

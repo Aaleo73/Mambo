@@ -20,19 +20,7 @@ public sealed partial class LandscapeCard : CardBase
 
     private static readonly Vector3 HiddenActionScale = new(0.86f, 0.86f, 1f);
     private static readonly Vector3 RemovingScale = new(0.92f, 0.92f, 1f);
-    private static double cachedLandscapeWidth;
-    private static double cachedLandscapeHeight;
     private bool removing;
-
-    private static (double Width, double Height) BaseSize()
-    {
-        if (cachedLandscapeWidth <= 0)
-        {
-            cachedLandscapeWidth = (double)Application.Current.Resources["LandscapeWidth"];
-            cachedLandscapeHeight = (double)Application.Current.Resources["LandscapeHeight"];
-        }
-        return (cachedLandscapeWidth, cachedLandscapeHeight);
-    }
 
     public LandscapeCard()
     {
@@ -52,8 +40,7 @@ public sealed partial class LandscapeCard : CardBase
 
     private void ApplySizing()
     {
-        var (baseWidth, _) = BaseSize();
-        Width = IsAdaptive ? double.NaN : baseWidth;
+        Width = IsAdaptive ? double.NaN : CardArtSize.Wide.Width;
         Picture.DecodeWidth = IsAdaptive ? 0 : Width;
         UpdateArtHeight(IsAdaptive ? double.NaN : Width);
         InvalidateMeasure();
@@ -70,8 +57,7 @@ public sealed partial class LandscapeCard : CardBase
     /// <summary>播放钮放在图片右下角（距右 10、距底 16），按图片高度直接定位。</summary>
     private void UpdateArtHeight(double width)
     {
-        var (_, baseHeight) = BaseSize();
-        var height = double.IsFinite(width) && width > 0 ? Math.Round(width * (9d / 16)) : baseHeight;
+        var height = CardArtSize.Wide.HeightAt(width);
         if (ArtRow.Height.GridUnitType != GridUnitType.Pixel || ArtRow.Height.Value != height)
             ArtRow.Height = new GridLength(height);
         var margin = new Thickness(0, height - 16 - PlayButtonReveal.Height, 10, 0);
@@ -142,7 +128,8 @@ public sealed partial class LandscapeCard : CardBase
             Motion.SetOpacity(Layout, 0f);
         }
 
-        actions.NotifyOptimisticRemoval(item.Id);
+        // A fast failure may roll back while the exit animation is still running.
+        if (!removeTask.IsCompleted || await removeTask) actions.NotifyOptimisticRemoval(item.Id);
 
         var removed = await removeTask;
         if (!removed && ReferenceEquals(Item, item) && IsLoaded)

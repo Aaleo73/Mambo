@@ -1,31 +1,71 @@
 using Mambo.App.Themes;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Windows.Foundation;
 
 namespace Mambo.App.Views.Controls;
 
-/// <summary>卡片形状的加载占位：一块与图片同尺寸同圆角的底，加两条文字条。静止，不做扫光。</summary>
-internal static class CardSkeleton
+/// <summary>与对应卡片使用相同的图高、文字槽和行距；自适应网格在测量首项时即可取得正确行高。</summary>
+internal sealed partial class CardSkeleton : StackPanel
 {
-    public static FrameworkElement Create(bool landscape, double width = double.NaN)
+    private readonly CardArtSize size;
+    private readonly Border art;
+    private readonly Border title;
+    private readonly Border subtitle;
+    private double measuredWidth = double.NaN;
+
+    private CardSkeleton(bool landscape, bool adaptive = false, bool episode = false)
     {
+        size = landscape ? CardArtSize.Wide : CardArtSize.Poster;
+        if (!adaptive) Width = size.Width;
+        IsHitTestVisible = false;
         var resources = Application.Current.Resources;
-        var baseWidth = (double)resources[landscape ? "LandscapeWidth" : "PosterWidth"];
-        var baseHeight = (double)resources[landscape ? "LandscapeHeight" : "PosterHeight"];
-        var artWidth = double.IsFinite(width) && width > 0 ? width : baseWidth;
         var style = XamlResources.Style(resources, "SkeletonBlockStyle");
-        var panel = new StackPanel { Width = artWidth };
-        panel.Children.Add(new Border
+        art = new Border { Style = style, CornerRadius = (CornerRadius)resources[landscape ? "LandscapeCornerRadius" : "PosterCornerRadius"] };
+        Children.Add(art);
+        var copy = new StackPanel
         {
-            Style = style,
-            Height = Math.Round(artWidth * baseHeight / baseWidth),
-            CornerRadius = (CornerRadius)resources[landscape ? "LandscapeCornerRadius" : "PosterCornerRadius"],
-        });
-        // 文字区与卡片一致：图下 6，标题条 14 高、宽 3/4；副标题条 12 高、宽 1/2。
-        var copy = new StackPanel { Spacing = 8, Margin = new Thickness(landscape ? 0 : 4, 8, landscape ? 0 : 4, 0), Height = landscape ? 45 : 48 };
-        copy.Children.Add(new Border { Style = style, Height = 14, Width = Math.Round(artWidth * 0.7), CornerRadius = new CornerRadius(7), HorizontalAlignment = HorizontalAlignment.Left });
-        copy.Children.Add(new Border { Style = style, Height = 12, Width = Math.Round(artWidth * 0.45), CornerRadius = new CornerRadius(6), HorizontalAlignment = HorizontalAlignment.Left });
-        panel.Children.Add(copy);
-        return panel;
+            Margin = (Thickness)resources[episode ? "EpisodeCopyMargin" : "CardCopyMargin"],
+            Height = (double)resources[landscape ? "LandscapeCopyHeight" : "PosterCopyHeight"],
+            Spacing = (double)resources[episode ? "EpisodeCopySpacing" : "CardCopySpacing"],
+        };
+        var lineHeight = (double)resources["CardLineHeight"];
+        title = Line(copy, style, lineHeight, 14);
+        subtitle = Line(copy, style, lineHeight, 12);
+        Children.Add(copy);
+    }
+
+    private static Border Line(StackPanel copy, Style style, double lineHeight, double inkHeight)
+    {
+        var bar = new Border { Style = style, Height = inkHeight, CornerRadius = new CornerRadius(inkHeight / 2),
+            Margin = new Thickness(0, (lineHeight - inkHeight) / 2, 0, (lineHeight - inkHeight) / 2), HorizontalAlignment = HorizontalAlignment.Left };
+        copy.Children.Add(bar);
+        return bar;
+    }
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        var width = double.IsFinite(availableSize.Width) && availableSize.Width > 0 ? availableSize.Width : size.Width;
+        if (width != measuredWidth)
+        {
+            measuredWidth = width;
+            art.Height = size.HeightAt(width);
+            title.Width = Math.Round(width * 0.70);
+            subtitle.Width = Math.Round(width * 0.45);
+        }
+        return base.MeasureOverride(availableSize);
+    }
+
+    public static FrameworkElement Create(bool landscape) => new CardSkeleton(landscape);
+    public static FrameworkElement CreateAdaptive(bool landscape) => new CardSkeleton(landscape, adaptive: true);
+    public static FrameworkElement CreateEpisode() => new CardSkeleton(true, episode: true);
+
+    public static void FitRail(StackPanel row, double viewportWidth, bool landscape, bool episode = false)
+    {
+        if (!double.IsFinite(viewportWidth) || viewportWidth <= 0) return;
+        var pitch = (landscape ? CardArtSize.Wide : CardArtSize.Poster).Width + row.Spacing;
+        var count = (int)Math.Ceiling(Math.Max(0, viewportWidth - row.Padding.Left) / pitch);
+        while (row.Children.Count > count) row.Children.RemoveAt(row.Children.Count - 1);
+        while (row.Children.Count < count) row.Children.Add(episode ? CreateEpisode() : Create(landscape));
     }
 }

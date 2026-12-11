@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Diagnostics;
 using System.Text.Json;
 using Mambo.App.Shell;
 using Mambo.App.ViewModels;
@@ -8,6 +9,7 @@ using Mambo.Core.Fakes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using WinRT;
 
@@ -65,20 +67,49 @@ internal static partial class UiLabSmoke
             fixture.LibraryRequests[^1].Query.Complete([before]);
             var viewModel = page.ViewModel;
             await MotionUntilAsync(() => viewModel.Cards.IsInitialized && page.IsLoaded, token);
-            MotionCheck(report, "LoadedCardsSupplyFiltersWhileOptionsArePending", viewModel.IsLoadingFilters &&
+            var entry = new NavEntry(Route.Library(movies.Id));
+            page.OnNavigatedTo(entry, NavigationMode.New, created: true);
+            MotionCheck(report, "ClosedPanelLoadsOnlyCardsWithSavedFilters", fixture.FilterObservationCount == 0 &&
+                !viewModel.IsLoadingFilters && fixture.LibraryRequests[0].Specification.Genres.SequenceEqual(["drama"]) &&
                 viewModel.DecadeChips.Any(chip => chip.Value == "1990") && viewModel.RatingChips.Any(chip => chip.Value == "PG"));
             var genre = viewModel.GenreChips.First(chip => chip.Value.Equals("drama", StringComparison.OrdinalIgnoreCase));
             MotionCheck(report, "RememberedFilterIsVisibleAndCaseInsensitive", genre.IsChecked && viewModel.FilterCount == 1);
+            var opening = Stopwatch.StartNew();
+            viewModel.FiltersOpen = true;
+            var panel = page.FindName("FilterPanel").As<FrameworkElement>();
+            var decade = viewModel.DecadeChips.First(chip => chip.Value == "1990");
+            await MotionUntilAsync(() => panel.Visibility == Visibility.Visible && panel.IsHitTestVisible &&
+                MotionDescendants<ToggleButton>(panel).Any(chip => ReferenceEquals(chip.Tag, decade) && chip.IsEnabled &&
+                    chip.IsLoaded && chip.ActualWidth > 0), token);
+            report.Measurements["PanelOpenToKnownChipUsableMs"] = opening.Elapsed.TotalMilliseconds;
+            MotionCheck(report, "KnownChipsUsableBeforeCompleteOptions", fixture.FilterObservationCount == 1 && viewModel.IsLoadingFilters);
+            var resultTimer = Stopwatch.StartNew();
+            viewModel.Toggle(decade);
+            await MotionUntilAsync(() => fixture.LibraryRequests.Count == 2, token);
+            fixture.LibraryRequests[^1].Query.Complete([before with { Id = "first-match" }]);
+            await MotionUntilAsync(() => viewModel.Cards.Items.FirstOrDefault()?.Id == "first-match" && !viewModel.IsApplying, token);
+            report.Measurements["ChipSelectionToFirstMatchingResultMs"] = resultTimer.Elapsed.TotalMilliseconds;
+            MotionCheck(report, "KnownChipAppliesDuringOptionScan", viewModel.IsLoadingFilters &&
+                fixture.LibraryRequests[^1].Specification.Years.Contains(1992));
+
+            var completeOptions = new FilterOptions { Genres = ["Drama", "Comedy"], Years = [1992, 1999], OfficialRatings = ["PG"] };
             filters.Publish(new() { Genres = ["Drama", "Comedy"], Years = [1992], OfficialRatings = ["PG"] });
             MotionCheck(report, "ProgressiveOptionsPreserveChipInstances", ReferenceEquals(genre,
                 viewModel.GenreChips.First(chip => chip.Value.Equals("drama", StringComparison.OrdinalIgnoreCase))));
-            viewModel.FiltersOpen = true;
+            filters.Publish(completeOptions, complete: true);
+            await MotionUntilAsync(() => !viewModel.IsLoadingFilters &&
+                MotionDescendants<ToggleButton>(panel).Any(chip => chip.Tag is FilterChipViewModel { Value: "Comedy" } &&
+                    chip.IsLoaded && chip.ActualWidth > 0), token);
+            report.Measurements["PanelOpenToCompleteOptionsMs"] = opening.Elapsed.TotalMilliseconds;
+            viewModel.Toggle(decade);
+            await MotionUntilAsync(() => fixture.LibraryRequests.Count == 3, token);
+            fixture.LibraryRequests[^1].Query.Complete([before]);
+            await MotionUntilAsync(() => !viewModel.IsApplying, token);
             await page.PendingFilterTransition.WaitAsync(token);
             await AwaitNextRenderingAsync(token);
 
             var oldCards = viewModel.Cards;
             var count = fixture.LibraryRequests.Count;
-            var decade = viewModel.DecadeChips.First(chip => chip.Value == "1990");
             viewModel.Toggle(decade);
             viewModel.Toggle(genre);
             viewModel.Toggle(viewModel.GenreChips.First(chip => chip.Value == "Comedy"));
@@ -126,20 +157,59 @@ internal static partial class UiLabSmoke
             count = fixture.LibraryRequests.Count;
             viewModel.ClearGroup(LibraryViewModel.GenreGroup);
             MotionCheck(report, "ClearingAnEmptyGroupDoesNotReload", fixture.LibraryRequests.Count == count);
-            filters.Publish(new() { Genres = ["Drama", "Comedy"], Years = [1992, 1999], OfficialRatings = ["PG"] }, complete: true);
             MotionCheck(report, "CompletedOptionsClearLoadingStatus", !viewModel.IsLoadingFilters);
             await ShotAsync(window, shotRoot, "filter-ready", new UiLabReport(), token);
 
+            var gridQuery = fixture.LibraryRequests[^1].Query;
+            page.Refresh();
+            MotionCheck(report, "OpenPanelRefreshesResultsAndOptions", gridQuery.RefreshCount == 1 &&
+                filters.RefreshCount == 1 && viewModel.IsLoadingFilters);
+            gridQuery.Complete([before]);
+            viewModel.FiltersOpen = false;
+            MotionCheck(report, "CollapsingReleasesPendingOptions", filters.IsDisposed && !viewModel.IsLoadingFilters);
+            filters.Publish(new() { Genres = ["LateAfterCollapse"] }, complete: true);
+            page.Refresh();
+            MotionCheck(report, "ClosedPanelRefreshesOnlyResults", gridQuery.RefreshCount == 2 && fixture.FilterObservationCount == 1);
+            gridQuery.Complete([before]);
+            page.OnNavigatedFrom(entry);
+            page.OnNavigatedTo(entry, NavigationMode.Back, created: false);
+            MotionCheck(report, "ReturningWithClosedPanelDoesNotScan", !viewModel.FiltersOpen && fixture.FilterObservationCount == 1);
+
+            using var reopened = new PendingFilterOptions();
+            reopened.Publish(completeOptions, complete: true);
+            fixture.FilterOptionsOverride = reopened;
+            viewModel.FiltersOpen = true;
+            MotionCheck(report, "ReopeningAfterRefreshFetchesOptionsOnce", fixture.FilterObservationCount == 2 &&
+                reopened.RefreshCount == 1 && viewModel.IsLoadingFilters &&
+                !viewModel.GenreChips.Any(chip => chip.Value == "LateAfterCollapse"));
+            page.OnNavigatedFrom(entry);
+            MotionCheck(report, "HotPageReleasesOptionsOnLeaving", reopened.IsDisposed && !viewModel.IsLoadingFilters && viewModel.FiltersOpen);
+            using var returned = new PendingFilterOptions();
+            returned.Publish(completeOptions, complete: true);
+            fixture.FilterOptionsOverride = returned;
+            page.OnNavigatedTo(entry, NavigationMode.Back, created: false);
+            MotionCheck(report, "HotPageResumesInterruptedRefreshWithCachedChips", fixture.FilterObservationCount == 3 &&
+                returned.RefreshCount == 1 && viewModel.FiltersOpen && viewModel.GenreChips.Any(chip => chip.Value == "Comedy"));
+            reopened.Publish(new() { Genres = ["LateAfterReturn"] }, complete: true);
+            MotionCheck(report, "DetachedOptionsCannotReplaceActiveChips",
+                !viewModel.GenreChips.Any(chip => chip.Value == "LateAfterReturn"));
+            returned.Publish(completeOptions, complete: true);
+            page.OnNavigatedFrom(entry);
+            using var fresh = new PendingFilterOptions();
+            fresh.Publish(completeOptions, complete: true);
+            fixture.FilterOptionsOverride = fresh;
+            page.OnNavigatedTo(entry, NavigationMode.Back, created: false);
+            MotionCheck(report, "HotPageObservesFreshOptionsWithoutForcedRefresh",
+                fixture.FilterObservationCount == 4 && fresh.RefreshCount == 0 && !viewModel.IsLoadingFilters);
             count = fixture.LibraryRequests.Count;
             viewModel.Toggle(viewModel.DecadeChips.First(chip => chip.Value == "1990"));
             page.Dispose();
             await Task.Delay(250, token);
-            MotionCheck(report, "LeavingCancelsDebouncedQueries", fixture.LibraryRequests.Count == count && filters.IsDisposed);
+            MotionCheck(report, "LeavingCancelsDebouncedQueries", fixture.LibraryRequests.Count == count && fresh.IsDisposed);
             await preferences.SetAsync(movies.Id, new() { Years = [1992] }, token);
-            using var restoredFilters = new PendingFilterOptions();
-            fixture.FilterOptionsOverride = restoredFilters;
             using var restored = new LibraryViewModel(fixture, preferences, movies);
-            MotionCheck(report, "RememberedPartialDecadeIsExpanded", fixture.LibraryRequests[^1].Specification.Years.SequenceEqual(Enumerable.Range(1990, 10)) &&
+            MotionCheck(report, "RememberedPartialDecadeIsExpanded", fixture.FilterObservationCount == 4 &&
+                fixture.LibraryRequests[^1].Specification.Years.SequenceEqual(Enumerable.Range(1990, 10)) &&
                 restored.DecadeChips.Single(chip => chip.Value == "1990").IsChecked);
         }
         finally { well.Children.Remove(mount); }
@@ -151,6 +221,7 @@ internal static partial class UiLabSmoke
         public bool IsInitialized { get; private set; }
         public bool IsRefreshing { get; private set; } = true;
         public AppError? Error => null;
+        public int RefreshCount { get; private set; }
         public bool IsDisposed { get; private set; }
         public event EventHandler? Updated;
         public void Publish(FilterOptions options, bool complete = false)
@@ -158,7 +229,14 @@ internal static partial class UiLabSmoke
             Current = options; IsInitialized = complete; IsRefreshing = !complete;
             Updated?.Invoke(this, EventArgs.Empty);
         }
-        public Task RefreshAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task RefreshAsync(CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            RefreshCount++;
+            IsRefreshing = true;
+            Updated?.Invoke(this, EventArgs.Empty);
+            return Task.CompletedTask;
+        }
         public void Dispose() { IsDisposed = true; Updated = null; }
     }
 }

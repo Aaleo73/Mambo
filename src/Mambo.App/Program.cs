@@ -21,6 +21,13 @@ public static class Program
     private static void Main(string[] args)
     {
         Arguments = args;
+#if MAMBO_DIAGNOSTICS
+        if (args.Contains(Debug.PagedCardProbe.Argument, StringComparer.Ordinal))
+        {
+            Environment.ExitCode = args.Length == 1 ? Debug.PagedCardProbe.RunHeadless() : 2;
+            return;
+        }
+#endif
         if (!Composition.UpdateBootstrap.CanStart()) return;
 #if MAMBO_DIAGNOSTICS
         // This diagnostic client has no App, window, services or single-instance registration.

@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Mambo.App.Shell;
 using Mambo.Core.Contracts;
@@ -17,6 +18,10 @@ public sealed partial class PagedCards : ObservableObject, IDisposable
     private readonly bool landscape;
     private readonly CardActions? actions;
     private readonly HashSet<string> ids = new(StringComparer.Ordinal);
+    private long itemsGeneration;
+    private int processedItemCount;
+    internal long ExistingCardsInspected { get; private set; }
+    internal long CreatedCardCount { get; private set; }
 
     public PagedCards(IPagedQuery<MediaItem> query, CardContext context, bool landscape)
     {
@@ -49,7 +54,7 @@ public sealed partial class PagedCards : ObservableObject, IDisposable
         }
     }
 
-    public event Action? BeforeItemRemoved;
+    public event Action? BeforeItemsShift;
 
     public ObservableCollection<MediaCardViewModel> Items { get; } = [];
 
@@ -111,7 +116,7 @@ public sealed partial class PagedCards : ObservableObject, IDisposable
         for (var i = 0; i < Items.Count; i++)
         {
             if (Items[i].Id != itemId) continue;
-            BeforeItemRemoved?.Invoke();
+            BeforeItemsShift?.Invoke();
             Items.RemoveAt(i);
             ids.Remove(itemId);
             IsEmpty = query.IsInitialized && query.Error is null && Items.Count == 0;
@@ -119,23 +124,31 @@ public sealed partial class PagedCards : ObservableObject, IDisposable
         }
     }
 
-    private void OnRemoveReverted(string itemId) => _ = RefreshAsync();
-
-    private void Apply()
+    private void OnRemoveReverted(string itemId)
     {
-        var items = query.Items.IsDefault ? [] : query.Items;
-        var fastAppend = actions is null && Items.Count <= items.Length;
-        for (var i = 0; fastAppend && i < Items.Count; i++)
-            if (!ReferenceEquals(Items[i].Item, items[i]) && Items[i].Item != items[i]) fastAppend = false;
-        if (fastAppend)
-        {
-            for (var i = Items.Count; i < items.Length; i++)
-                if (ids.Add(items[i].Id)) Items.Add(new MediaCardViewModel(items[i], context, landscape));
-        }
-        else
+        Apply(reconcile: true);
+        _ = RefreshAsync();
+    }
+
+    private void Apply(bool reconcile = false)
+    {
+        var snapshot = query.ItemsSnapshot;
+        var items = snapshot.Items;
+        if (reconcile || itemsGeneration != snapshot.Generation)
         {
             SyncItems(items);
         }
+        else
+        {
+            for (var i = processedItemCount; i < items.Length; i++)
+            {
+                var item = items[i];
+                if (actions?.IsRemovingRecent(item.Id) != true && ids.Add(item.Id)) Items.Add(CreateCard(item));
+            }
+        }
+        itemsGeneration = snapshot.Generation;
+        // Raw positions include filtered-out and duplicate rows, unlike the displayed item count.
+        processedItemCount = items.Length;
         IsInitialized = query.IsInitialized;
         IsLoadingFirst = !query.IsInitialized && query.Error is null;
         IsLoadingMore = query.IsInitialized && query.IsLoading && !query.IsRefreshing;
@@ -147,46 +160,82 @@ public sealed partial class PagedCards : ObservableObject, IDisposable
         IsEmpty = query.IsInitialized && query.Error is null && Items.Count == 0;
     }
 
+    private MediaCardViewModel CreateCard(MediaItem item)
+    {
+        CountCreatedCard();
+        return new(item, context, landscape);
+    }
+
+    [Conditional("MAMBO_DIAGNOSTICS")]
+    private void CountCreatedCard() => CreatedCardCount++;
+
+    [Conditional("MAMBO_DIAGNOSTICS")]
+    private void CountExistingCardInspection() => ExistingCardsInspected++;
+
     // 原地对账并按展示字段比较，避免刷新生成新 record 引起其余卡片重建与封面闪烁。
     private void SyncItems(ImmutableArray<MediaItem> raw)
     {
         var seen = new HashSet<string>(raw.Length, StringComparer.Ordinal);
-        var distinct = new List<MediaCardViewModel>(raw.Length);
+        var distinct = new List<MediaItem>(raw.Length);
         foreach (var item in raw)
         {
             if (actions?.IsRemovingRecent(item.Id) == true) continue;
-            if (seen.Add(item.Id)) distinct.Add(new MediaCardViewModel(item, context, landscape));
+            if (seen.Add(item.Id)) distinct.Add(item);
         }
-        var removingAny = false;
+        var captured = false;
+        void CaptureShift()
+        {
+            if (captured) return;
+            captured = true;
+            BeforeItemsShift?.Invoke();
+        }
+
         for (var i = Items.Count - 1; i >= 0; i--)
         {
+            CountExistingCardInspection();
             if (seen.Contains(Items[i].Id)) continue;
-            if (!removingAny) { removingAny = true; BeforeItemRemoved?.Invoke(); }
+            CaptureShift();
             Items.RemoveAt(i);
         }
         for (var i = 0; i < distinct.Count; i++)
         {
-            var incoming = distinct[i];
-            if (i < Items.Count && Items[i].Id == incoming.Id)
+            var item = distinct[i];
+            if (i < Items.Count)
             {
-                if (!Items[i].HasSameDisplay(incoming)) Items[i] = incoming;
-                continue;
+                CountExistingCardInspection();
+                if (Items[i].Id == item.Id)
+                {
+                    UpdateCard(i, item);
+                    continue;
+                }
             }
             var existing = -1;
             for (var j = i + 1; j < Items.Count; j++)
-                if (Items[j].Id == incoming.Id) { existing = j; break; }
+            {
+                CountExistingCardInspection();
+                if (Items[j].Id == item.Id) { existing = j; break; }
+            }
             if (existing >= 0)
             {
-                var current = Items[existing];
+                CaptureShift();
                 Items.Move(existing, i);
-                if (!current.HasSameDisplay(incoming)) Items[i] = incoming;
+                UpdateCard(i, item);
             }
             else
             {
-                Items.Insert(i, incoming);
+                if (i < Items.Count) CaptureShift();
+                Items.Insert(i, CreateCard(item));
             }
         }
         ids.Clear();
         foreach (var id in seen) ids.Add(id);
+    }
+
+    private void UpdateCard(int index, MediaItem item)
+    {
+        var current = Items[index];
+        if (ReferenceEquals(current.Item, item)) return;
+        var incoming = CreateCard(item);
+        if (!current.HasSameDisplay(incoming)) Items[index] = incoming;
     }
 }

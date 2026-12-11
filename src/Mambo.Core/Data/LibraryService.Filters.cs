@@ -110,10 +110,6 @@ public sealed partial class LibraryService
         private readonly string libraryId;
         private readonly LibraryQuery specification;
         private readonly ObservablePagedQuery<MediaItem> query;
-        private readonly object sync = new();
-        private LibraryScan? scan;
-        private int cursor;
-        private long generation;
 
         public FilteredObservation(LibraryService owner, AccountSession? account, string libraryId,
             LibraryQuery specification, CancellationTokenSource cancellation, int pageSize)
@@ -128,15 +124,9 @@ public sealed partial class LibraryService
         {
             var account = Account ?? throw NotLoggedIn();
             ValidateQuery(specification); ValidateId(libraryId);
-            long version;
-            int position;
-            LibraryScan? currentScan;
-            lock (sync)
-            {
-                version = ++generation;
-                position = offset == 0 ? 0 : cursor;
-                currentScan = offset == 0 ? null : scan;
-            }
+            var previous = offset == 0 ? null : (LibraryPage?)query.LastPage;
+            var position = previous?.NextOffset ?? 0;
+            var currentScan = previous?.Scan;
             var fresh = offset == 0 && query.IsInitialized;
             bool useScan;
             lock (owner.gate) useScan = owner.ignoredFilters.Contains((account.Scope, libraryId));
@@ -146,7 +136,7 @@ public sealed partial class LibraryService
                 // Another query may discover unsupported filters between our native pages.
                 position = 0;
             }
-            var known = (offset == 0 ? [] : query.Items).Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
+            var known = (previous?.SeenIds ?? ImmutableHashSet<string>.Empty).ToBuilder();
             while (true)
             {
                 token.ThrowIfCancellationRequested();
@@ -193,9 +183,7 @@ public sealed partial class LibraryService
                 if (!candidates.IsEmpty || !more)
                 {
                     token.ThrowIfCancellationRequested();
-                    lock (sync)
-                        if (version == generation && !token.IsCancellationRequested) { cursor = next; scan = currentScan; }
-                    return new(candidates, null, more);
+                    return new LibraryPage(candidates, null, more, known.ToImmutable()) { NextOffset = next, Scan = currentScan };
                 }
                 position = next;
             }
@@ -205,6 +193,7 @@ public sealed partial class LibraryService
         { if (!Disposed && !Lifetime.IsCancellationRequested) Updated?.Invoke(this, args); }
         public override bool IsPaged => true;
         public ImmutableArray<MediaItem> Items => query.Items;
+        public PagedItemsSnapshot<MediaItem> ItemsSnapshot => query.ItemsSnapshot;
         public int? TotalCount => query.TotalCount;
         public bool IsInitialized => query.IsInitialized;
         public bool HasMore => query.HasMore;

@@ -113,7 +113,7 @@ Mambo/
 
 ### 4.3 高刷大库图片管线
 
-- **Core 层**：`ImageByteCache`（64MB 内存 LRU + 512MB 仅缓存带 Tag 图片的磁盘层，支持 **8 路并发读**与访问时间节流）+ `ImageFetcher`（**12 路 HTTP/2 并发**，按 Hero > Visible > Prefetch 优先级合并在途请求）。
+- **Core 层**：`ImageFetcher` 按 Hero > Visible > Prefetch 优先级合并在途请求，最多 12 路 HTTP/2 并发。下载完成后将字节放入 64 MiB 内存 LRU 并交付解码。带 Tag 的图片进入单写入者队列，待写及在写合计上限为 32 项、32 MiB，满时跳过本次磁盘缓存。磁盘预算为 512 MiB，支持 8 路并发读；写入者累计写入 32 MiB 后检查预算。清缓存时统一失效旧代写入。
 - **App 层**：
   - `DecodedImageCache`：UI 线程 O(1) 双层 LRU（**240 张强引用 + 512 张弱引用上限**），按 `(ImageRef, 物理像素宽)` 缓存并带代次隔离（换账号/清缓存立即失效）。
   - `ImageLoader`：相同 `(ImageRef, 物理像素宽)` **在途合并** + **6 路并发解码门控**，并在解码流创建阶段避免跨套间死锁。

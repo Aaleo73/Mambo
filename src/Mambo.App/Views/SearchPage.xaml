@@ -4,6 +4,10 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:Mambo.App.Views.Controls"
     xmlns:vm="using:Mambo.App.ViewModels">
+    <UserControl.Resources>
+        <UniformGridLayout x:Key="SearchGridLayout" MinItemWidth="{StaticResource LandscapeMinWidth}"
+                           MinColumnSpacing="{StaticResource RailSpacing}" MinRowSpacing="{StaticResource GridRowSpacing}" ItemsStretch="Fill"/>
+    </UserControl.Resources>
     <!-- 与资料库、最近播放页统一：页头固定、下方网格留足首行悬停上浮留白 -->
     <Grid Padding="0,20,0,32">
         <Grid.RowDefinitions>
@@ -13,7 +17,7 @@
         <controls:PageHeader Margin="24,0" Title="搜索" Count="{x:Bind ViewModel.QueryTag, Mode=OneWay}"/>
         <ScrollViewer x:Name="Scroller" Grid.Row="1" Margin="0,4,0,0" VerticalScrollBarVisibility="Hidden">
             <StackPanel Padding="24,8,24,0">
-                <ItemsRepeater ItemsSource="{x:Bind ViewModel.Groups}">
+                <ItemsRepeater x:Name="GroupRepeater" ItemsSource="{x:Bind ViewModel.Groups}">
                     <ItemsRepeater.Layout>
                         <StackLayout Spacing="28"/>
                     </ItemsRepeater.Layout>
@@ -26,11 +30,10 @@
                                                VerticalAlignment="Bottom" Margin="0,0,0,2" Typography.NumeralAlignment="Tabular"
                                                Text="{x:Bind CountText, Mode=OneWay}"/>
                                 </StackPanel>
-                                <ItemsRepeater ItemsSource="{x:Bind Cards.Items}" XYFocusKeyboardNavigation="Enabled">
-                                    <ItemsRepeater.Layout>
-                                        <UniformGridLayout MinItemWidth="{StaticResource LandscapeMinWidth}" MinColumnSpacing="{StaticResource RailSpacing}"
-                                                           MinRowSpacing="{StaticResource GridRowSpacing}" ItemsStretch="Fill"/>
-                                    </ItemsRepeater.Layout>
+                                <controls:CardSkeletonGrid Landscape="True" Rows="1" Layout="{StaticResource SearchGridLayout}"
+                                                           Visibility="{x:Bind Cards.IsLoadingFirst, Mode=OneWay}"/>
+                                <ItemsRepeater ItemsSource="{x:Bind Cards.Items}" XYFocusKeyboardNavigation="Enabled"
+                                               Layout="{StaticResource SearchGridLayout}">
                                     <ItemsRepeater.ItemTemplate>
                                         <DataTemplate x:DataType="vm:MediaCardViewModel">
                                             <controls:LandscapeCard Item="{x:Bind}" IsAdaptive="True" ShowPlayButton="False"/>
@@ -52,8 +55,7 @@
                         </DataTemplate>
                     </ItemsRepeater.ItemTemplate>
                 </ItemsRepeater>
-                <!-- 首次搜索：两组骨架 -->
-                <StackPanel x:Name="Skeleton" Spacing="24" Visibility="{x:Bind ViewModel.IsLoading, Mode=OneWay}"/>
+                <TextBlock Style="{StaticResource CaptionTextStyle}" Text="正在搜索…" Visibility="{x:Bind ViewModel.IsDiscoveringGroups, Mode=OneWay}"/>
                 <controls:StateView Title="{x:Bind ViewModel.NoResultsTitle}" Visibility="{x:Bind ViewModel.HasNoResults, Mode=OneWay}"/>
                 <controls:StateView Title="搜索失败" Visibility="{x:Bind ViewModel.HasError, Mode=OneWay}">
                     <controls:StateView.Actions>

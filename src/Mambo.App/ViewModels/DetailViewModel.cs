@@ -20,6 +20,7 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
     private IQuery<MediaItem>? nextUp;
     private IQuery<ImmutableArray<SeasonInfo>>? seasons;
     private IPagedQuery<MediaItem>? episodes;
+    private ImmutableArray<MediaItem> displayedEpisodes;
     private MediaItem? item;
     private MediaItem? selectedEpisode;
     private string? seriesId;
@@ -181,7 +182,7 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
     }
 
     private void OnDetailUpdated(object? sender, EventArgs e) => ApplyDetail();
-    private void OnSeriesUpdated(object? sender, EventArgs e) { ApplySeries(); ApplyHero(); }
+    private void OnSeriesUpdated(object? sender, EventArgs e) => ApplySeries();
     private void OnEpisodesUpdated(object? sender, EventArgs e) => ApplyEpisodes();
     private void OnStartingChanged(object? sender, EventArgs e)
     {
@@ -220,7 +221,6 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
         }
         if (selectedEpisode?.Id == item.Id) selectedEpisode = item;
         ApplySeries();
-        ApplyHero();
         HasContent = true;
         OnStartingChanged(null, EventArgs.Empty);
     }
@@ -251,8 +251,12 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
         if (!manualSeason && target?.SeasonId is { } targetSeason && values.Any(s => s.Id == targetSeason)) wanted = targetSeason;
         else if (!values.Any(s => s.Id == wanted)) wanted = item?.Kind == MediaKind.Season && values.Any(s => s.Id == item.Id)
             ? item.Id : values.FirstOrDefault()?.Id;
-        if (wanted is not null && selectedSeasonId != wanted) ChangeSeason(wanted);
         if (values.Length > 0) preferredSeasonId = null;
+        if (wanted is not null && selectedSeasonId != wanted)
+        {
+            ChangeSeason(wanted);
+            return;
+        }
         foreach (var season in Seasons) season.IsSelected = season.Id == selectedSeasonId;
         ApplyEpisodes();
     }
@@ -265,6 +269,7 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
         if (episodes is not null) { episodes.Updated -= OnEpisodesUpdated; episodes.Dispose(); }
         selectedSeasonId = id;
         Episodes.Clear();
+        displayedEpisodes = default;
         episodes = library.ObserveEpisodes(id, 30, scope.Token);
         episodes.Updated += OnEpisodesUpdated;
         foreach (var season in Seasons) season.IsSelected = season.Id == id;
@@ -276,12 +281,13 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
     {
         if (disposed) return;
         var query = episodes;
-        var values = query is null || query.Items.IsDefault ? [] : query.Items;
-        var prefix = Episodes.Count <= values.Length;
-        for (var i = 0; prefix && i < Episodes.Count; i++)
-            if (Episodes[i].Item != values[i]) prefix = false;
-        if (!prefix) Episodes.Clear();
-        for (var i = prefix ? Episodes.Count : 0; i < values.Length; i++) Episodes.Add(new DetailEpisodeViewModel(values[i]));
+        var values = query?.Items ?? [];
+        if (values.IsDefault) values = [];
+        if (displayedEpisodes != values)
+        {
+            SyncEpisodes(values);
+            displayedEpisodes = values;
+        }
         IsEpisodesLoading = query is { IsInitialized: false, Error: null };
         IsLoadingMore = query is { IsInitialized: true, IsLoading: true, IsRefreshing: false };
         HasEpisodesError = query?.Error is not null && Episodes.Count == 0;
@@ -308,6 +314,37 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
         ApplyEpisodeSelection();
         ApplyHero();
         OnPropertyChanged(nameof(HasMoreEpisodes));
+    }
+
+    private void SyncEpisodes(ImmutableArray<MediaItem> values)
+    {
+        var index = 0;
+        while (index < Episodes.Count && index < values.Length && Episodes[index].Id == values[index].Id)
+        {
+            Episodes[index].Update(values[index]);
+            index++;
+        }
+        if (index < Episodes.Count)
+        {
+            // Remove departed episodes first: deleting one near the start should not move every following card.
+            var remainingIds = values.Skip(index).Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
+            for (var i = Episodes.Count - 1; i >= index; i--)
+                if (!remainingIds.Contains(Episodes[i].Id)) Episodes.RemoveAt(i);
+        }
+        for (; index < values.Length; index++)
+        {
+            var value = values[index];
+            var existing = index;
+            while (existing < Episodes.Count && Episodes[existing].Id != value.Id) existing++;
+            if (existing == Episodes.Count)
+            {
+                Episodes.Insert(index, new DetailEpisodeViewModel(value));
+                continue;
+            }
+            if (existing != index) Episodes.Move(existing, index);
+            Episodes[index].Update(value);
+        }
+        while (Episodes.Count > values.Length) Episodes.RemoveAt(Episodes.Count - 1);
     }
 
     private async Task LocateEpisodeAsync(IPagedQuery<MediaItem> query, int generation)
@@ -372,6 +409,7 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
         seriesDetail = null; nextUp = null; seasons = null; episodes = null;
         selectedSeasonId = null; selectedEpisode = null; preferredEpisodeId = null;
         Seasons.Clear(); Episodes.Clear();
+        displayedEpisodes = default;
         episodeGeneration++;
     }
 
@@ -391,7 +429,7 @@ public sealed partial class DetailSeasonViewModel(SeasonInfo season) : Observabl
 
 public sealed partial class DetailEpisodeViewModel(MediaItem item) : ObservableObject
 {
-    internal MediaItem Item { get; } = item;
+    internal MediaItem Item { get; private set; } = item;
     public string Id => Item.Id;
     // 名字只是"第 3 集"这类时不再写成"3. 第3集"，直接显示集号。
     public string Title => Item.IndexNumber is not { } number ? Item.Name
@@ -403,6 +441,24 @@ public sealed partial class DetailEpisodeViewModel(MediaItem item) : ObservableO
     public GridLength ProgressDone => new(Math.Max(MediaCardViewModel.Progress(Item), 0.0001), GridUnitType.Star);
     public GridLength ProgressRest => new(Math.Max(1 - MediaCardViewModel.Progress(Item), 0.0001), GridUnitType.Star);
     [ObservableProperty] public partial bool IsSelected { get; internal set; }
+
+    internal void Update(MediaItem value)
+    {
+        var previous = Item;
+        if (ReferenceEquals(previous, value)) return;
+        Item = value;
+        if (previous.Name != value.Name || previous.IndexNumber != value.IndexNumber) OnPropertyChanged(nameof(Title));
+        if (previous.PremiereDate?.Date != value.PremiereDate?.Date || previous.RunTimeTicks != value.RunTimeTicks) OnPropertyChanged(nameof(Subtitle));
+        if ((previous.Kind != value.Kind || previous.Images != value.Images) && !Equals(ImagePicker.Landscape(previous), Image))
+            OnPropertyChanged(nameof(Image));
+        if (previous.UserData.Played != value.UserData.Played) OnPropertyChanged(nameof(Played));
+        var previousProgress = MediaCardViewModel.Progress(previous);
+        var progress = MediaCardViewModel.Progress(value);
+        if (previousProgress == progress) return;
+        if ((previousProgress > 0) != (progress > 0)) OnPropertyChanged(nameof(HasProgress));
+        OnPropertyChanged(nameof(ProgressDone));
+        OnPropertyChanged(nameof(ProgressRest));
+    }
 }
 
 public sealed partial class DetailPersonViewModel(PersonInfo person)

@@ -27,6 +27,9 @@ public interface IQuery<out T> : IDisposable
     Task RefreshAsync(CancellationToken cancellationToken = default);
 }
 
+/// <summary>同一代的快照只在尾部追加；成功刷新会更换代次，即便条目数量相同。</summary>
+public readonly record struct PagedItemsSnapshot<T>(ImmutableArray<T> Items, long Generation);
+
 /// <summary>
 /// Items 是已加载页的不可变快照，初次加载前为空；TotalCount 可未知。
 /// 刷新成功后才用第一页替换 Items。分页失败保留已有条目，允许重试。
@@ -37,6 +40,7 @@ public interface IQuery<out T> : IDisposable
 public interface IPagedQuery<T> : IDisposable
 {
     ImmutableArray<T> Items { get; }
+    PagedItemsSnapshot<T> ItemsSnapshot { get; }
     int? TotalCount { get; }
     bool IsInitialized { get; }
     bool HasMore { get; }

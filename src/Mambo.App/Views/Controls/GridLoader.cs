@@ -32,6 +32,13 @@ internal sealed class GridLoader : IDisposable
         scroller.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(OnUserScroll), true);
     }
 
+    public void CheckScroll()
+    {
+        if (disposed || checkQueued || !active || restoration is not null) return;
+        var source = cards();
+        if (source.HasMore && source.IsInitialized && !source.IsLoadingMore && !source.HasMoreError && IsNearEnd()) Check();
+    }
+
     public void Check()
     {
         if (disposed || checkQueued) return;
@@ -46,9 +53,10 @@ internal sealed class GridLoader : IDisposable
         if (disposed || !active || restoration is not null || !scroller.IsLoaded) return;
         var source = cards();
         if (!source.HasMore || source.IsLoadingMore || source.HasMoreError || !source.IsInitialized) return;
-        var remaining = scroller.ExtentHeight - scroller.VerticalOffset - scroller.ViewportHeight;
-        if (remaining < scroller.ViewportHeight * 1.5) _ = source.LoadMoreAsync();
+        if (IsNearEnd()) _ = source.LoadMoreAsync();
     }
+
+    private bool IsNearEnd() => scroller.ScrollableHeight - scroller.VerticalOffset < scroller.ViewportHeight * 1.5;
 
     internal Task PendingRestore => pendingRestore;
 

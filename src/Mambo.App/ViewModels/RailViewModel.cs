@@ -13,6 +13,7 @@ public sealed partial class RailViewModel : ObservableObject, IDisposable
     private readonly CardContext context;
     private readonly Action? openLink;
     private readonly CardActions? actions;
+    private ImmutableArray<MediaItem> lastItems;
 
     public RailViewModel(string title, IQuery<ImmutableArray<MediaItem>> query, CardContext context, bool landscape, string? linkText = null, Action? openLink = null)
     {
@@ -48,7 +49,7 @@ public sealed partial class RailViewModel : ObservableObject, IDisposable
         }
     }
 
-    public event Action? BeforeItemRemoved;
+    public event Action? BeforeItemsShift;
 
     public string Title { get; }
     public string LinkText { get; }
@@ -105,7 +106,7 @@ public sealed partial class RailViewModel : ObservableObject, IDisposable
         for (var i = 0; i < Items.Count; i++)
         {
             if (Items[i].Id != itemId) continue;
-            BeforeItemRemoved?.Invoke();
+            BeforeItemsShift?.Invoke();
             Items.RemoveAt(i);
             HasItems = Items.Count > 0;
             IsVisible = IsLoading || HasError || HasItems;
@@ -113,12 +114,21 @@ public sealed partial class RailViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void OnRemoveReverted(string itemId) => _ = RefreshAsync();
+    private void OnRemoveReverted(string itemId)
+    {
+        lastItems = default;
+        Apply();
+        _ = RefreshAsync();
+    }
 
     private void Apply()
     {
         var items = query.ItemsOrEmpty();
-        SyncItems(items);
+        if (items != lastItems)
+        {
+            SyncItems(items);
+            lastItems = items;
+        }
         IsLoading = !query.IsInitialized && query.Error is null;
         HasError = query.Error is not null && Items.Count == 0;
         ErrorText = query.Error?.Message ?? "";
@@ -137,11 +147,18 @@ public sealed partial class RailViewModel : ObservableObject, IDisposable
             if (nextIds.Add(item.Id)) next.Add(new MediaCardViewModel(item, context, IsLandscape));
         }
 
-        var removingAny = false;
+        var captured = false;
+        void CaptureShift()
+        {
+            if (captured) return;
+            captured = true;
+            BeforeItemsShift?.Invoke();
+        }
+
         for (var i = Items.Count - 1; i >= 0; i--)
         {
             if (nextIds.Contains(Items[i].Id)) continue;
-            if (!removingAny) { removingAny = true; BeforeItemRemoved?.Invoke(); }
+            CaptureShift();
             Items.RemoveAt(i);
         }
 
@@ -159,11 +176,13 @@ public sealed partial class RailViewModel : ObservableObject, IDisposable
             if (existing >= 0)
             {
                 var current = Items[existing];
+                CaptureShift();
                 Items.Move(existing, i);
                 if (!current.HasSameDisplay(incoming)) Items[i] = incoming;
             }
             else
             {
+                if (i < Items.Count) CaptureShift();
                 Items.Insert(i, incoming);
             }
         }
