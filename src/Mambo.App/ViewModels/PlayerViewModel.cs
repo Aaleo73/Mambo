@@ -90,7 +90,7 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
         ? $"第 {entry.SeasonNumber?.ToString(CultureInfo.InvariantCulture) ?? "?"} 季 · 第 {entry.EpisodeNumber?.ToString(CultureInfo.InvariantCulture) ?? "?"} 集 · {entry.EpisodeName ?? entry.Title}"
         : "";
     public string ShellTitle => string.IsNullOrEmpty(Subtitle) ? Title : Title + " · " + (DisplayEntry?.EpisodeLabel ?? Subtitle);
-    public string NextTitle => snapshot.CanNext ? snapshot.Entries[snapshot.CurrentEntryIndex + 1].Title : "";
+    public string NextTitle => snapshot.NextEntry?.Title ?? "";
     public string RemainingText => FormatTicks(Math.Max(0, snapshot.DurationTicks - DisplayPositionTicks));
 
     [ObservableProperty]
@@ -246,7 +246,8 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
             Notify(nameof(Title), nameof(Subtitle), nameof(ShellTitle));
         if (planChanged || phaseChanged)
             Notify(nameof(HasEpisodes), nameof(IsEpisodesPending), nameof(ShowEpisodePanelSlot), nameof(EpisodeCountText));
-        if (phaseChanged || planChanged || old.CurrentEntryIndex != snapshot.CurrentEntryIndex)
+        if (phaseChanged || planChanged || old.CurrentEntryIndex != snapshot.CurrentEntryIndex ||
+            old.AutoAdvanceIndex != snapshot.AutoAdvanceIndex)
             Notify(nameof(CanPrevious), nameof(CanNext), nameof(NextTitle));
     }
 

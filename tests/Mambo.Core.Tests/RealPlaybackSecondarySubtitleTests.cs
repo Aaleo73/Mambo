@@ -6,6 +6,45 @@ namespace Mambo.Core.Tests;
 
 public sealed partial class RealPlaybackSessionTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FailedEpisodeChangeReconcilesSecondarySubtitleWithOriginalTracks(bool removed)
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var harness = new Harness(entryCount: 3);
+        var target = harness.Preparer.Hold("entry-2");
+        var session = await harness.StartPlayingAsync();
+        await UntilAsync(() => harness.Engine.Loads.Count == 2);
+        var primary = SubtitleTrack(1, "zh", "中文", "srt");
+        EmitTracks(harness.Engine, primary, SubtitleTrack(2, "en", "英文", "srt"));
+        await UntilAsync(() => session.Snapshot.SelectedSubtitleTrackId == "1");
+        var generation = session.Snapshot.EntryGeneration;
+        await session.SelectSecondarySubtitleAsync("2", generation, token);
+        await session.AdjustSecondarySubtitleAsync(SecondarySubtitleAdjustment.MoveDown, generation, "2", token);
+        await session.AdjustSecondarySubtitleAsync(SecondarySubtitleAdjustment.Later, generation, "2", token);
+        await session.SelectEntryAsync("entry-2", token);
+        Assert.False(session.Snapshot.CanAdjustSubtitleDelay);
+        await Assert.ThrowsAsync<AppException>(() => session.SelectSecondarySubtitleAsync(null, generation, token));
+        if (removed)
+        {
+            EmitTracks(harness.Engine, primary);
+            await UntilAsync(() => session.Snapshot.SubtitleTracks.Length == 1);
+        }
+        target.SetException(new InvalidOperationException());
+        await UntilAsync(() => session.Snapshot.Phase == PlayerPhase.Playing);
+        Assert.Equal(generation, session.Snapshot.EntryGeneration);
+        if (removed)
+            await UntilAsync(() => session.Snapshot.SecondarySubtitle is null);
+        else
+        {
+            Assert.Equal(new SecondarySubtitle("2", 5, 1), session.Snapshot.SecondarySubtitle);
+            await session.SelectSecondarySubtitleAsync(null, generation, token);
+        }
+        Assert.Null(session.Snapshot.SecondarySubtitle);
+        Assert.Equal(new MpvValue.Text("no"), harness.Engine.Values["secondary-sid"]);
+    }
+
     [Fact]
     public async Task SecondarySubtitleIsIndependentAndCannotWritePreferencesOrReportingIndex()
     {

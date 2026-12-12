@@ -89,6 +89,7 @@ internal static partial class PlayerControlsSmoke
         try
         {
             Mark(report, "FakeServiceOnly", playback is FakePlaybackService);
+            VerifyEpisodeProjection();
             Mark(report, "StartsWithoutPlayback", playback.Current is null && window.Shell.ActivePlayer is null);
             await CheckAsync(report, "StartupCustomTitleBarRegions", () => HasCustomTitleBar(window), token);
             var session = await playback.PreviewAsync(token);
@@ -366,9 +367,13 @@ internal static partial class PlayerControlsSmoke
         await CheckAsync(report, "SeekReleaseCommitsAndClearsImage", () => At(session, target) && !player.SeekTipVisible && frame.Source is null, token);
 
         player.DispatchSmokeSeekHover(.25);
+        player.DispatchSmokeTap();
+        Mark(report, "SingleTapPendingBeforeNext", player.IsSingleClickPending);
         await player.DispatchSmokeNavigationAsync(next: true);
         await CheckAsync(report, "SeekEntryChangeClearsOldPreview", () => session.Snapshot.Entry?.ItemId != snapshot.Entry?.ItemId &&
             player.ViewModel.CanControl && !player.SeekTipVisible && frame.Source is null, token);
+        await Task.Delay(350, token);
+        Mark(report, "PreviousTapDoesNotPauseNext", !player.IsSingleClickPending && !session.Snapshot.IsPaused);
     }
 
     public static async Task<PlayerControlsReport> RunAsync(MainWindow window, IPlaybackService playback, CancellationToken token)
@@ -534,15 +539,15 @@ internal static partial class PlayerControlsSmoke
             await KeyAsync("BracketFaster", (VirtualKey)221, () => player.ViewModel.Snapshot.PlaybackRate == 1);
             var rateMenu = player.ShowMenuForSmoke(tracks: false);
             await CheckAsync(report, "RateMenuOpened", () => player.HasOpenMenu, token);
-            Mark(report, "RateMenuChoices", rateMenu.ChoiceCount == 6);
+            Mark(report, "RateMenuChoices", rateMenu.ChoiceCount == PlayerOverlay.RateChoiceCount);
             await player.DispatchSmokeRateAsync(1.5);
             await CheckAsync(report, "RateMenuSelectsAndCloses", () => player.ViewModel.Snapshot.PlaybackRate == 1.5 && !player.HasOpenMenu, token);
-            await player.DispatchSmokeRateAsync(2);
-            await WaitAsync(() => player.ViewModel.Snapshot.PlaybackRate == 2, token);
-            await KeyAsync("RateUpperClamp", (VirtualKey)221, () => player.ViewModel.Snapshot.PlaybackRate == 2);
-            await player.DispatchSmokeRateAsync(.5);
-            await WaitAsync(() => player.ViewModel.Snapshot.PlaybackRate == .5, token);
-            await KeyAsync("RateLowerClamp", (VirtualKey)219, () => player.ViewModel.Snapshot.PlaybackRate == .5);
+            await player.DispatchSmokeRateAsync(4);
+            await WaitAsync(() => player.ViewModel.Snapshot.PlaybackRate == 4, token);
+            await KeyAsync("RateUpperClamp", (VirtualKey)221, () => player.ViewModel.Snapshot.PlaybackRate == 4);
+            await player.DispatchSmokeRateAsync(.25);
+            await WaitAsync(() => player.ViewModel.Snapshot.PlaybackRate == .25, token);
+            await KeyAsync("RateLowerClamp", (VirtualKey)219, () => player.ViewModel.Snapshot.PlaybackRate == .25);
 
             var subtitles = session.Snapshot.SubtitleTracks;
             var audio = session.Snapshot.AudioTracks;
@@ -915,6 +920,18 @@ internal static partial class PlayerControlsSmoke
         await player.DispatchSmokeKeyAsync(VirtualKey.Escape);
         await CheckAsync(report, "IconSpeedStillExposesCurrentValue", () => AutomationProperties.GetName(rate) == "播放速度：1.5×" &&
             ToolTipService.GetToolTip(rate) as string == "播放速度：1.5×（[ / ]）", token);
+        player.Focus(FocusState.Programmatic);
+        await player.DispatchSmokeRateAsync(2);
+        await WaitAsync(() => player.ViewModel.Snapshot.PlaybackRate == 2, token);
+        await player.DispatchSmokeKeyAsync((VirtualKey)221);
+        await CheckAsync(report, "RateKeyCrossesTwo", () => player.ViewModel.Snapshot.PlaybackRate == 2.5, token);
+        await player.DispatchSmokeRateAsync(.5);
+        await WaitAsync(() => player.ViewModel.Snapshot.PlaybackRate == .5, token);
+        await player.DispatchSmokeKeyAsync((VirtualKey)219);
+        await CheckAsync(report, "RateKeyReachesQuarter", () => player.ViewModel.Snapshot.PlaybackRate == .25, token);
+        speeds = player.ShowMenuForSmoke(tracks: false);
+        Mark(report, "RateMenuOffersFullRange", speeds.SelectedLabels == "0.25×" && speeds.ChooseForSmoke("4×"));
+        await CheckAsync(report, "RateMenuSelectsFour", () => player.ViewModel.Snapshot.PlaybackRate == 4 && !player.HasOpenMenu, token);
         await player.Session.SetRateAsync(1, token);
         var mute = player.FindName("MuteButton").As<Button>();
         var popup = player.FindName("VolumePopup").As<Border>();
@@ -1015,6 +1032,12 @@ internal static partial class PlayerControlsSmoke
         await WaitAsync(() => At(player.Session, 40), token);
         await player.DispatchSmokeKeyAsync(VirtualKey.Right, wasKeyDown: true);
         await CheckAsync(report, "HoldingRightStillSeeksFiveSeconds", () => At(player.Session, 45), token);
+        player.BeginSmokeSeek(40);
+        await player.DispatchSmokeKeyAsync(VirtualKey.Left);
+        Mark(report, "SeekKeyDuringDragOnlyPreviews", At(player.Session, 45) && player.DisplayedSeekSeconds == 35 &&
+            player.SeekTipSeconds == 35 && player.ViewModel.PositionSeconds == 35);
+        await player.CommitSmokeSeekAsync();
+        await CheckAsync(report, "SeekKeyDuringDragCommitsOnRelease", () => At(player.Session, 35), token);
     }
 
     private static async Task<PlayerChoicePanel> ProbeSeparateTrackMenusAsync(PlayerOverlay player, PlayerControlsReport report, CancellationToken token)
@@ -1204,7 +1227,11 @@ internal static partial class PlayerControlsSmoke
         session.SetSnapshot(session.Snapshot with { Entry = first with { Title = "标题修订" }, DurationTicks = TimeSpan.FromMinutes(2).Ticks });
         if (!notices.Contains("ShellTitle") || !notices.Contains("RemainingText") || model.ShellTitle != "标题修订")
             throw new InvalidOperationException("同一集的标题和时长更新丢失。");
-        session.SetSnapshot(session.Snapshot with { Entry = entries[1], CurrentEntryIndex = 1, EntryGeneration = 2 });
+        notices.Clear();
+        session.SetSnapshot(session.Snapshot with { AutoAdvanceIndex = 3 });
+        if (model.NextTitle != entries[3].Title || !notices.Contains(nameof(model.NextTitle)) || !ReferenceEquals(row, model.Episodes[0]))
+            throw new InvalidOperationException("跳过无法预载的集后，片尾提示未跟随连播目标。");
+        session.SetSnapshot(session.Snapshot with { Entry = entries[1], CurrentEntryIndex = 1, EntryGeneration = 2, AutoAdvanceIndex = null });
         if (row.IsCurrent || !model.Episodes[1].IsCurrent || !model.CanPrevious || model.NextTitle != entries[2].Title)
             throw new InvalidOperationException("切集状态未更新。");
         session.SetSnapshot(session.Snapshot with { Phase = PlayerPhase.Opening });

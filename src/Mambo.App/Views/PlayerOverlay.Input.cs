@@ -22,13 +22,16 @@ public sealed partial class PlayerOverlay
     private Pointer? surfacePointer;
     private Windows.Foundation.Point surfaceOrigin;
     private long surfaceGeneration;
+    private long singleClickGeneration;
     private double? rateBeforeHold;
     private bool suppressSurfaceTap;
 
     private void OnSingleClick(DispatcherQueueTimer sender, object args)
     {
         if (disposed || presentationFrozen || closing || transitionActive || !IsLoaded) return;
-        if (ViewModel.CanControl) Run(() => session.TogglePauseAsync(lifetime.Token));
+        var current = session.Snapshot;
+        if (!ViewModel.CanControl || current.Phase != PlayerPhase.Playing || current.EntryGeneration != singleClickGeneration) return;
+        Run(() => session.SetPausedAsync(!current.IsPaused, current.EntryGeneration, lifetime.Token));
     }
 
     private void OnEpisodePanelPointerEntered(object sender, PointerRoutedEventArgs e)
@@ -117,6 +120,7 @@ public sealed partial class PlayerOverlay
         if (disposed || presentationFrozen || closing || transitionActive || !ViewModel.CanControl || Environment.TickCount64 < ignoreTapUntil) return false;
         Activity();
         singleClick.Stop();
+        singleClickGeneration = ViewModel.Snapshot.EntryGeneration;
         singleClick.Start();
         return true;
     }
@@ -327,6 +331,12 @@ public sealed partial class PlayerOverlay
 
     private void SeekRelative(double seconds)
     {
+        if (draggingSeek)
+        {
+            // 与指针共用滑块的预览，松手时由 CommitSeek 统一提交。
+            SeekSlider.Value = Math.Clamp(SeekSlider.Value + seconds, SeekSlider.Minimum, SeekSlider.Maximum);
+            return;
+        }
         var position = ViewModel.ClampPosition(ViewModel.DisplayPositionTicks + (long)(seconds * TimeSpan.TicksPerSecond));
         ViewModel.PreviewSeek(TimeSpan.FromTicks(position).TotalSeconds);
         ViewModel.CommitSeekPreview();

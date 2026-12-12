@@ -405,6 +405,40 @@ public sealed partial class RealPlaybackSessionTests
         Assert.False(harness.Reports.Last().Body.TryGetProperty("SubtitleOffset", out _));
     }
 
+    [Fact]
+    public async Task AudioChoiceSurvivesLocalSubtitleWithTheSameNativeId()
+    {
+        static MpvValue.Map Audio(long id, string language) => new(new Dictionary<string, MpvValue?>
+        {
+            ["type"] = new MpvValue.Text("audio"), ["id"] = new MpvValue.WholeNumber(id),
+            ["lang"] = new MpvValue.Text(language),
+        });
+
+        var token = TestContext.Current.CancellationToken;
+        await using var harness = new Harness(entryCount: 2, seriesId: "series");
+        var session = await harness.StartPlayingAsync();
+        var context = Assert.IsType<SubtitleImportContext>(session.BeginSubtitleImport());
+        await session.ImportSubtitlesAsync(context, [new(harness.SubtitleSource("entry-0.srt"))], token);
+        await UntilAsync(() => session.Snapshot.SubtitleTracks.Length == 1);
+        var local = Assert.IsType<MpvValue.Map>(Assert.Single(harness.Engine.NativeTracks));
+        var id = Assert.IsType<MpvValue.WholeNumber>(local.Values["id"]).Value;
+        EmitTracks(harness.Engine, Audio(id, "jpn"), Audio(2, "eng"), local);
+        await UntilAsync(() => session.Snapshot.AudioTracks.Length == 2);
+        var subtitle = Assert.Single(session.Snapshot.SubtitleTracks);
+        Assert.Equal(TrackSource.Local, subtitle.Source);
+        await session.SelectAudioTrackAsync("2", token);
+        await session.SelectAudioTrackAsync(subtitle.Id, token);
+        Assert.Equal(subtitle.Id, session.Snapshot.SelectedAudioTrackId);
+        await UntilAsync(() => harness.Engine.Loads.Count == 2);
+        await session.NextAsync(token);
+        await UntilAsync(() => session.Snapshot.CurrentEntryIndex == 1);
+        await harness.ConfirmAsync(session);
+        EmitTracks(harness.Engine, Audio(7, "jpn"), Audio(2, "eng"));
+        await UntilAsync(() => session.Snapshot.SelectedAudioTrackId is not null);
+        Assert.Equal("7", session.Snapshot.SelectedAudioTrackId);
+        Assert.Equal(new MpvValue.Text("7"), harness.Engine.Values["aid"]);
+    }
+
     private static MpvValue.Map SubtitleTrack(int id, string language, string title, string codec) => new(new Dictionary<string, MpvValue?>
     {
         ["id"] = new MpvValue.WholeNumber(id), ["type"] = new MpvValue.Text("sub"),

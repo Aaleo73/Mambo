@@ -69,12 +69,6 @@ public sealed partial class PlaybackSession
         if (property.Property == EngineProperty.TrackList && property.Value is MpvValue.Array tracks)
         {
             var foreignTracks = Tracks(tracks);
-            if (snapshot.SecondarySubtitle is { } secondary && active is { } loaded &&
-                !loaded.SubtitleTracks.Any(track => track.Id == secondary.TrackId && track.CanBeSecondarySubtitle))
-            {
-                try { await SetSecondarySubtitleAsync(null, loaded.Generation).ConfigureAwait(false); }
-                catch (Exception) { LogSubtitleFailure("playback.secondary_subtitle_reset_failed"); }
-            }
             foreach (var id in active is { } current && IsNativeEntryCurrent(current) ? foreignTracks : [])
                 try { await EngineRequired.CommandAsync(new[] { "sub-remove", id }, lifetime.Token).ConfigureAwait(false); }
                 catch (Exception) { LogSubtitleFailure("playback.stale_subtitle_remove_failed"); }
@@ -136,8 +130,9 @@ public sealed partial class PlaybackSession
             if (kind == TrackKind.Subtitle && path is not null && subtitlePathGenerations.TryGetValue(path, out var ownerGeneration) &&
                 ownerGeneration != entry.Generation)
             { entry.ForeignSubtitleIds.Add(id); foreignTracks.Add(id); continue; }
-            entry.ForeignSubtitleIds.Remove(id);
-            var local = path is null ? null : entry.LocalFiles.Values.FirstOrDefault(file => SameSubtitlePath(file.ManagedPath, path));
+            if (kind == TrackKind.Subtitle) entry.ForeignSubtitleIds.Remove(id);
+            var local = kind != TrackKind.Subtitle || path is null ? null :
+                entry.LocalFiles.Values.FirstOrDefault(file => SameSubtitlePath(file.ManagedPath, path));
             var external = local is not null || path is not null || track.Values.GetValueOrDefault("external") is MpvValue.Flag { Value: true };
             var title = local?.DisplayName ?? CleanLabel(Text(track.Values.GetValueOrDefault("title")));
             var language = CleanLabel(Text(track.Values.GetValueOrDefault("lang")));
@@ -159,7 +154,8 @@ public sealed partial class PlaybackSession
             if (local is not null) entry.LocalTrackIds[id] = local.Id;
             else if (external)
             {
-                var server = path is null ? null : entry.Subtitles.FirstOrDefault(item => SameSubtitlePath(item.LocalPath, path));
+                var server = kind != TrackKind.Subtitle || path is null ? null :
+                    entry.Subtitles.FirstOrDefault(item => SameSubtitlePath(item.LocalPath, path));
                 if (server is not null) entry.TrackIndexes[(kind, id)] = server.Subtitle.StreamIndex;
             }
             else if (Numeric(track.Values.GetValueOrDefault("ff-index")) is { } index && index >= 0 && index <= int.MaxValue)
@@ -220,6 +216,13 @@ public sealed partial class PlaybackSession
     private async Task ApplyTrackSelectionAsync()
     {
         if (engine?.Kind != EngineKind.Embedded || active is not { Loaded: true, Ended: false } entry || switching || !IsNativeEntryCurrent(entry)) return;
+        // 选集失败后也要复核等待期间变动的轨道列表。
+        if (snapshot.SecondarySubtitle is { } secondary &&
+            !entry.SubtitleTracks.Any(track => track.Id == secondary.TrackId && track.CanBeSecondarySubtitle))
+        {
+            try { await SetSecondarySubtitleAsync(null, entry.Generation).ConfigureAwait(false); }
+            catch (Exception) { LogSubtitleFailure("playback.secondary_subtitle_reset_failed"); }
+        }
         try
         {
             foreach (var kind in new[] { TrackKind.Audio, TrackKind.Subtitle })
@@ -311,7 +314,8 @@ public sealed partial class PlaybackSession
             }
             if (TrackPreferences is { } preferences && engine?.Kind == EngineKind.Embedded && (kind != TrackKind.Audio || id is not null))
             {
-                var localId = id is not null ? entry.LocalTrackIds.GetValueOrDefault(id) : null;
+                // mpv 的音轨和字幕分别编号，同号音轨仍需保存整剧偏好。
+                var localId = kind == TrackKind.Subtitle && id is not null ? entry.LocalTrackIds.GetValueOrDefault(id) : null;
                 var choice = new TrackChoice(id is null, track is not null && localId is null ? TrackSelection.Fingerprint(track) : null, localId);
                 try
                 {

@@ -21,7 +21,7 @@ namespace Mambo.App.Views;
 /// <summary>一个会话的 XAML 播放层；与下方浏览页同时存活，全部引擎控制经过契约。</summary>
 public sealed partial class PlayerOverlay : UserControl, IDisposable
 {
-    private static readonly double[] Rates = [.5, .75, 1, 1.25, 1.5, 2];
+    private static readonly double[] Rates = [.25, .5, .75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 3.5, 4];
     private readonly IPlaybackSession session;
     private readonly WindowContext window;
     private readonly ToastService toasts;
@@ -465,6 +465,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         rendered = next;
         var phase = old?.Phase != next.Phase || old.EngineKind != next.EngineKind;
         var entry = old?.EntryGeneration != next.EntryGeneration;
+        if (entry || phase && !ViewModel.CanControl) singleClick.Stop();
         var plan = old is null || old.Entries != next.Entries || old.Entry != next.Entry ||
             old.CurrentEntryIndex != next.CurrentEntryIndex;
         if (surfacePointer is not null && (!ViewModel.CanControl || ViewModel.Snapshot.EntryGeneration != surfaceGeneration ||

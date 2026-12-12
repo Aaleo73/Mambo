@@ -27,6 +27,7 @@ public sealed partial class PlayerOverlay
     internal bool BulletChatButtonDimmed => BulletChatGlyph.Opacity < 1;
     internal bool IsClockRunning => clock.IsRunning;
     internal bool IsSingleClickPending => singleClick.IsRunning;
+    internal static int RateChoiceCount => Rates.Length;
     internal bool StateAnimationsRunning => openingAnimationRunning || bufferingAnimationRunning;
 
     internal void ShowBulletChatPanelForSmoke() => ShowMenu(BulletChatButton);

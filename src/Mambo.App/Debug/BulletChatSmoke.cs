@@ -164,7 +164,7 @@ internal static class BulletChatSmoke
             session = null;
 
             report.Passed = report.DeviceCreated && report.FillPixels > 50 && report.OutlinePixels > 50 && report.ClearPixels > 50
-                && report.EmojiColorPixels > 50 && report.RatePanelChoices == 6 && report.RatePanelSelects
+                && report.EmojiColorPixels > 50 && report.RatePanelChoices == Views.PlayerOverlay.RateChoiceCount && report.RatePanelSelects
                 && report.TracksPanelChoices >= 1 && report.TracksPanelSelects
                 && report.EnabledByDefault && report.CommentsLoaded > 100 && report.SeekRebuilt && report.BundledFontApplied
                 && report.ClockAdvances && report.SpawnsWhilePlaying && report.PauseHolds && report.ResumeContinues

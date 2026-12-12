@@ -62,7 +62,7 @@ internal static class VideoQualityUiSmoke
             player.ShowVideoQualityMenuForSmoke();
             await WaitAsync(() => player.HasOpenMenu, token);
             var rateMenu = player.ShowMenuForSmoke(tracks: false);
-            await WaitAsync(() => rateMenu.ChoiceCount == 6 && menu.ChoiceCount == 0, token);
+            await WaitAsync(() => rateMenu.ChoiceCount == PlayerOverlay.RateChoiceCount && menu.ChoiceCount == 0, token);
             Require(report, "FlyoutsRemainExclusive", true);
             await player.DispatchSmokeKeyAsync(VirtualKey.Escape);
             await WaitAsync(() => !player.HasOpenMenu, token);

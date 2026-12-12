@@ -138,6 +138,8 @@ public sealed record SessionSnapshot
     public PlaybackEntry? Entry { get; init; }
     public ImmutableArray<PlaybackEntry> Entries { get; init; } = [];
     public int CurrentEntryIndex { get; init; } = -1;
+    /// <summary>预载跳过不可用的集时，提示、手动下一集和自然连播共用这个目标。</summary>
+    public int? AutoAdvanceIndex { get; init; }
     public long PositionTicks { get; init; }
     public long DurationTicks { get; init; }
     public bool IsPaused { get; init; }
@@ -173,7 +175,9 @@ public sealed record SessionSnapshot
     public uint? DemoColorArgb { get; init; }
 
     public bool CanPrevious => CurrentEntryIndex > 0;
-    public bool CanNext => CurrentEntryIndex >= 0 && CurrentEntryIndex + 1 < Entries.Length;
+    internal int NextEntryIndex => AutoAdvanceIndex ?? CurrentEntryIndex + 1;
+    public bool CanNext => CurrentEntryIndex >= 0 && NextEntryIndex > CurrentEntryIndex && NextEntryIndex < Entries.Length;
+    public PlaybackEntry? NextEntry => CanNext ? Entries[NextEntryIndex] : null;
 
     /// <summary>按菜单顺序循环。字幕末项之后为关闭，音轨末项之后回到首项。</summary>
     public TrackInfo? NextTrack(TrackKind kind)

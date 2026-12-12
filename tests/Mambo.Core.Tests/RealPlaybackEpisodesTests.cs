@@ -12,6 +12,56 @@ public sealed partial class RealPlaybackSessionTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task UpNextAndNaturalAdvanceUseTheSameTargetAfterSkippedPreload(bool playNow)
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var harness = new Harness(entryCount: 4);
+        var unavailable = harness.Preparer.Hold("entry-1");
+        var session = await harness.StartPlayingAsync();
+        Assert.Equal("entry-1", session.Snapshot.NextEntry?.ItemId);
+        unavailable.SetException(new InvalidOperationException());
+        await UntilAsync(() => harness.Engine.Loads.Count == 2);
+        var queued = harness.Engine.Loads.Last();
+        Assert.Equal(LoadMode.Append, queued.Mode);
+        Assert.Equal("entry-2", queued.ItemId);
+        Assert.Equal(queued.ItemId, session.Snapshot.NextEntry?.ItemId);
+        if (playNow)
+            await session.NextAsync(session.Snapshot.EntryGeneration, token);
+        else
+        {
+            harness.Engine.Emit(new EngineEvent.EndFile(harness.Engine.ActiveId, EngineEndReason.Eof, 0));
+            harness.Engine.Emit(new EngineEvent.StartFile(queued.Id));
+        }
+        await UntilAsync(() => session.Snapshot.CurrentEntryIndex == 2);
+        await harness.ConfirmAsync(session);
+        Assert.Equal(1, harness.Preparer.Count("entry-1"));
+        Assert.Equal(1, harness.Preparer.Count("entry-2"));
+        Assert.Equal("entry-3", session.Snapshot.NextEntry?.ItemId);
+        Assert.Equal(4, session.Snapshot.Entries.Length);
+    }
+
+    [Fact]
+    public async Task EofWhilePreparingSkippedTargetDoesNotRestartUnavailableEpisode()
+    {
+        await using var harness = new Harness(entryCount: 3);
+        var unavailable = harness.Preparer.Hold("entry-1");
+        var next = harness.Preparer.Hold("entry-2");
+        var session = await harness.StartPlayingAsync();
+        unavailable.SetException(new InvalidOperationException());
+        await UntilAsync(() => harness.Preparer.Count("entry-2") == 1);
+        Assert.Equal("entry-2", session.Snapshot.NextEntry?.ItemId);
+        harness.Engine.Emit(new EngineEvent.EndFile(harness.Engine.ActiveId, EngineEndReason.Eof, 0));
+        await UntilAsync(() => session.Snapshot.Phase == PlayerPhase.Interstitial);
+        next.SetResult();
+        await UntilAsync(() => session.Snapshot.CurrentEntryIndex == 2);
+        Assert.Equal(1, harness.Preparer.Count("entry-1"));
+        Assert.Equal(1, harness.Preparer.Count("entry-2"));
+        Assert.Null(session.Snapshot.NextEntry);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task FailedManualSelectionAfterCancellationCannotRestartAutoAdvance(bool eofDuringSelection)
     {
         var token = TestContext.Current.CancellationToken;
