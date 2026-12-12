@@ -10,3 +10,11 @@ TestResults/
 third_party/libmpv/bin/
 third_party/libmpv/download/
 *.lock.tmp
+
+# 仅保留合规与发布所需文档，本地开发/AI 协作文档不进入公开仓库
+AGENTS.md
+docs/*
+!docs/releases/
+!docs/decisions/
+docs/decisions/*
+!docs/decisions/native-distribution.md
