@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Threading.Channels;
 using Mambo.Core.Contracts;
 
@@ -48,7 +49,10 @@ public abstract record MpvValue
 public abstract record EngineEvent
 {
     public sealed record StartFile(long EntryId) : EngineEvent;
-    public sealed record FileLoaded : EngineEvent;
+    public sealed record FileLoaded : EngineEvent
+    {
+        public ImmutableArray<PlaybackChapter> Chapters { get; init; } = [];
+    }
     public sealed record PlaybackRestart : EngineEvent;
     public sealed record EndFile(long EntryId, EngineEndReason Reason, int Error) : EngineEvent;
     public sealed record Shutdown : EngineEvent;

@@ -204,7 +204,7 @@
     </UserControl.Resources>
     <Grid>
         <!-- 详情页的滚动条不显示，和原版一样 -->
-        <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Hidden" Visibility="{x:Bind ViewModel.HasContent, Mode=OneWay}" ViewChanged="OnScrollViewChanged">
+        <ScrollView x:Name="Scroller" ContentOrientation="Vertical" VerticalScrollBarVisibility="Hidden" Visibility="{x:Bind ViewModel.HasContent, Mode=OneWay}" ViewChanged="OnScrollViewChanged">
             <StackPanel Padding="0,0,0,36">
                 <Grid x:Name="Hero" MinHeight="500" Background="{ThemeResource HeroBackgroundBrush}">
                     <!-- 单轴左对齐杂志排版：与下方季条、剧集、演职人员共守 24px 左网格线，右半边剧照完整呼吸 -->
@@ -385,7 +385,7 @@
                     </ScrollView>
                 </StackPanel>
             </StackPanel>
-        </ScrollViewer>
+        </ScrollView>
         <Grid x:Name="LoadingSkeleton" MinHeight="{x:Bind Hero.MinHeight, Mode=OneWay}" VerticalAlignment="Top" IsHitTestVisible="False"
               Visibility="{x:Bind ViewModel.IsLoading, Mode=OneWay}">
             <StackPanel VerticalAlignment="Bottom" Margin="{StaticResource DetailHeroCopyMargin}" Spacing="{StaticResource HeroCopySpacing}">

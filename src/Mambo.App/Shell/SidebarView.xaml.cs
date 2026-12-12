@@ -1,6 +1,6 @@
 using System.Collections.Specialized;
 using System.Numerics;
-using System.Text;
+using Mambo.Core.Contracts;
 using Mambo.App.Themes;
 using Mambo.App.ViewModels;
 using Mambo.App.Views.Controls;
@@ -79,7 +79,7 @@ public sealed partial class SidebarView : UserControl, IMotionParticipant, IDisp
 
     /// <summary>NFKC 规范化并去掉标点和符号后至少剩 1 个字符才搜索。</summary>
     public static bool IsSearchable(string text) =>
-        (text ?? "").Normalize(NormalizationForm.FormKC).Any(c => char.IsLetterOrDigit(c));
+        text is { Length: <= 256 } && LibrarySearchTerm.FromInput(text).Length > 0;
 
     /// <summary>媒体库图标的路径数据；键来自 Icons.xaml。</summary>
     public static string Icon(string key) => (string)Application.Current.Resources[key];
@@ -175,7 +175,7 @@ public sealed partial class SidebarView : UserControl, IMotionParticipant, IDisp
         SetSteadyVisual(button, shown: false, animate: false);
     }
 
-    private void OnNavScrollChanged(object? sender, ScrollViewerViewChangedEventArgs e)
+    private void OnNavScrollChanged(ScrollView sender, object args)
     {
         if (gliding) StopGlide(commitSteady: true);
         if (hoverVisible)

@@ -23,7 +23,7 @@
 | `GET /Users/{uid}/Items`（继续观看） | `Recursive=true`、`SortBy=DatePlayed`、`SortOrder=Descending`、`Filters=IsResumable`、`IncludeItemTypes=Movie,Episode,Video`、`Fields=RESUME_FIELDS`、`Limit`、`StartIndex` |
 | `DELETE /Users/{uid}/PlayedItems/{id}` | 移除最近播放 / 清除续播进度；若服务器返回残留 `PlaybackPositionTicks > 0`，按非幂等路径兼容回退为 `POST` 后再 `DELETE`（带失败补偿），最终保持未看且进度归零 |
 | `GET /Users/{uid}/Items/Latest` | `ParentId`、`Limit`、`Fields=LATEST_FIELDS`；返回数组 |
-| `GET /Users/{uid}/Items`（搜索） | `SearchTerm`（规范化后加双引号，按完整短语查询）、`Recursive=true`、`IncludeItemTypes` 默认 `Movie,Series,Video`、`Limit`、`StartIndex`、`ParentId`、`Fields=ITEM_FIELDS` |
+| `GET /Users/{uid}/Items`（搜索） | `SearchTerm`（规范化，不额外加引号）、`Recursive=true`、`IncludeItemTypes=Movie,Series,Video,Episode`、`Limit`、`StartIndex`、`Fields=ITEM_FIELDS`；全库搜索，不带 `ParentId` |
 | `GET /Users/{uid}/Items/{id}` | `Fields=DETAIL_FIELDS` |
 | `GET /Shows/NextUp` | `UserId`、`SeriesId`、`Limit=1`，用精简字段 |
 | `GET /Users/{uid}/Items`（季） | `ParentId=剧集 id`、`IncludeItemTypes=Season`、`SortBy=IndexNumber`、`SortOrder=Ascending`、`Limit=100` |
@@ -33,6 +33,8 @@
 | `POST /Sessions/Playing`、`/Progress`、`/Stopped` | 附 `?reqformat=json`；载荷见 A.9 |
 | `DELETE /Videos/ActiveEncodings?DeviceId&PlaySessionId` | 转码会话停止后调用 |
 | `GET /Items/{id}/Images/{type}?Tag&MaxWidth&MaxHeight&Index&Quality` | 类型：`Primary`/`Backdrop`/`Thumb`/`Logo`；参数按固定顺序拼接 |
+| 播放时间轴（可选） | 优先采用当前[播放片源的章节](https://dev.emby.media/reference/RestAPI/MediaInfoService/getItemsByIdPlaybackinfo.html)，单版本也可用 `GET /Users/{uid}/Items/{id}?Fields=Chapters`。服务器不提供时保留视频内封章节。当前片源的[预览时间点](https://dev.emby.media/reference/RestAPI/BifService/getItemsByIdThumbnailset.html)来自 `GET /Items/{id}/ThumbnailSet?Width=320&MediaSourceId=…` |
+| 进度条图片 | 按时间点从 `/Items/{id}/Images/Thumbnail` 取 `PositionTicks` 对应的帧；章节图用 `/Items/{id}/Images/Chapter/{原始章节序号}`。仅在需要预览时加载 |
 | 字幕 | 优先 `MediaStream.DeliveryUrl`，否则 `/Videos/{id}/{mediaSourceId}/Subtitles/{index}/Stream.{format}` |
 
 **字段集**
@@ -48,7 +50,7 @@
 - `SubtitleProfiles`：`srt/ass/ssa/sub/vtt` 为 `External`；全格式支持 `Embed`。
 
 **媒体库分类**
-- **可播放库**：`CollectionFolder` 且 `CollectionType` 不是 `books/boxsets/channels/folders/livetv/music/photos/playlists`。首页「最新」、搜索分组与侧栏均只列出可播放库。
+- **可播放库**：`CollectionFolder` 且 `CollectionType` 不是 `books/boxsets/channels/folders/livetv/music/photos/playlists`。首页「最新」与侧栏只列出可播放库。
 - **资料库 `IncludeItemTypes`**：`movies` → `Movie,Video`；`tvshows` → `Series`；其它 → `Movie,Series,Video`。客户端丢弃三类以外的条目。
 
 ## A.2 登录、恢复、注销
@@ -72,7 +74,7 @@
   - 数据：继续观看 `Limit=16`，按剧集去重，仅留未看完且进度 0–100% 之间的项。
   - 卡片：横版卡片，单集标题为剧名、副标题 `S01E02 · 集名`，带半透深底轨进度条；悬停/聚焦轻现快捷播放钮与右上角移除钮（点击清除续播进度，卡片退场后触发 GPU FLIP 补位并同步最近播放页；失败则 Toast 提示并刷新恢复）。
   - 播放结束后自动刷新。
-- **各可播放库「最新」行**：每库 `Latest`（`Limit=16`，最多 4 库并发），按侧栏顺序逐行展示海报卡片（右上角轻透悬浮评分胶囊 + 底部进度条），单行独立错误重试；点击行标题进入对应库。
+- **各可播放库「最新」行**：按侧栏顺序展示，每库 `Latest`（`Limit=16`，最多 4 库并发）。只加载视口附近的行，滚远或离页时停止该行未完成的请求，回滚先复用已有内容。F5 刷新当前区域，远处的行滚近后再刷新。海报右上角显示评分胶囊、底部显示进度条；单行独立错误重试；点击行标题进入对应库。
 - **卡片行通用交互**：`RailScroller` 支持鼠标拖动惯性滑行与左右翻页箭头（每次约 82% 宽），竖向滚轮留给整页；前 4 张优先加载；悬停 300ms 后台预取详情。
 
 ## A.4 最近播放页
@@ -101,8 +103,8 @@
 
 ## A.7 搜索
 
-- **输入与规范化**：侧栏搜索框 Enter 或点击图标提交（未登录禁用，提示「连接服务器后可用」）；做 NFKC 规范化且去掉标点符号后至少剩 1 个字符才触发，以双引号短语提交。
-- **固定页头与分组**：固定页头显示「搜索」与当前搜索词；每个可播放库一组，按相关性（完整片名 > 前缀 > 包含 > 其它，同级保持媒体库原序）动态排布，组旁显示计数；最多 4 组并发，每组 `Limit=24`，点击「加载更多」翻页；单集折叠为所属剧集，空组隐藏，单组失败独立重试；返回时恢复滚动位置并与侧栏搜索词同步。
+- **输入**：侧栏搜索框按 Enter 或点击图标提交，未登录时禁用。统一全半角，忽略汉字之间、汉字与数字之间的空格和标点，例如 `星　际，回声` 查 `星际回声`；其余词间分隔合并为一个空格。只有标点或空白不发请求。
+- **结果**：固定页头保留原输入；所有媒体库共用一个结果网格，不重复显示库名。每页 24 条，单集折叠到所属剧集，跨页按媒体 ID 去重，同名不同条目保留。页内完整片名优先，加载更多不移动旧卡片。失败可重试；返回恢复已加载页与滚动位置。
 
 ## A.8 设置
 
@@ -134,7 +136,7 @@
 - **圆角黑框**：`VideoViewport` 最大 12 DIP 圆角（全屏 0），仅切自然黑边且展开/收起共用较小圆角，影片保持完整矩形。
 - **状态层**：打开中（加载指示 + 20 秒追加「片源响应较慢，仍在等待画面」+「关闭播放页」）；失败（默认「这部片子暂时打不开」+「重试」/「关闭」）；缓冲（「缓冲中…」胶囊）；暂停（控制层可见时中央 60px 轻烟播放章）。
 - **无框底栏与浮层**：
-  - 按钮行居上，全宽 3→5 DIP 悬停增粗进度条沉底（显示缓冲区间、悬停时间气泡，松手提交绝对 seek）。
+  - 按钮行居上，全宽 3→5 DIP 悬停增粗进度条沉底。内置播放器在缓冲区间上标出章节分界；悬停或拖动显示目标时间、所在章节和预览画面。优先使用 Emby 的预览帧或章节图；服务器没有图片或图片不可用时，按需从当前可随机访问的直连视频独立取帧，可能产生额外流量。本地提取的画面不写入磁盘，不为直播或转码额外开流。没有章节则不画刻度。悬停不会跳转，拖动只在松手时提交。
   - 左侧：上一集、38px 柔光玻璃播放/暂停钮、下一集、时间（`m:ss / m:ss` 或 `h:mm:ss`）。
   - 右侧：模式（首位直接显示当前生效的「标准」「清晰」「动画」）、倍速（`0.5–2x`，范围 `0.25–4x`）、弹幕、独立字幕、独立双音符音轨、静音/竖向悬浮音量卡片、全屏。5 项功能面板与音量卡片均在对应按钮正上方 8 DIP 齐平浮起，互斥打开。
 - **自动隐藏与光标**：空闲 3000ms 淡出（240ms），仅画面区域内指针移动/按下/按键重置计时（选集栏移动不唤出）；按住、悬停音量或焦点在控制层内不隐藏；播放中且控制层隐藏时切换空光标。

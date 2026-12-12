@@ -52,6 +52,8 @@ $overlayResult = [ordered]@{
     standardRestores = $false
     videoQualityPauseAndPositionPreserved = $false
     videoQualityFileUnchanged = $false
+    seekFrameDecoded = $false
+    seekPreviewPositionPreserved = $false
     frameInsideRoundedViewport = $false
     episodeCornerRadiusConsistent = $false
     nearFillEpisodeCornerRadiusConsistent = $false
@@ -220,6 +222,8 @@ try {
     $overlayResult.standardRestores = [bool]$overlayReport.StandardRestores
     $overlayResult.videoQualityPauseAndPositionPreserved = [bool]$overlayReport.VideoQualityPauseAndPositionPreserved
     $overlayResult.videoQualityFileUnchanged = [bool]$overlayReport.VideoQualityFileUnchanged
+    $overlayResult.seekFrameDecoded = [bool]$overlayReport.SeekFrameDecoded
+    $overlayResult.seekPreviewPositionPreserved = [bool]$overlayReport.SeekPreviewPositionPreserved
     $overlayResult.frameInsideRoundedViewport = [bool]$overlayReport.FrameInsideRoundedViewport
     $overlayResult.episodeCornerRadiusConsistent = [bool]$overlayReport.EpisodeCornerRadiusConsistent
     $overlayResult.nearFillEpisodeCornerRadiusConsistent = [bool]$overlayReport.NearFillEpisodeCornerRadiusConsistent
@@ -230,7 +234,7 @@ try {
     $overlayChecks = @('IsolatedServicesVerified', 'ProductionEngineParameters', 'FormalOverlayLoaded', 'RealEmbeddedEngine',
         'TitleBound', 'Playing', 'Bound', 'SizeMatched', 'ViewportMatched', 'FrameInsideRoundedViewport', 'FullscreenViewportMatched', 'AudioFixtureGenerated', 'AudioOutputAvailable',
         'AudioTrackSelected', 'ExternalAudioTrackSelected', 'AudioPlaybackAdvanced', 'VolumeControl', 'MuteButton', 'UnmuteButton', 'NativeUnmuted',
-        'PauseButton', 'SeekControl', 'ResumeButton', 'VideoQualitySwitches', 'StandardRestores',
+        'PauseButton', 'SeekControl', 'SeekFrameDecoded', 'SeekPreviewPositionPreserved', 'ResumeButton', 'VideoQualitySwitches', 'StandardRestores',
         'VideoQualityPauseAndPositionPreserved', 'VideoQualityFileUnchanged', 'Closed', 'Detached',
         'RestoredViewportMatched', 'EpisodeCollapseViewportMatched', 'EpisodeExpandViewportMatched', 'ResizeViewportMatched', 'NativeReleaseBeforeShellAwait',
         'VideoAspectObserved', 'NearFillViewportMatched', 'NearFillNaturalSizePreserved', 'FullscreenSquareCorners',

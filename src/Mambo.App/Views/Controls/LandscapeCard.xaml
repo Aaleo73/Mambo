@@ -30,8 +30,8 @@
                     <RowDefinition Height="{x:Bind ArtRow.Height, Mode=OneWay}"/>
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
-                <Grid x:Name="Art" CornerRadius="{StaticResource LandscapeCornerRadius}" Background="{ThemeResource ImagePlaceholderBrush}">
-                    <images:RemoteImage x:Name="Picture" Source="{x:Bind Item.Image, Mode=OneWay}" CornerRadius="{StaticResource LandscapeCornerRadius}"/>
+                <Grid x:Name="Art" Background="{ThemeResource ImagePlaceholderBrush}">
+                    <images:RemoteImage x:Name="Picture" Source="{x:Bind Item.Image, Mode=OneWay}"/>
                     <!-- 进度：容器高 4、两列按比例，半透深底轨 + 亮白进度条高 3 贴底 -->
                     <Grid x:Name="Progress" Margin="10,0,10,9" Height="4" VerticalAlignment="Bottom" Visibility="{x:Bind Item.HasProgress, Mode=OneWay}">
                         <Grid.ColumnDefinitions>

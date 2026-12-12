@@ -34,9 +34,6 @@ public sealed record FilterOptions
     public ImmutableArray<string> OfficialRatings { get; init; } = [];
 }
 
-/// <summary>有序的搜索分组信息，每组分别创建自己的分页观察。</summary>
-public sealed record SearchGroup(string LibraryId, string Name, int Order);
-
 public enum ImagePriority
 {
     Hero,

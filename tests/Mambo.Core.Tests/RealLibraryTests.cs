@@ -21,7 +21,8 @@ public sealed class RealLibraryTests
         var mapped = EmbyMapper.Item(new EmbyItem
         {
             Id = "episode", Name = "单集", Type = "Episode", SeriesId = "series",
-            ImageTags = new() { ["Primary"] = "own-primary", ["Thumb"] = "own-thumb", ["Logo"] = "own-logo" },
+            ImageTags = new() { ["Primary"] = "own-primary", ["tHuMb"] = "own-thumb", ["Logo"] = "own-logo",
+                ["Thumbnail"] = "timed-frame", ["Chapter"] = "chapter-frame" },
             BackdropImageTags = ["own-backdrop"], ParentBackdropItemId = "parent", ParentBackdropImageTags = ["parent-backdrop"],
             ParentLogoItemId = "parent", ParentLogoImageTag = "parent-logo",
             MediaSources = [new() { Path = "https://example.invalid/stream", RequiredHttpHeaders = new() { ["X-Emby-Token"] = Guid.NewGuid().ToString("N") } }],
@@ -29,6 +30,7 @@ public sealed class RealLibraryTests
         Assert.Equal(["episode", "parent", "series"], mapped.Images.Where(image => image.Kind == ImageKind.Backdrop).Select(image => image.ItemId));
         Assert.Equal(["episode", "parent", "series"], mapped.Images.Where(image => image.Kind == ImageKind.Logo).Select(image => image.ItemId));
         Assert.Contains(mapped.Images, image => image.Kind == ImageKind.Thumb && image.ItemId == "episode");
+        Assert.DoesNotContain(mapped.Images, image => image.Kind is ImageKind.Chapter or ImageKind.Thumbnail);
         Assert.False(mapped.Genres.IsDefault);
         Assert.False(mapped.People.IsDefault);
         Assert.DoesNotContain("example.invalid", mapped.ToString());
@@ -111,7 +113,7 @@ public sealed class RealLibraryTests
         Assert.NotNull(EmbyMapper.Identity(new string('中', 85)));
         Assert.Null(EmbyMapper.Identity("条目\n"));
         using var harness = new LibraryHarness((_, _) => throw new InvalidOperationException("输入错误不应启动 HTTP。"));
-        var error = Assert.Throws<AppException>(() => { using var query = harness.Library.ObserveSearch("movies", new string('a', 257), scopeToken: TestContext.Current.CancellationToken); });
+        var error = Assert.Throws<AppException>(() => { using var query = harness.Library.ObserveSearch(new string('a', 257), scopeToken: TestContext.Current.CancellationToken); });
         Assert.Equal(ErrorCodes.InvalidArgument, error.Error.Code);
     }
 
@@ -717,29 +719,39 @@ public sealed class RealLibraryTests
     }
 
     [Fact]
-    public async Task PhraseSearchDoesNotPublishBroadTokenMatches()
+    public async Task SearchUsesOneGlobalUnquotedTermAndSharesEquivalentQueriesOnlyWithinAccount()
     {
+        var terms = new ConcurrentQueue<string>();
         using var harness = new LibraryHarness((request, _) =>
         {
-            var phrase = Parameters(request)["SearchTerm"] == "\"斗破苍穹\"";
-            EmbyItem[] rows = phrase ? [Movie("exact") with { Name = "斗破苍穹" }] :
-                [Movie("unrelated") with { Name = "苍天有泪" }, Movie("exact") with { Name = "斗破苍穹" }];
-            return Task.FromResult(Items(rows, rows.Length));
+            var parameters = Parameters(request);
+            Assert.False(parameters.ContainsKey("ParentId"));
+            Assert.Equal("true", parameters["Recursive"]);
+            Assert.Contains("Episode", parameters["IncludeItemTypes"].Split(','));
+            terms.Enqueue(parameters["SearchTerm"]);
+            var id = request.RequestUri!.AbsolutePath.Contains("/Users/old-user/", StringComparison.Ordinal) ? "old" : "new";
+            return Task.FromResult(Items([Movie("related") with { Name = "斗破苍穹 前传" }, Movie(id) with { Name = "斗破苍穹2 DC" }], 2));
         });
-        using var query = harness.Library.ObserveSearch("shows", "  “斗破苍穹”！  ",
-            scopeToken: TestContext.Current.CancellationToken);
+        var token = TestContext.Current.CancellationToken;
+        using var query = harness.Library.ObserveSearch(" “斗 破，苍穹２：ＤＣ”！ ", scopeToken: token);
         await InitializedAsync(query);
-        Assert.Null(query.Error);
-        Assert.Equal("exact", Assert.Single(query.Items).Id);
-        Assert.False(query.HasMore);
+        Assert.Equal(["old", "related"], query.Items.Select(item => item.Id));
+        using var equivalent = harness.Library.ObserveSearch("斗破苍穹2 DC", scopeToken: token);
+        await InitializedAsync(equivalent);
+        Assert.Equal(["old", "related"], equivalent.Items.Select(item => item.Id));
+        Assert.Equal("斗破苍穹2 DC", Assert.Single(terms));
+        harness.Accounts.Set(LibraryHarness.NewAccount("new-user"));
+        using var switched = harness.Library.ObserveSearch("斗破苍穹2 DC", scopeToken: token);
+        await InitializedAsync(switched);
+        Assert.Equal(["new", "related"], switched.Items.Select(item => item.Id));
+        Assert.Equal(["斗破苍穹2 DC", "斗破苍穹2 DC"], terms.ToArray());
     }
 
     [Fact]
     public async Task PunctuationOnlySearchInitializesEmptyWithoutHttp()
     {
         using var harness = new LibraryHarness((_, _) => throw new InvalidOperationException("空搜索不应启动 HTTP。"));
-        using var query = harness.Library.ObserveSearch("shows", "  “！？……”  ",
-            scopeToken: TestContext.Current.CancellationToken);
+        using var query = harness.Library.ObserveSearch("  “！？……”  ", scopeToken: TestContext.Current.CancellationToken);
         await InitializedAsync(query);
         Assert.Null(query.Error);
         Assert.True(query.IsInitialized);
@@ -753,21 +765,30 @@ public sealed class RealLibraryTests
         var offsets = new ConcurrentQueue<int>();
         using var harness = new LibraryHarness((request, _) =>
         {
-            if (request.RequestUri!.AbsolutePath.EndsWith("/Items/series-a", StringComparison.Ordinal)) return Task.FromResult(Item(new() { Id = "series-a", Name = "剧集A", Type = "Series" }));
-            if (request.RequestUri.AbsolutePath.EndsWith("/Items/series-b", StringComparison.Ordinal)) return Task.FromResult(Item(new() { Id = "series-b", Name = "剧集B", Type = "Series" }));
             var parameters = Parameters(request);
             var offset = int.Parse(parameters["StartIndex"], System.Globalization.CultureInfo.InvariantCulture);
             offsets.Enqueue(offset);
-            return Task.FromResult(Items(offset == 0 ? [Episode("a1", "series-a", 1), Episode("a2", "series-a", 2)] :
-                [Episode("a3", "series-a", 3), Episode("b1", "series-b", 1)], 4));
+            return Task.FromResult(Items(offset switch
+            {
+                0 => [Episode("a1", "series-a", 1) with { SeriesName = "同名剧" }, Movie("series-a") with { Type = "Series", Name = "同名剧" }],
+                2 => [Episode("a2", "series-a", 2), Episode("a3", "series-a", 3)],
+                4 => [Movie("series-b") with { Name = "同名剧", Type = "Series" }],
+                _ => throw new InvalidOperationException(),
+            }, 5));
         });
-        using var query = harness.Library.ObserveSearch("shows", " 测试！ ", 2, TestContext.Current.CancellationToken);
+        using var query = harness.Library.ObserveSearch("同名剧", 2, TestContext.Current.CancellationToken);
         await InitializedAsync(query);
         Assert.Equal("series-a", Assert.Single(query.Items).Id);
         await query.LoadMoreAsync(TestContext.Current.CancellationToken);
         Assert.Null(query.Error);
+        Assert.Equal("series-a", Assert.Single(query.Items).Id);
+        Assert.True(query.HasMore);
+        Assert.Equal([0, 2], offsets.ToArray());
+        await query.LoadMoreAsync(TestContext.Current.CancellationToken);
+        Assert.Null(query.Error);
         Assert.Equal(["series-a", "series-b"], query.Items.Select(item => item.Id));
-        Assert.Equal([0, 2], offsets.Distinct());
+        Assert.All(query.Items, item => Assert.Equal("同名剧", item.Name));
+        Assert.Equal([0, 2, 4], offsets.ToArray());
         Assert.False(query.HasMore);
     }
 

@@ -51,7 +51,7 @@ public sealed class BackendRuntime : IDisposable, IAsyncDisposable
                 new LocalSubtitleTargetResolver(Api), error => Log.Error("字幕", error));
             Playback = new PlaybackCoordinator(Accounts, preparer, engineFactory, Api, Outbox, Settings, scheduler, messenger, clock,
                 error => Log.Error("播放会话", error), new VideoQualityPreferences(Settings, Accounts),
-                new TrackPreferences(Settings, Accounts), localSubtitleLibrary);
+                new TrackPreferences(Settings, Accounts), localSubtitleLibrary, Requests);
         }
         bulletChatCache = new(paths, clock);
         bulletChatClient = new(bulletChatHandler, bulletChatCache);

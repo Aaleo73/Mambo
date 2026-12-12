@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using Mambo.App.Shell;
 using Mambo.App.ViewModels;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
@@ -9,11 +10,11 @@ using Microsoft.UI.Xaml.Media;
 namespace Mambo.App.Views.Controls;
 
 /// <summary>
-/// 网格的增量加载与历史滚动恢复；距末尾不足 1.5 屏时加载下一页。
+/// 网格的增量加载与历史滚动恢复；距末尾不足两屏时加载下一页。
 /// </summary>
 internal sealed class GridLoader : IDisposable
 {
-    private readonly ScrollViewer scroller;
+    private readonly ScrollView scroller;
     private readonly SmoothWheelScroller wheelScroller;
     private readonly Func<PagedCards> cards;
     private CancellationTokenSource presentation = new();
@@ -24,7 +25,7 @@ internal sealed class GridLoader : IDisposable
     private bool active = true;
     private bool disposed;
 
-    public GridLoader(ScrollViewer scroller, Func<PagedCards> cards)
+    public GridLoader(ScrollView scroller, Func<PagedCards> cards)
     {
         this.scroller = scroller;
         this.cards = cards;
@@ -56,12 +57,16 @@ internal sealed class GridLoader : IDisposable
         if (IsNearEnd()) _ = source.LoadMoreAsync();
     }
 
-    private bool IsNearEnd() => scroller.ScrollableHeight - scroller.VerticalOffset < scroller.ViewportHeight * 1.5;
+    private bool IsNearEnd() => scroller.ScrollableHeight - scroller.VerticalOffset < scroller.ViewportHeight * 2;
 
     internal Task PendingRestore => pendingRestore;
+#if MAMBO_DIAGNOSTICS
+    internal SmoothWheelScroller Wheel => wheelScroller;
+#endif
 
     public void NotifySourceChanged()
     {
+        wheelScroller.Stop();
         var previous = sourceChanged;
         sourceChanged = NewSourceSignal();
         previous.TrySetResult();
@@ -142,7 +147,7 @@ internal sealed class GridLoader : IDisposable
             await NextRenderAsync(token);
             await PagedScrollRestorer.RestoreAsync(offset,
                 () => scroller.ScrollableHeight,
-                value => { if (Math.Abs(scroller.VerticalOffset - value) > 0.5) scroller.ChangeView(null, value, null, true); },
+                value => { if (Math.Abs(scroller.VerticalOffset - value) > 0.5) scroller.JumpTo(value); },
                 async cancellationToken =>
                 {
                     var source = cards();

@@ -37,6 +37,9 @@ internal static unsafe partial class LibMpvNative
     [LibraryImport(Library)] internal static partial int mpv_request_event(MpvHandle handle, MpvEventId id, int enabled);
     [LibraryImport(Library)] internal static partial nint mpv_wait_event(MpvHandle handle, double timeout);
     [LibraryImport(Library)] internal static partial void mpv_wakeup(MpvHandle handle);
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int mpv_stream_cb_add_ro(MpvHandle handle, string protocol, nint userData,
+        delegate* unmanaged[Cdecl]<nint, byte*, MpvPreviewStream.Callbacks*, int> open);
 }
 
 internal sealed class MpvHandle : SafeHandleZeroOrMinusOneIsInvalid

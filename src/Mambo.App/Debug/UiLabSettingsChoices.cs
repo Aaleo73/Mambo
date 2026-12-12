@@ -47,7 +47,7 @@ internal static partial class UiLabSmoke
         navigation.Navigate(Route.Settings);
         await window.Shell.PageHost.PendingTransition.WaitAsync(token);
         var page = window.Shell.PageHost.CurrentPage.As<SettingsPage>();
-        var scroller = page.FindName("Scroller").As<ScrollViewer>();
+        var scroller = page.FindName("Scroller").As<ScrollView>();
         await SetThemeAsync(SettingsThemeMode.Light, ElementTheme.Light);
 
         await VerifyAsync("HdrChoice", "hdr", 3, "关闭", () => settings.Current.HdrMode == HdrMode.Off && page.ViewModel.Hdr == HdrMode.Off);
@@ -141,7 +141,7 @@ internal static partial class UiLabSmoke
             var choice = page.FindName(name).As<AnchoredChoice>();
             var viewportPosition = choice.Trigger.TransformToVisual(scroller).TransformPoint(default);
             var targetOffset = Math.Clamp(scroller.VerticalOffset + viewportPosition.Y - scroller.ViewportHeight * 0.3, 0, scroller.ScrollableHeight);
-            if (scroller.ChangeView(null, targetOffset, null, disableAnimation: true))
+            if (scroller.JumpTo(targetOffset))
                 await MotionUntilAsync(() => Math.Abs(scroller.VerticalOffset - targetOffset) < 1, token);
             await AwaitNextRenderingAsync(token);
             var origin = choice.Trigger.TransformToVisual(page).TransformPoint(default);

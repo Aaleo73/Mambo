@@ -11,6 +11,7 @@ public sealed class FakePlaybackService : IPlaybackService, IDisposable, IAsyncD
     private readonly DemoCatalog catalog;
     private readonly FakeOperation operation;
     private readonly FakeOptions options;
+    private readonly IImageService images;
     private readonly TimeProvider clock;
     private readonly IUiScheduler scheduler;
     private readonly IMessenger messenger;
@@ -31,6 +32,7 @@ public sealed class FakePlaybackService : IPlaybackService, IDisposable, IAsyncD
         ArgumentNullException.ThrowIfNull(messenger);
         this.catalog = catalog;
         this.operation = operation;
+        images = new FakeImageService(catalog, operation);
         this.options = options;
         this.clock = clock;
         this.scheduler = scheduler;
@@ -80,7 +82,7 @@ public sealed class FakePlaybackService : IPlaybackService, IDisposable, IAsyncD
                 ObjectDisposedException.ThrowIf(disposed, this);
                 cancellationToken.ThrowIfCancellationRequested();
                 created = new FakePlaybackSession([new PlaybackEntry(request.ItemId, "正在准备播放")], 0, request.StartTicks ?? 0, operation, options,
-                    clock, scheduler, messenger, OnClosed, OnEntrySkipped, () => Resolve(request), settings);
+                    clock, scheduler, messenger, images, OnClosed, OnEntrySkipped, () => Resolve(request), settings);
                 current = created;
                 isStarting = false;
             }

@@ -322,6 +322,7 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
                     externalPlaylist[entry.Index] = entry;
                     preparedEntries.Add(entry);
                 }
+                ClearTimeline();
                 active = entry; appended = appended == entry ? null : appended;
                 ResetTrackEntry(entry);
                 if (!entry.VideoQualityPrepared) entry.VideoQualityMode = ResolveVideoQualityMode(entry.Prepared.Entry);
@@ -342,8 +343,10 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
                         await engine.CommandAsync(RemoveOldEntryCommand, lifetime.Token).ConfigureAwait(false);
                 }
                 break;
-            case EngineEvent.FileLoaded when active is { } current && !closing:
+            case EngineEvent.FileLoaded file when active is { Ended: false } current && !closing:
                 current.Loaded = true;
+                if (!current.Confirmed && engine?.Kind == EngineKind.Embedded && !file.Chapters.IsDefaultOrEmpty)
+                    Update(snapshot with { Timeline = new PlaybackTimeline(file.Chapters, []) });
                 if (engine is { Kind: not EngineKind.External })
                 {
                     await engine.SetAsync("volume", new MpvValue.Number(desiredVolume), lifetime.Token).ConfigureAwait(false);
@@ -368,6 +371,7 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
                     started.Confirmed = true; hasConfirmedPlayback = true; consecutiveSkips = 0;
                     started.StartTimeTicks = (clock.GetUtcNow() - DateTimeOffset.UnixEpoch).Ticks;
                     slowTimer?.Dispose(); slowTimer = null;
+                    if (engine?.Kind == EngineKind.Embedded) StartTimeline(started);
                     Update(snapshot with { Phase = PlayerPhase.Playing, IsSlowOpening = false, IsSeeking = false });
                     Observe(reporter.PlayingAsync(started.ReportId, Payload(started)));
                     progressTimer ??= clock.CreateTimer(_ => Post(() => { Progress("TimeUpdate"); return Task.CompletedTask; }),
@@ -501,6 +505,7 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
     {
         if (entry.Ended) return;
         entry.Ended = true;
+        if (entry == active) ClearTimeline();
         if (entry.Confirmed)
         {
             lastStop = Task.WhenAll(lastStop, reporter.StoppedAsync(entry.ReportId, entry.Prepared.Entry, Payload(entry),
@@ -586,6 +591,7 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
     private void Fail(AppError error)
     {
         CancelVideoQualityChange();
+        ClearTimeline();
         log?.Invoke(error);
         Update(snapshot with { Phase = PlayerPhase.Failed, Error = error, IsSlowOpening = false });
         // 外部播放没有 Mambo 控制页可供关闭，失败后自行释放窗口及会话。
@@ -629,6 +635,7 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
     {
         if (closing) return;
         closing = true; closeReason = reason; generation++;
+        ClearTimeline();
         CancelVideoQualityChange();
         if (reason == PlaybackEndReason.AppShutdown) reporter.BeginShutdown(TimeSpan.FromSeconds(1.5));
         slowTimer?.Dispose(); progressTimer?.Dispose();

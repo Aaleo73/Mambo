@@ -39,8 +39,8 @@ internal static partial class PlayerControlsSmoke
                 services.GetRequiredService<IImageService>() is not FakeImageService || services.GetRequiredService<ILibraryPreferences>() is not FakeLibraryPreferences)
                 throw new InvalidOperationException("RealBackendRejected");
             await WaitAsync(() => window.Shell.IsLoaded && window.Shell.ActualWidth > 0, deadline.Token);
-            // 完整 RunAsync 依赖 UiLab 的前台占用与动画预热，独立入口只验本轮字幕功能。
-            report = await RunSubtitleOnlyAsync(window, playback, deadline.Token);
+            // 完整 RunAsync 还依赖 UiLab 的前台占用与动画预热。
+            report = await RunStandaloneControlsAsync(window, playback, Path.GetDirectoryName(Path.GetFullPath(reportPath))!, deadline.Token);
         }
         catch (Exception error)
         {
@@ -63,12 +63,11 @@ internal static partial class PlayerControlsSmoke
         }
     }
 
-    /// <summary>本轮字幕功能的独立范围；旧播放器/Fold 断言仍完整保留在 RunAsync。</summary>
-    private static async Task<PlayerControlsReport> RunSubtitleOnlyAsync(MainWindow window, IPlaybackService playback, CancellationToken token)
+    private static async Task<PlayerControlsReport> RunStandaloneControlsAsync(MainWindow window, IPlaybackService playback, string shotDirectory, CancellationToken token)
     {
         var report = new PlayerControlsReport
         {
-            Scope = "Playback toolbar layout, vertical volume, subtitle and audio controls; fake session and real XAML; no physical input or rendering claim",
+            Scope = "Playback toolbar, volume, tracks and seek timeline; fake session and real XAML; no physical input or native video claim",
         };
         var watch = Stopwatch.StartNew();
         var presentation = window.Services.GetRequiredService<WindowContext>();
@@ -118,6 +117,7 @@ internal static partial class PlayerControlsSmoke
             await CheckAsync(report, "FullscreenEscapeClosesSubtitleComponentFirst", () => !player.HasOpenMenu && presentation.IsFullscreen, token);
             await player.DispatchSmokeKeyAsync(VirtualKey.Escape);
             await CheckAsync(report, "FullscreenEscapeLeavesVideoPlaying", () => !presentation.IsFullscreen && playback.Current is not null, token);
+            await ProbeSeekTimelineAsync(window, player, session, report, shotDirectory, token);
             report.Passed = true;
             report.Status = "Passed";
             report.Stage = "Complete";
@@ -151,6 +151,49 @@ internal static partial class PlayerControlsSmoke
             report.ElapsedMilliseconds = watch.Elapsed.TotalMilliseconds;
         }
         return report;
+    }
+
+    private static async Task ProbeSeekTimelineAsync(MainWindow window, PlayerOverlay player, IPlaybackSession session, PlayerControlsReport report,
+        string shotDirectory, CancellationToken token)
+    {
+        report.Stage = "SeekTimeline";
+        if (!session.Snapshot.IsPaused) await session.TogglePauseAsync(token);
+        await WaitAsync(() => player.ViewModel.IsPaused, token);
+        var snapshot = session.Snapshot;
+        var timeline = snapshot.Timeline;
+        var host = player.FindName("SeekHost").As<Grid>();
+        var markers = player.FindName("ChapterCanvas").As<Canvas>();
+        var tip = player.FindName("SeekTip").As<Border>();
+        var chapterText = player.FindName("SeekChapterText").As<TextBlock>();
+        var frame = player.FindName("SeekFrame").As<Image>();
+        var boundary = timeline.Chapters.First(c => c.StartTicks > 0 && c.StartTicks < snapshot.DurationTicks);
+        var expectedX = 7 + (double)boundary.StartTicks / snapshot.DurationTicks * (host.ActualWidth - 14);
+        await CheckAsync(report, "SeekChapterMarkerAtBoundary", () => markers.Children.Any(child =>
+            child is FrameworkElement marker && Math.Abs(Canvas.GetLeft(marker) + marker.ActualWidth / 2 - expectedX) <= 1), token);
+
+        player.ShowControlsForSmoke();
+        player.DispatchSmokeSeekHover(0);
+        await CheckAsync(report, "SeekFirstChapterShowsDecodedFrame", () => frame.Source is not null && frame.ActualHeight > 0 &&
+            chapterText.Text == timeline.Chapters[0].Name && player.SeekTipVisible && snapshot.PositionTicks == session.Snapshot.PositionTicks, token);
+        var initialFrame = frame.Source;
+        player.DispatchSmokeSeekHover(1);
+        await CheckAsync(report, "SeekLastChapterChangesFrameWithoutSeeking", () => frame.Source is not null && !ReferenceEquals(frame.Source, initialFrame) &&
+            chapterText.Text == timeline.Chapters[^1].Name && snapshot.PositionTicks == session.Snapshot.PositionTicks &&
+            Math.Abs(tip.TransformToVisual(host).TransformPoint(new(0, 0)).X + tip.ActualWidth - host.ActualWidth) <= 1, token);
+        await UiLabSmoke.ShotAsync(window, shotDirectory, "seek-preview", new UiLabReport(), token);
+
+        var target = (boundary.StartTicks + TimeSpan.TicksPerSecond) / TimeSpan.TicksPerSecond;
+        player.BeginSmokeSeek(target);
+        player.DispatchSmokeSeekExit();
+        await CheckAsync(report, "SeekDragKeepsChapterAndImageWithoutCommitting", () => player.SeekTipVisible && frame.Source is not null &&
+            chapterText.Text == boundary.Name && snapshot.PositionTicks == session.Snapshot.PositionTicks, token);
+        await player.CommitSmokeSeekAsync();
+        await CheckAsync(report, "SeekReleaseCommitsAndClearsImage", () => At(session, target) && !player.SeekTipVisible && frame.Source is null, token);
+
+        player.DispatchSmokeSeekHover(.25);
+        await player.DispatchSmokeNavigationAsync(next: true);
+        await CheckAsync(report, "SeekEntryChangeClearsOldPreview", () => session.Snapshot.Entry?.ItemId != snapshot.Entry?.ItemId &&
+            player.ViewModel.CanControl && !player.SeekTipVisible && frame.Source is null, token);
     }
 
     public static async Task<PlayerControlsReport> RunAsync(MainWindow window, IPlaybackService playback, CancellationToken token)

@@ -13,6 +13,7 @@
         <Compile Include="../../src/Mambo.App/Shell/Navigator.cs" Link="Ui/Navigator.cs" />
         <Compile Include="../../src/Mambo.App/Images/DecodedImageCache.cs" Link="Ui/DecodedImageCache.cs" />
         <Compile Include="../../src/Mambo.App/ViewModels/PagedScrollRestorer.cs" Link="Ui/PagedScrollRestorer.cs" />
+        <Compile Include="../../src/Mambo.App/ViewModels/SeekPreview.cs" Link="Ui/SeekPreview.cs" />
         <Compile Include="../../src/Mambo.App/BulletChat/BulletChatClock.cs" Link="Ui/BulletChatClock.cs" />
         <Compile Include="../../src/Mambo.App/BulletChat/BulletChatLanePlanner.cs" Link="Ui/BulletChatLanePlanner.cs" />
         <Compile Include="../../src/Mambo.App/Video/VideoFrameFit.cs" Link="Ui/VideoFrameFit.cs" />

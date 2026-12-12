@@ -47,8 +47,8 @@
         <ScrollView x:Name="Scroller" Grid.Row="1" Margin="4,-8,4,0" ContentOrientation="Horizontal" HorizontalScrollBarVisibility="Hidden"
                     VerticalScrollBarVisibility="Hidden" VerticalScrollMode="Disabled" IgnoredInputKinds="MouseWheel"
                     ViewChanged="OnViewChanged" ExtentChanged="OnExtentChanged" SizeChanged="OnScrollerSizeChanged"
-                    Visibility="{x:Bind Rail.HasItems, Mode=OneWay}">
-            <ItemsRepeater x:Name="Repeater" Margin="20,8,20,8" ItemsSource="{x:Bind Rail.Items, Mode=OneWay}">
+                    Visibility="{x:Bind Rail.ShowScroller, Mode=OneWay}">
+            <ItemsRepeater x:Name="Repeater" Margin="20,8,20,8" HorizontalCacheLength="0.5" ItemsSource="{x:Bind Rail.Items, Mode=OneWay}">
                 <ItemsRepeater.Layout>
                     <StackLayout Orientation="Horizontal" Spacing="{StaticResource RailSpacing}"/>
                 </ItemsRepeater.Layout>

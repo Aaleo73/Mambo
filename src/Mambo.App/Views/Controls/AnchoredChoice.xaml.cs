@@ -39,7 +39,7 @@ public sealed partial class AnchoredChoice : UserControl, IMotionParticipant, ID
     private (string Label, Func<Task> Select)[] configuredOptions = [];
     private UIElement? eventRoot;
     private XamlRoot? xamlRoot;
-    private ScrollViewer? viewport;
+    private FrameworkElement? viewport;
     private bool optionsDirty = true;
     private bool disposed;
 
@@ -199,7 +199,8 @@ public sealed partial class AnchoredChoice : UserControl, IMotionParticipant, ID
         root.AddHandler(PointerPressedEvent, outsidePress, true);
         root.AddHandler(PreviewKeyDownEvent, previewKey, true);
         currentRoot.Changed += OnRootChanged;
-        if (viewport is not null) viewport.ViewChanged += OnViewportChanged;
+        if (viewport is ScrollView page) page.ViewChanged += OnViewportChanged;
+        else if (viewport is ScrollViewer panel) panel.ViewChanged += OnViewportChanged;
 
         MenuHost.Width = ActualWidth;
         MenuHost.Height = menuHeight;
@@ -233,7 +234,8 @@ public sealed partial class AnchoredChoice : UserControl, IMotionParticipant, ID
             root.RemoveHandler(PreviewKeyDownEvent, previewKey);
         }
         if (xamlRoot is { } currentRoot) currentRoot.Changed -= OnRootChanged;
-        if (viewport is not null) viewport.ViewChanged -= OnViewportChanged;
+        if (viewport is ScrollView page) page.ViewChanged -= OnViewportChanged;
+        else if (viewport is ScrollViewer panel) panel.ViewChanged -= OnViewportChanged;
         VisualStateManager.GoToState(this, "MenuClosed", true);
         var useAnimation = animate && CanAnimate;
         SetChevronRotation(0f, useAnimation);
@@ -275,10 +277,10 @@ public sealed partial class AnchoredChoice : UserControl, IMotionParticipant, ID
         if (IsOpen || menuTransition.IsRunning) Close(restoreFocus: false, animate: false);
     }
 
-    private ScrollViewer? FindViewport()
+    private FrameworkElement? FindViewport()
     {
         for (var parent = VisualTreeHelper.GetParent(this); parent is not null; parent = VisualTreeHelper.GetParent(parent))
-            if (parent is ScrollViewer scroller) return scroller;
+            if (parent is ScrollView or ScrollViewer) return (FrameworkElement)parent;
         return null;
     }
 
@@ -324,7 +326,7 @@ public sealed partial class AnchoredChoice : UserControl, IMotionParticipant, ID
     }
 
     private void OnRootChanged(XamlRoot sender, XamlRootChangedEventArgs args) => Close(restoreFocus: false, animate: false);
-    private void OnViewportChanged(object? sender, ScrollViewerViewChangedEventArgs args) => Close(restoreFocus: false, animate: false);
+    private void OnViewportChanged(object? sender, object args) => Close(restoreFocus: false, animate: false);
 
     void IMotionParticipant.SettleMotion()
     {

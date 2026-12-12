@@ -162,6 +162,28 @@ public sealed class LibMpvEngineTests
     }
 
     [Fact]
+    public async Task FileLoadedCopiesEmbeddedMatroskaChaptersAndDoesNotCarryThemToNextFile()
+    {
+        RequireLibrary();
+        var token = TestContext.Current.CancellationToken;
+        var path = Path.Combine(Path.GetTempPath(), "mambo-chapters-" + Guid.NewGuid().ToString("N") + ".mkv");
+        try
+        {
+            await File.WriteAllBytesAsync(path, AssMatroskaFixture.Create("字幕", false, withChapters: true), token);
+            await using var engine = await LibMpvEngine.CreateAsync(headless: true, cancellationToken: token);
+            await engine.LoadAsync(path, LoadMode.Replace, [], token);
+            var first = Assert.IsType<EngineEvent.FileLoaded>(await ReadUntil(engine, e => e is EngineEvent.FileLoaded));
+            Assert.Collection(first.Chapters,
+                chapter => { Assert.Equal(0, chapter.StartTicks); Assert.Equal("开场", chapter.Name); },
+                chapter => { Assert.Equal(TimeSpan.FromSeconds(3.25).Ticks, chapter.StartTicks); Assert.Equal("第二幕", chapter.Name); });
+            await engine.LoadAsync(TestSource, LoadMode.Replace, [], token);
+            var next = Assert.IsType<EngineEvent.FileLoaded>(await ReadUntil(engine, e => e is EngineEvent.FileLoaded));
+            Assert.Empty(next.Chapters);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public async Task AppendReturnsDifferentIdAndPlaylistNextStartsThatEntry()
     {
         RequireLibrary();

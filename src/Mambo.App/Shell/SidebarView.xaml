@@ -64,9 +64,8 @@
             </Button>
         </Grid>
 
-        <ScrollViewer x:Name="NavScroller" Grid.Row="1" VerticalScrollBarVisibility="Hidden"
-                      HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled"
-                      ViewChanged="OnNavScrollChanged">
+        <ScrollView x:Name="NavScroller" Grid.Row="1" ContentOrientation="Vertical" VerticalScrollBarVisibility="Hidden"
+                    HorizontalScrollBarVisibility="Hidden" HorizontalScrollMode="Disabled" ViewChanged="OnNavScrollChanged">
             <Grid x:Name="NavContent" Background="Transparent" PointerExited="OnNavAreaPointerExited">
                 <!-- 滚动列表内悬停时柔滑跟随的磁吸胶囊底 -->
                 <Border x:Name="NavHoverHighlight" HorizontalAlignment="Left" VerticalAlignment="Top"
@@ -115,7 +114,7 @@
                     </ItemsRepeater>
                 </StackPanel>
             </Grid>
-        </ScrollViewer>
+        </ScrollView>
 
         <Border Grid.Row="2" Height="1" Margin="10,4,10,8" Background="{ThemeResource RuleBrush}"
                 IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>

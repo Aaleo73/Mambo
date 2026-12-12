@@ -283,6 +283,8 @@
             </Setter>
         </Style>
         <DataTemplate x:Key="BufferedRangeTemplate"><Border Height="3" CornerRadius="1.5" Background="{ThemeResource PlayerBufferBrush}"/></DataTemplate>
+        <DataTemplate x:Key="ChapterMarkerTemplate"><Border Width="3" Height="7" CornerRadius="1" BorderThickness="1"
+                BorderBrush="{ThemeResource PlayerTextPrimaryBrush}" Background="{ThemeResource PlayerPanelBrush}"/></DataTemplate>
         </ResourceDictionary>
     </UserControl.Resources>
     <Grid x:Name="Root" Background="Transparent">
@@ -365,12 +367,22 @@
                     <Canvas x:Name="BufferedCanvas" Height="3" Margin="0,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
                     <Slider x:Name="SeekSlider" Style="{StaticResource PlayerSeek}" Minimum="0" Maximum="{x:Bind ViewModel.DurationSeconds, Mode=OneWay}"
                             IsEnabled="{x:Bind ViewModel.CanControl, Mode=OneWay}" ValueChanged="OnSeekValueChanged" AllowFocusOnInteraction="False"
-                            AutomationProperties.Name="播放进度" ThumbToolTipValueConverter="{x:Null}"/>
-                    <Border x:Name="SeekTip" Background="{ThemeResource PlayerPillBrush}" BorderBrush="{ThemeResource PlayerMenuStrokeBrush}" BorderThickness="1"
-                            CornerRadius="8" Padding="9,4" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="0,-30,0,0" Visibility="Collapsed" IsHitTestVisible="False">
-                        <TextBlock FontFamily="{StaticResource MiSansMediumFontFamily}" x:Name="SeekTipText" FontSize="12" FontWeight="Medium"
-                                   Foreground="{ThemeResource PlayerTextPrimaryBrush}" Typography.NumeralAlignment="Tabular"/>
-                    </Border>
+                            AutomationProperties.Name="播放进度" IsThumbToolTipEnabled="False"/>
+                    <Canvas x:Name="ChapterCanvas" Height="7" VerticalAlignment="Center" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
+                    <Canvas IsHitTestVisible="False">
+                        <Border x:Name="SeekTip" Canvas.Top="-30" MaxWidth="204" Visibility="Collapsed" SizeChanged="OnSeekTipSizeChanged"
+                                Background="{ThemeResource PlayerPillBrush}" BorderBrush="{ThemeResource PlayerMenuStrokeBrush}" BorderThickness="1" CornerRadius="8" Padding="9,4">
+                            <StackPanel Spacing="3">
+                                <Image x:Name="SeekFrame" Width="160" Height="90" Stretch="Uniform" Visibility="Collapsed" AutomationProperties.AccessibilityView="Raw"/>
+                                <TextBlock x:Name="SeekFrameStatus" Visibility="Collapsed" HorizontalAlignment="Center"
+                                           Style="{StaticResource BodySmallTextStyle}" Foreground="{ThemeResource PlayerTextSecondaryBrush}"/>
+                                <TextBlock x:Name="SeekChapterText" Visibility="Collapsed" TextTrimming="CharacterEllipsis" HorizontalAlignment="Center"
+                                           Style="{StaticResource BodySmallTextStyle}" Foreground="{ThemeResource PlayerTextSecondaryBrush}"/>
+                                <TextBlock x:Name="SeekTipText" FontFamily="{StaticResource MiSansMediumFontFamily}" FontSize="12" FontWeight="Medium" HorizontalAlignment="Center"
+                                           Foreground="{ThemeResource PlayerTextPrimaryBrush}" Typography.NumeralAlignment="Tabular"/>
+                            </StackPanel>
+                        </Border>
+                    </Canvas>
                 </Grid>
             </Grid>
             <Button x:Name="BigPlay" Style="{StaticResource PlayerBigPlayButton}" Tag="Center"

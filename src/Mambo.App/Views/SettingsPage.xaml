@@ -40,7 +40,7 @@
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
         <controls:PageHeader Margin="24,0" Title="设置"/>
-        <ScrollViewer x:Name="Scroller" Grid.Row="1" VerticalScrollBarVisibility="Hidden" HorizontalScrollMode="Disabled">
+        <ScrollView x:Name="Scroller" Grid.Row="1" ContentOrientation="Vertical" VerticalScrollBarVisibility="Hidden" HorizontalScrollMode="Disabled">
             <StackPanel Padding="24,0">
                 <Border BorderBrush="{ThemeResource RuleBrush}" BorderThickness="0,1,0,0">
                 <StackPanel>
@@ -277,6 +277,6 @@
                 </StackPanel>
                 </Border>
             </StackPanel>
-        </ScrollViewer>
+        </ScrollView>
     </Grid>
 </UserControl>

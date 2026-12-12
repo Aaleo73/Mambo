@@ -56,6 +56,81 @@ public sealed partial class ImagePipelineTests
     }
 
     [Fact]
+    public async Task TimelineImagesSelectAndCacheAuthenticatedFramesByTimestampSourceAndChapterIndex()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var sandbox = new Sandbox();
+        using var accounts = new AccountContext();
+        accounts.Set(Account());
+        var calls = 0;
+        Task<HttpResponseMessage> Respond(HttpRequestMessage request, CancellationToken _)
+        {
+            calls++;
+            Assert.True(request.Headers.Contains("X-Emby-Token"));
+            var route = request.RequestUri!.PathAndQuery;
+            var frame = route switch
+            {
+                "/Items/movie/Images/Thumbnail?PositionTicks=0&MediaSourceId=a%26b&Tag=shared&MaxWidth=240&MaxHeight=0&Quality=90" => 1,
+                "/Items/movie/Images/Thumbnail?PositionTicks=9000000000&MediaSourceId=a%26b&Tag=shared&MaxWidth=240&MaxHeight=0&Quality=90" => 2,
+                "/Items/movie/Images/Thumbnail?PositionTicks=0&MediaSourceId=c&Tag=shared&MaxWidth=240&MaxHeight=0&Quality=90" => 3,
+                "/Items/movie/Images/Chapter/7?Tag=shared&MaxWidth=240&MaxHeight=0&Quality=90" => 4,
+                _ => throw new InvalidOperationException("意外的图片请求。"),
+            };
+            return Task.FromResult(Bytes((byte)frame));
+        }
+        var first = new ImageRef("movie", ImageKind.Thumbnail, "shared") { PositionTicks = 0, MediaSourceId = "a&b" };
+        ImageRef[] images = [first, first with { PositionTicks = 9000000000 }, first with { MediaSourceId = "c" },
+            new("movie", ImageKind.Chapter, "shared", 7)];
+        for (var pass = 0; pass < 2; pass++)
+        {
+            await using var cache = new ImageByteCache(sandbox.Paths);
+            using var wire = new Handler(Respond);
+            await using var fetcher = new ImageFetcher(accounts, cache, Guid.NewGuid(), handler: wire);
+            for (var i = 0; i < images.Length; i++)
+            {
+                var bytes = await fetcher.FetchAsync(images[i], 161, cancellationToken: token);
+                Assert.Equal(new[] { (byte)(i + 1) }, bytes.ToArray());
+            }
+            await cache.WaitForPendingWritesAsync().WaitAsync(token);
+            Assert.Equal(4, calls);
+        }
+    }
+
+    [Theory]
+    [InlineData(ImageKind.Thumbnail, HttpStatusCode.Forbidden, false)]
+    [InlineData(ImageKind.Chapter, HttpStatusCode.Unauthorized, false)]
+    [InlineData(ImageKind.Primary, HttpStatusCode.Unauthorized, true)]
+    public async Task DeniedTimelineImageDoesNotExpirePlaybackAccount(ImageKind kind, HttpStatusCode status, bool expires)
+    {
+        using var sandbox = new Sandbox();
+        using var accounts = new AccountContext();
+        accounts.Set(Account());
+        using var cache = new ImageByteCache(sandbox.Paths);
+        using var wire = new Handler((_, _) => Task.FromResult(new HttpResponseMessage(status)));
+        await using var fetcher = new ImageFetcher(accounts, cache, Guid.NewGuid(), handler: wire);
+        var invalidated = false;
+        fetcher.AuthenticationExpired += _ => invalidated = true;
+        var image = new ImageRef("movie", kind) { PositionTicks = kind == ImageKind.Thumbnail ? 0 : null };
+        var error = await Assert.ThrowsAsync<AppException>(() => fetcher.FetchAsync(image, 160, cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Equal((int)status, error.Error.Status);
+        Assert.Equal(expires, invalidated);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(-1L)]
+    public async Task ThumbnailRequiresNonnegativeTimestamp(long? ticks)
+    {
+        using var sandbox = new Sandbox();
+        using var accounts = new AccountContext();
+        using var cache = new ImageByteCache(sandbox.Paths);
+        using var fetcher = new ImageFetcher(accounts, cache, Guid.NewGuid());
+        var error = await Assert.ThrowsAsync<AppException>(() => fetcher.FetchAsync(
+            new ImageRef("movie", ImageKind.Thumbnail) { PositionTicks = ticks }, 160, cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Equal(ErrorCodes.InvalidArgument, error.Error.Code);
+    }
+
+    [Fact]
     public void EveryImageIdentityFieldChangesTheCacheKeyAndDisplayIsRedacted()
     {
         var original = Key("item-1", "v1");

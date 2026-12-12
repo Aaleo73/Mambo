@@ -10,6 +10,32 @@ namespace Mambo.Core.Tests;
 public sealed class FakePlaybackTests
 {
     [Fact]
+    public async Task PreviewTimelineAndLocalImagesFollowTheCurrentEpisode()
+    {
+        using var harness = new Harness(options: new FakeOptions { Delay = TimeSpan.Zero });
+        var token = TestContext.Current.CancellationToken;
+        var session = await harness.Service.PreviewAsync(token);
+        await harness.OpenAsync(session);
+        var images = Assert.IsAssignableFrom<ILocalPlaybackImages>(session).Images;
+        var first = session.Snapshot;
+        Assert.Equal(0, first.Timeline.Chapters[0].StartTicks);
+        Assert.NotEqual(first.Timeline.Chapters[0].Name, first.Timeline.Chapters[^1].Name);
+        var firstImage = first.Timeline.Thumbnails[0].Image;
+        var lastImage = first.Timeline.Thumbnails[^1].Image;
+        Assert.NotEqual(firstImage.PositionTicks, lastImage.PositionTicks);
+        var firstFrame = await images.FetchAsync(firstImage, 64, cancellationToken: token);
+        var lastFrame = await images.FetchAsync(lastImage, 64, cancellationToken: token);
+        Assert.False(firstFrame.Span.SequenceEqual(lastFrame.Span));
+        await session.NextAsync(token);
+        await harness.OpenAsync(session);
+        var next = session.Snapshot;
+        Assert.NotEqual(first.Entry!.ItemId, next.Entry!.ItemId);
+        Assert.All(next.Timeline.Chapters, chapter => Assert.Equal(next.Entry.ItemId, chapter.Image?.ItemId));
+        Assert.All(next.Timeline.Thumbnails, thumb => Assert.Equal(next.Entry.ItemId, thumb.Image.ItemId));
+        await session.CloseAsync(token);
+    }
+
+    [Fact]
     public async Task SubtitleDelayPreservesPauseAndSeekButResetsOnTrackAndEntryChanges()
     {
         using var harness = new Harness();

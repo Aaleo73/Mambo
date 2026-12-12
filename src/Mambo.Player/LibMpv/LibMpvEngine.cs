@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Threading.Channels;
 using Mambo.Core.Contracts;
@@ -7,7 +8,7 @@ using EngineValue = Mambo.Core.Playback.MpvValue;
 namespace Mambo.Player.LibMpv;
 
 /// <summary>每个会话一个实例；调用 DisposeAsync 前，App 必须先在 UI 线程解绑交换链。</summary>
-public sealed class LibMpvEngine : IPlayerEngine, IVideoQualityEngine
+public sealed class LibMpvEngine : IPlayerEngine, IVideoQualityEngine, IPlaybackPreviewEngine
 {
     // 事件转发循环之外，画质失效通知也会从后台线程写入。
     private readonly Channel<EngineEvent> events = Channel.CreateUnbounded<EngineEvent>(
@@ -94,6 +95,10 @@ public sealed class LibMpvEngine : IPlayerEngine, IVideoQualityEngine
     public async ValueTask SetAsync(string propertyName, EngineValue value, CancellationToken cancellationToken) =>
         await (propertyName == "sid" ? subtitleRecovery.SetSubtitleAsync(ToNativeValue(value), cancellationToken)
             : Core.SetPropertyAsync(propertyName, ToNativeValue(value), cancellationToken)).ConfigureAwait(false);
+
+    public IPlaybackPreviewDecoder CreatePreviewDecoder(ResolvedPlaybackUrl source) =>
+        source.Address.IsAbsoluteUri && source.Address.Scheme is "http" or "https" && source.Address.UserInfo.Length == 0
+            ? new RemotePreviewDecoder(source) : new MpvPreviewDecoder(source);
 
     public void SetCompositionSize(int width, int height) => Core.SetOutputSize(width, height);
 
@@ -184,7 +189,7 @@ public sealed class LibMpvEngine : IPlayerEngine, IVideoQualityEngine
     {
         MpvMessage.StartFile start => new EngineEvent.StartFile(start.EntryId),
         MpvMessage.EndFile end => new EngineEvent.EndFile(end.EntryId, (EngineEndReason)end.Reason, end.Error),
-        MpvMessage.FileLoaded => new EngineEvent.FileLoaded(),
+        MpvMessage.FileLoaded file => new EngineEvent.FileLoaded { Chapters = ReadChapters(file.ChapterList) },
         MpvMessage.PlaybackRestart => new EngineEvent.PlaybackRestart(),
         MpvMessage.VideoReconfig => new EngineEvent.VideoReconfig(),
         MpvMessage.PropertyChanged changed when Properties.TryGetValue(changed.Name, out var id) =>
@@ -194,6 +199,25 @@ public sealed class LibMpvEngine : IPlayerEngine, IVideoQualityEngine
         MpvMessage.Failure failure => new EngineEvent.Failure(failure.Text),
         _ => null,
     };
+
+    private static ImmutableArray<PlaybackChapter> ReadChapters(MpvValue? value)
+    {
+        if (value is not MpvValue.Array { Values.Count: > 0 } rows) return [];
+        var chapters = ImmutableArray.CreateBuilder<PlaybackChapter>(rows.Values.Count);
+        for (var i = 0; i < rows.Values.Count; i++)
+        {
+            if (rows.Values[i] is not MpvValue.Map chapter) continue;
+            var seconds = chapter.Values.GetValueOrDefault("time") switch
+            {
+                MpvValue.Number number => number.Value, MpvValue.WholeNumber integer => integer.Value, _ => double.NaN,
+            };
+            if (!(seconds >= 0 && seconds < (double)long.MaxValue / TimeSpan.TicksPerSecond)) continue;
+            var title = (chapter.Values.GetValueOrDefault("title") as MpvValue.Text)?.Value;
+            chapters.Add(new((long)Math.Round(seconds * TimeSpan.TicksPerSecond),
+                string.IsNullOrWhiteSpace(title) ? $"第 {i + 1} 章" : title.Trim(), null));
+        }
+        return chapters.DrainToImmutable();
+    }
 
     private static readonly Dictionary<string, EngineProperty> Properties = new(StringComparer.Ordinal)
     {

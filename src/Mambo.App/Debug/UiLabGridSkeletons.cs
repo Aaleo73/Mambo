@@ -25,11 +25,11 @@ internal static partial class UiLabSmoke
         var movies = libraries.Current.First(item => item.Kind == LibraryKind.Movies);
         var scheduler = services.GetRequiredService<IUiScheduler>();
         using var recentRead = new MotionPagedQuery<MediaItem>(scheduler, token);
-        var searchReads = new Dictionary<string, MotionPagedQuery<MediaItem>>(StringComparer.Ordinal);
+        using var searchRead = new MotionPagedQuery<MediaItem>(scheduler, token);
         using var fixture = new MotionLibraryFixture(library, scheduler)
         {
             RecentOverride = recentRead,
-            SearchOverride = (id, scope) => searchReads[id] = new(scheduler, scope),
+            SearchOverride = searchRead,
         };
         fixture.HoldLibrary(movies.Id);
         var items = Enumerable.Range(1, 18).Select(i => new MediaItem($"grid-{i}", $"影片 {i}", MediaKind.Movie)).ToImmutableArray();
@@ -40,9 +40,7 @@ internal static partial class UiLabSmoke
         using var recent = new RecentPage(new RecentViewModel(fixture));
         await CompareAsync("Recent", recent, () => recentRead.Complete(items));
         using var search = new SearchPage(new SearchViewModel(fixture, "影片"));
-        await CompareAsync("Search", search, () => searchReads[search.ViewModel.Groups[0].LibraryId].Complete(items));
-        MotionCheck(report, "SearchPendingGroupsDoNotReplaceReadyResults", search.ViewModel.Groups.Any(g => g.Cards.IsLoadingFirst && g.IsVisible) &&
-            search.ViewModel.Groups.Any(g => g.IsVisible && g.Cards.Items.Count == items.Length));
+        await CompareAsync("Search", search, () => searchRead.Complete(items));
 
         async Task CompareAsync(string name, FrameworkElement page, Action deliver)
         {
@@ -53,9 +51,8 @@ internal static partial class UiLabSmoke
             try
             {
                 CardSkeletonGrid? skeleton = null;
-                var groups = page.FindName("GroupRepeater") as ItemsRepeater;
-                await MotionUntilAsync(() => (groups is null ? page : groups.TryGetElement(0)) is FrameworkElement root &&
-                    (skeleton = MotionDescendants<CardSkeletonGrid>(root).FirstOrDefault(grid =>
+                await MotionUntilAsync(() =>
+                    (skeleton = MotionDescendants<CardSkeletonGrid>(page).FirstOrDefault(grid =>
                         grid.TryGetElement(0) is FrameworkElement { ActualWidth: > 0 })) is not null, token);
                 var source = skeleton!;
                 var results = VisualTreeHelper.GetParent(source).As<Panel>().Children.OfType<ItemsRepeater>().Single(r => r != source);

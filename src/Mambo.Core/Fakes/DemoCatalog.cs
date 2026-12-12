@@ -22,7 +22,7 @@ public sealed class DemoCatalog
     ];
     public ImmutableArray<MediaItem> AllItems { get { lock (gate) return itemsByIndex; } }
 
-    public DemoCatalog()
+    public DemoCatalog(bool largeHome = false)
     {
         var items = ImmutableArray.CreateBuilder<MediaItem>();
         for (var index = 1; index <= 5000; index++)
@@ -82,6 +82,23 @@ public sealed class DemoCatalog
             {
                 RunTimeTicks = TimeSpan.FromMinutes(5 + index % 15).Ticks,
             });
+        }
+        // 滚动专项用互不重复的海报；不改变原有 5,000 项电影库和普通演示首页。
+        if (largeHome)
+        {
+            var libraries = Libraries.ToBuilder();
+            for (var row = 1; row <= 21; row++)
+            {
+                var libraryId = "demo-rail-" + row.ToString(CultureInfo.InvariantCulture);
+                libraries.Add(new(libraryId, $"影库 {row:00}", LibraryKind.Movies));
+                for (var column = 1; column <= 16; column++)
+                {
+                    var number = 5000 + (row - 1) * 16 + column;
+                    items.Add(Create("demo-movie-" + number.ToString(CultureInfo.InvariantCulture),
+                        $"电影 {number}", MediaKind.Movie, libraryId, number));
+                }
+            }
+            Libraries = libraries.ToImmutable();
         }
         itemsByIndex = items.ToImmutable();
         indexById = itemsByIndex.Select((item, index) => (item.Id, index))

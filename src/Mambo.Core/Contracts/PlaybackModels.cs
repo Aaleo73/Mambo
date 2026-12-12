@@ -63,6 +63,44 @@ public sealed record TrackInfo(string Id, TrackKind Kind, string Label)
 }
 
 public sealed record BufferedRange(long StartTicks, long EndTicks);
+ 
+public sealed record PlaybackChapter(long StartTicks, string Name, ImageRef? Image);
+public sealed record PlaybackThumbnail(long StartTicks, ImageRef Image);
+
+/// <summary>当前条目的时间轴。两组时间点均严格递增；相同位置保留第一项。</summary>
+public sealed record PlaybackTimeline
+{
+    public static PlaybackTimeline Empty { get; } = new([], []);
+    public ImmutableArray<PlaybackChapter> Chapters { get; private init; }
+    public ImmutableArray<PlaybackThumbnail> Thumbnails { get; private init; }
+
+    public PlaybackTimeline(ImmutableArray<PlaybackChapter> chapters, ImmutableArray<PlaybackThumbnail> thumbnails)
+    {
+        Chapters = Ordered(chapters, static chapter => chapter.StartTicks);
+        Thumbnails = Ordered(thumbnails, static thumbnail => thumbnail.StartTicks);
+    }
+
+    // 两份元数据可独立到达。只合并已整理的数组，不在播放状态机上再次排序。
+    internal PlaybackTimeline Merge(PlaybackTimeline part) => this == Empty ? part : this with
+    {
+        Chapters = part.Chapters.IsEmpty ? Chapters : part.Chapters,
+        Thumbnails = part.Thumbnails.IsEmpty ? Thumbnails : part.Thumbnails,
+    };
+
+    private static ImmutableArray<T> Ordered<T>(ImmutableArray<T> values, Func<T, long> position)
+    {
+        if (values.IsDefaultOrEmpty) return [];
+        long previous = -1;
+        foreach (var value in values)
+        {
+            var ticks = position(value);
+            if (ticks <= previous)
+                return values.Where(item => position(item) >= 0).DistinctBy(position).OrderBy(position).ToImmutableArray();
+            previous = ticks;
+        }
+        return values;
+    }
+}
 
 /// <summary>不可变的界面状态；音轨与字幕菜单各最多包含 32 项。</summary>
 public sealed record SessionSnapshot
@@ -98,6 +136,7 @@ public sealed record SessionSnapshot
     public bool CanAdjustSubtitleDelay { get; init; }
     public bool CanImportSubtitles { get; init; }
     public ImmutableArray<BufferedRange> BufferedRanges { get; init; } = [];
+    public PlaybackTimeline Timeline { get; init; } = PlaybackTimeline.Empty;
     public AppError? Error { get; init; }
     public DateTimeOffset CapturedAtUtc { get; init; }
     /// <summary>Demo 会话纯色画面的 ARGB 值，不是原生对象句柄。</summary>

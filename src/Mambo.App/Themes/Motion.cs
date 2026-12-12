@@ -16,7 +16,6 @@ public static class Motion
     private static readonly Dictionary<string, (Vector2, Vector2)> Splines = [];
 
     public static bool AnimationsEnabled => Settings.AnimationsEnabled;
-    internal static long ActivityVersion { get; private set; }
 
     public static TimeSpan Press => Duration("MotionPressDuration");
     public static TimeSpan Exit => Duration("MotionExitDuration");
@@ -51,7 +50,6 @@ public static class Motion
     internal static void SetActive(DependencyObject root, bool active)
     {
         if ((bool)root.GetValue(InactiveProperty) == !active) return;
-        ActivityVersion++;
         root.SetValue(InactiveProperty, !active);
         if (!active)
         {

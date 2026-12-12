@@ -23,7 +23,7 @@ public static class UiServices
         services.AddSingleton(p => new BrowseTransitionCoordinator(p.GetRequiredService<Navigator>(), p.GetRequiredService<WindowContext>()));
         services.AddSingleton(p => new ShellViewModel(p.GetRequiredService<ISessionService>(), p.GetRequiredService<ILibraryService>(),
             p.GetRequiredService<Navigator>()));
-        services.AddSingleton(p => new ImageLoader(p.GetRequiredService<IImageService>()));
+        services.AddSingleton(p => ImageLoader.Current = new ImageLoader(p.GetRequiredService<IImageService>()));
         services.AddSingleton(p => new PlaybackLauncher(p.GetRequiredService<IPlaybackService>(), p.GetRequiredService<DialogService>(),
             p.GetRequiredService<ToastService>()));
         services.AddSingleton(p => new CardActions(p.GetRequiredService<Navigator>(), p.GetRequiredService<ILibraryService>(),

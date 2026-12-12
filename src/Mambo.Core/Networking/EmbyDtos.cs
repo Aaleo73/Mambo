@@ -4,6 +4,10 @@ using System.Text.Json.Serialization;
 namespace Mambo.Core.Networking;
 
 public sealed record EmbyItems { public EmbyItem[]? Items { get; init; } public int? TotalRecordCount { get; init; } }
+public sealed record EmbyItemChapters { public EmbyChapter?[]? Chapters { get; init; } }
+public sealed record EmbyChapter(long? StartPositionTicks, string? Name, string? ImageTag);
+public sealed record EmbyThumbnailSet { public EmbyThumbnail?[]? Thumbnails { get; init; } }
+public sealed record EmbyThumbnail(long? PositionTicks, string? ImageTag);
 public sealed record EmbyItem
 {
     public string? Id { get; init; } public string? Name { get; init; } public string? Type { get; init; }
@@ -26,6 +30,7 @@ public sealed record EmbyMediaSource
     public bool? SupportsDirectPlay { get; init; } public bool? SupportsDirectStream { get; init; } public string? DirectStreamUrl { get; init; } public string? TranscodingUrl { get; init; }
     public long? Bitrate { get; init; }
     public string? LiveStreamId { get; init; } public long? RunTimeTicks { get; init; }
+    public EmbyChapter?[]? Chapters { get; init; }
     public Dictionary<string, string>? RequiredHttpHeaders { get; init; } public EmbyStreamInfo[]? MediaStreams { get; init; }
     public override string ToString() => "EmbyMediaSource { <redacted> }";
 }
@@ -101,4 +106,5 @@ public sealed class NameOrStringConverter : JsonConverter<NameOrString>
 [JsonSerializable(typeof(EmbyFilters))] [JsonSerializable(typeof(EmbyAuthentication))] [JsonSerializable(typeof(AuthenticationRequest))]
 [JsonSerializable(typeof(EmbyPlaybackInfo))] [JsonSerializable(typeof(PlaybackInfoRequest))] [JsonSerializable(typeof(PlaybackReport))]
 [JsonSerializable(typeof(EmbyUserData))]
+[JsonSerializable(typeof(EmbyItemChapters))] [JsonSerializable(typeof(EmbyThumbnailSet))]
 public sealed partial class EmbyJsonContext : JsonSerializerContext;

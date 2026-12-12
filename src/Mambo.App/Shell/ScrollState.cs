@@ -8,7 +8,12 @@ namespace Mambo.App.Shell;
 /// <summary>等内容布局出足够高度后恢复滚动位置，内容不够时停在能到达的最远处。</summary>
 public static class ScrollState
 {
-    public static IDisposable Restore(ScrollViewer scroller, double offset)
+    private static readonly ScrollingScrollOptions Instant = new(ScrollingAnimationMode.Disabled, ScrollingSnapPointsMode.Ignore);
+
+    internal static bool JumpTo(this ScrollView scroller, double offset) =>
+        scroller.ScrollTo(0, offset, Instant) >= 0;
+
+    public static IDisposable Restore(ScrollView scroller, double offset)
     {
         ArgumentNullException.ThrowIfNull(scroller);
         return new Restoration(scroller, Math.Max(0, offset));
@@ -16,7 +21,7 @@ public static class ScrollState
 
     private sealed class Restoration : IDisposable
     {
-        private readonly ScrollViewer scroller;
+        private readonly ScrollView scroller;
         private readonly double offset;
         private readonly DispatcherQueueTimer deadline;
         private bool queued;
@@ -24,7 +29,7 @@ public static class ScrollState
         private double? requestedOffset;
         private bool disposed;
 
-        public Restoration(ScrollViewer scroller, double offset)
+        public Restoration(ScrollView scroller, double offset)
         {
             this.scroller = scroller;
             this.offset = offset;
@@ -35,7 +40,7 @@ public static class ScrollState
             deadline.Tick += OnDeadline;
             scroller.LayoutUpdated += OnLayout;
             scroller.Loaded += OnLoaded;
-            scroller.ViewChanged += OnViewChanged;
+            scroller.ScrollCompleted += OnScrollCompleted;
             scroller.Unloaded += OnUnloaded;
             scroller.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(OnUserScroll), true);
             deadline.Start();
@@ -45,15 +50,15 @@ public static class ScrollState
         private void OnLayout(object? sender, object e)
         {
             // LayoutUpdated 仍在当前布局遍历内；滚动会使虚拟化网格重新布局。
-            // 这里只排队，避免在一轮布局中反复 ChangeView 形成反馈环。
+            // 这里只排队，避免在一轮布局中反复 ScrollTo 形成反馈环。
             QueueApply();
         }
 
         private void OnLoaded(object sender, RoutedEventArgs args) => QueueApply();
 
-        private void OnViewChanged(object? sender, ScrollViewerViewChangedEventArgs args)
+        private void OnScrollCompleted(ScrollView sender, ScrollingScrollCompletedEventArgs args)
         {
-            if (!args.IsIntermediate) requestedOffset = null;
+            requestedOffset = null;
             QueueApply();
         }
 
@@ -70,10 +75,10 @@ public static class ScrollState
             if (disposed) return;
             if (!scroller.IsLoaded) { if (deadlineReached) Dispose(); return; }
             var target = Math.Min(offset, scroller.ScrollableHeight);
-            // 相同的已接受请求在 ViewChanged 确认前不重复；到达位置后也不发空请求。
+            // 相同的已接受请求在 ScrollCompleted 确认前不重复；到达位置后也不发空请求。
             if (Math.Abs(scroller.VerticalOffset - target) > 0.5 &&
                 (!requestedOffset.HasValue || Math.Abs(requestedOffset.Value - target) > 0.5) &&
-                scroller.ChangeView(null, target, null, true)) requestedOffset = target;
+                scroller.JumpTo(target)) requestedOffset = target;
             if (deadlineReached || (scroller.ScrollableHeight + 0.5 >= offset && Math.Abs(scroller.VerticalOffset - offset) <= 0.5)) Dispose();
         }
 
@@ -94,7 +99,7 @@ public static class ScrollState
             deadline.Tick -= OnDeadline;
             scroller.LayoutUpdated -= OnLayout;
             scroller.Loaded -= OnLoaded;
-            scroller.ViewChanged -= OnViewChanged;
+            scroller.ScrollCompleted -= OnScrollCompleted;
             scroller.Unloaded -= OnUnloaded;
             scroller.RemoveHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(OnUserScroll));
         }

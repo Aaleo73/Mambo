@@ -30,7 +30,7 @@ public sealed partial class HomeViewModel : ObservableObject, IDisposable
         {
             libraries = library.ObserveLibraries(scope.Token);
             hero = library.ObserveHero(scope.Token);
-            continueRail = new RailViewModel("最近播放", library.ObserveContinueWatching(scope.Token), CardContext.ContinueWatching, landscape: true,
+            continueRail = new RailViewModel("最近播放", () => library.ObserveContinueWatching(scope.Token), CardContext.ContinueWatching, landscape: true,
                 "查看全部", () => navigator.Navigate(Route.Recent));
             Rails.Add(continueRail);
             libraries.Updated += OnLibrariesUpdated;
@@ -115,12 +115,12 @@ public sealed partial class HomeViewModel : ObservableObject, IDisposable
             if (!latest.TryGetValue(item.Id, out var rail))
             {
                 var id = item.Id;
-                rail = new RailViewModel(item.Name, library.ObserveLatest(id, scope.Token), CardContext.Latest, landscape: false,
+                rail = new RailViewModel(item.Name, () => library.ObserveLatest(id, scope.Token), CardContext.Latest, landscape: false,
                     "查看全部", () => navigator.Navigate(Route.Library(id)));
                 latest[id] = rail;
                 Rails.Insert(Math.Min(position, Rails.Count), rail);
             }
-            else if (Rails.IndexOf(rail) != position)
+            else if (position < Rails.Count && !ReferenceEquals(Rails[position], rail))
             {
                 Rails.Move(Rails.IndexOf(rail), Math.Min(position, Rails.Count - 1));
             }

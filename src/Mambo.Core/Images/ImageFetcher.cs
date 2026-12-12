@@ -56,7 +56,7 @@ public sealed class ImageFetcher : IImageService, IDisposable, IAsyncDisposable
         ArgumentNullException.ThrowIfNull(image);
         if (string.IsNullOrWhiteSpace(image.ItemId) || image.ItemId is "." or ".." || image.ItemId.Any(char.IsControl) || image.Index < 0 ||
             Encoding.UTF8.GetByteCount(image.ItemId) > 256 ||
-            !Enum.IsDefined(image.Kind) || !Enum.IsDefined(priority))
+            !image.HasValidFrameSelector || !Enum.IsDefined(image.Kind) || !Enum.IsDefined(priority))
             throw new AppException(new(AppErrorKind.Contract, ErrorCodes.InvalidArgument, "图片请求参数无效。", false));
         var width = RoundPixelWidth(pixelWidth);
         cancellationToken.ThrowIfCancellationRequested();
@@ -64,7 +64,8 @@ public sealed class ImageFetcher : IImageService, IDisposable, IAsyncDisposable
         CancellationToken accountToken;
         try { accountToken = account.Token; }
         catch (ObjectDisposedException) { throw new AppException(new(AppErrorKind.Cancelled, ErrorCodes.SessionChanged, "账号已切换，请重新加载图片。", false)); }
-        var key = new ImageRequestKey(account.Address.Uri.AbsoluteUri, image.ItemId, image.Kind, image.Tag, width, Index: image.Index);
+        var key = new ImageRequestKey(account.Address.Uri.AbsoluteUri, image.ItemId, image.Kind, image.Tag, width, Index: image.Index)
+            { PositionTicks = image.PositionTicks, MediaSourceId = image.MediaSourceId };
         using var scope = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, accountToken, shutdown.Token);
         var generation = cache.Generation;
         var cached = await cache.TryGetAsync(key, scope.Token).ConfigureAwait(false);
@@ -163,10 +164,17 @@ public sealed class ImageFetcher : IImageService, IDisposable, IAsyncDisposable
     {
         var kind = key.Type.ToString();
         var path = "Items/" + EmbyApi.Escape(key.ItemId) + "/Images/" + kind;
+        if (key.Type == ImageKind.Chapter) path += "/" + key.Index.ToString(CultureInfo.InvariantCulture);
         path += "?";
+        if (key.Type == ImageKind.Thumbnail)
+        {
+            path += string.Create(CultureInfo.InvariantCulture, $"PositionTicks={key.PositionTicks}&");
+            if (key.MediaSourceId is not null) path += "MediaSourceId=" + EmbyApi.Escape(key.MediaSourceId) + "&";
+        }
         if (key.Tag is not null) path += "Tag=" + EmbyApi.Escape(key.Tag) + "&";
-        path += string.Create(CultureInfo.InvariantCulture,
-            $"MaxWidth={key.MaxWidth}&MaxHeight={key.MaxHeight}&Index={key.Index}&Quality={key.Quality}");
+        path += key.Type is ImageKind.Thumbnail or ImageKind.Chapter
+            ? string.Create(CultureInfo.InvariantCulture, $"MaxWidth={key.MaxWidth}&MaxHeight={key.MaxHeight}&Quality={key.Quality}")
+            : string.Create(CultureInfo.InvariantCulture, $"MaxWidth={key.MaxWidth}&MaxHeight={key.MaxHeight}&Index={key.Index}&Quality={key.Quality}");
         var initial = account.Address.Endpoint(path);
         var uri = initial;
         for (var hop = 0; ; hop++)
@@ -192,7 +200,9 @@ public sealed class ImageFetcher : IImageService, IDisposable, IAsyncDisposable
                 throw new AppException(new(AppErrorKind.Server, ErrorCodes.ImageNotFound, "这张图片暂时不可用。", false, "加载图片", 404));
             if (!response.IsSuccessStatusCode)
             {
-                if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                // 预览权限独立于播放权限；该资源被拒绝不能注销正在播放的账号。
+                if (key.Type is not (ImageKind.Thumbnail or ImageKind.Chapter) &&
+                    response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
                     AuthenticationExpired?.Invoke(account);
                 throw new AppException(ErrorText.Http((int)response.StatusCode, "加载图片"));
             }

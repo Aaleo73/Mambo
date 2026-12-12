@@ -24,10 +24,22 @@ public enum ImageKind
     Backdrop,
     Thumb,
     Logo,
+    Chapter,
+    Thumbnail,
 }
 
 /// <summary>当前账号作用域内的图片标识，不包含服务器 URL 或令牌。</summary>
-public sealed record ImageRef(string ItemId, ImageKind Kind, string? Tag = null, int Index = 0);
+public sealed record ImageRef(string ItemId, ImageKind Kind, string? Tag = null, int Index = 0)
+{
+    public long? PositionTicks { get; init; }
+    public string? MediaSourceId { get; init; }
+
+    internal bool HasValidFrameSelector => Kind == ImageKind.Thumbnail
+        ? PositionTicks is >= 0 && Index == 0 && (MediaSourceId is null ||
+            !string.IsNullOrWhiteSpace(MediaSourceId) && !MediaSourceId.Any(char.IsControl) &&
+            System.Text.Encoding.UTF8.GetByteCount(MediaSourceId) <= 256)
+        : PositionTicks is null && MediaSourceId is null;
+}
 
 public sealed record MediaLibrary(string Id, string Name, LibraryKind Kind);
 

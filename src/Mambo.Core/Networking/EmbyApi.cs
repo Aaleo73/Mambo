@@ -29,6 +29,12 @@ public sealed class EmbyApi : IDisposable
     public Task<EmbyItems> ItemsAsync(AccountSession account, string path, CancellationToken token) => SendJsonAsync(account.Address, account, path, HttpMethod.Get, null, EmbyJsonContext.Default.EmbyItems, "加载媒体资料", token);
     public Task<EmbyItem> DetailAsync(AccountSession account, string id, CancellationToken token) => SendJsonAsync(account.Address, account,
         "Users/" + Escape(account.Secret.UserId) + "/Items/" + Escape(id) + "?Fields=" + Escape(DetailFields), HttpMethod.Get, null, EmbyJsonContext.Default.EmbyItem, "加载详情", token);
+    internal Task<EmbyItemChapters> ChaptersAsync(AccountSession account, string id, CancellationToken token) => SendJsonAsync(account.Address, account,
+        "Users/" + Escape(account.Secret.UserId) + "/Items/" + Escape(id) + "?Fields=Chapters", HttpMethod.Get, null,
+        EmbyJsonContext.Default.EmbyItemChapters, "加载章节", token, optionalResource: true);
+    internal Task<EmbyThumbnailSet> ThumbnailSetAsync(AccountSession account, string id, string? sourceId, CancellationToken token) => SendJsonAsync(account.Address, account,
+        "Items/" + Escape(id) + "/ThumbnailSet?Width=320" + (sourceId is null ? "" : "&MediaSourceId=" + Escape(sourceId)), HttpMethod.Get, null,
+        EmbyJsonContext.Default.EmbyThumbnailSet, "加载预览时间点", token, optionalResource: true);
     public Task<EmbyItem[]> LatestAsync(AccountSession account, string libraryId, CancellationToken token) => SendJsonAsync(account.Address, account,
         "Users/" + Escape(account.Secret.UserId) + "/Items/Latest?ParentId=" + Escape(libraryId) + "&Limit=16&Fields=" + Escape(LatestFields), HttpMethod.Get, null, EmbyJsonContext.Default.EmbyItemArray, "加载最新内容", token);
     public Task<EmbyFilters> FiltersAsync(AccountSession account, string libraryId, CancellationToken token) => SendJsonAsync(account.Address, account,
@@ -68,7 +74,7 @@ public sealed class EmbyApi : IDisposable
             if (!cleared || original is OperationCanceledException) throw;
         }
     }
-    private async Task<T> SendJsonAsync<T>(ServerAddress address, AccountSession? account, string path, HttpMethod method, byte[]? body, JsonTypeInfo<T> type, string stage, CancellationToken token, TimeSpan? timeout = null)
+    private async Task<T> SendJsonAsync<T>(ServerAddress address, AccountSession? account, string path, HttpMethod method, byte[]? body, JsonTypeInfo<T> type, string stage, CancellationToken token, TimeSpan? timeout = null, bool optionalResource = false)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token);
         linked.CancelAfter(timeout ?? TimeSpan.FromSeconds(30));
@@ -76,7 +82,8 @@ public sealed class EmbyApi : IDisposable
         {
             using var request = Create(address, account, path, method, body);
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token).ConfigureAwait(false);
-            Check(response, account, stage);
+            // 可选资源可单独受限，不能据此注销正在播放的账号。
+            Check(response, optionalResource ? null : account, stage);
             await using var stream = await response.Content.ReadAsStreamAsync(linked.Token).ConfigureAwait(false);
             var bytes = await ReadBoundedAsync(stream, 16 * 1024 * 1024, linked.Token).ConfigureAwait(false);
             return JsonSerializer.Deserialize(bytes, type) ?? throw new AppException(ErrorText.InvalidResponse(stage));

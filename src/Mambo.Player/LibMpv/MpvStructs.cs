@@ -51,7 +51,10 @@ public abstract record MpvMessage
 {
     public sealed record StartFile(long EntryId) : MpvMessage;
     public sealed record EndFile(long EntryId, int Reason, int Error) : MpvMessage;
-    public sealed record FileLoaded : MpvMessage;
+    public sealed record FileLoaded : MpvMessage
+    {
+        internal MpvValue? ChapterList { get; init; }
+    }
     public sealed record PlaybackRestart : MpvMessage;
     public sealed record VideoReconfig : MpvMessage;
     public sealed record PropertyChanged(string Name, MpvValue? Value) : MpvMessage;

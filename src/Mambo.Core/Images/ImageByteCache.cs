@@ -10,8 +10,12 @@ namespace Mambo.Core.Images;
 public sealed record ImageRequestKey(string Server, string ItemId, ImageKind Type, string? Tag,
     int MaxWidth, int MaxHeight = 0, int Index = 0, int Quality = 90)
 {
-    public string Hash => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-        string.Create(CultureInfo.InvariantCulture, $"{Server}|{ItemId}|{Type}|{Tag}|{MaxWidth}|{MaxHeight}|{Index}|{Quality}")))).ToLowerInvariant();
+    public long? PositionTicks { get; init; }
+    public string? MediaSourceId { get; init; }
+
+    public string Hash => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Type == ImageKind.Thumbnail
+        ? string.Create(CultureInfo.InvariantCulture, $"frame:{Server.Length}:{Server}:{ItemId.Length}:{ItemId}:{Tag?.Length}:{Tag}:{MaxWidth}:{MaxHeight}:{Quality}:{PositionTicks}:{MediaSourceId?.Length}:{MediaSourceId}")
+        : string.Create(CultureInfo.InvariantCulture, $"{Server}|{ItemId}|{Type}|{Tag}|{MaxWidth}|{MaxHeight}|{Index}|{Quality}")))).ToLowerInvariant();
     public override string ToString() => $"ImageRequestKey {{ {Hash} }}";
 }
 
@@ -87,6 +91,10 @@ public sealed class ImageByteCache : IDisposable, IAsyncDisposable
         await ioSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            // 空闲的信号量会同步完成；File.Exists、Open 和 Length 仍可能阻塞滚动布局。
+            if (SynchronizationContext.Current is not null)
+                await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+            cancellationToken.ThrowIfCancellationRequested();
             var path = PathFor(hash);
             if (!File.Exists(path)) return null;
             byte[] data;
@@ -104,7 +112,7 @@ public sealed class ImageByteCache : IDisposable, IAsyncDisposable
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
                 return null;
             }
-            var bytes = data.AsSpan(HeaderSize).ToArray();
+            var bytes = data.AsMemory(HeaderSize);
             var now = clock.GetUtcNow().UtcDateTime;
             var lastWrite = File.GetLastWriteTimeUtc(path);
             if (now - lastWrite >= AccessTimeTouchInterval || lastWrite - now >= AccessTimeTouchInterval)
@@ -313,7 +321,7 @@ public sealed class ImageByteCache : IDisposable, IAsyncDisposable
     }
 
     // Called with gate held.
-    private void Remember(string hash, byte[] bytes)
+    private void Remember(string hash, ReadOnlyMemory<byte> bytes)
     {
         if (bytes.Length > limits.MemoryBytes) return;
         if (memory.Remove(hash, out var previous)) { lru.Remove(previous); memoryBytes -= previous.Value.Bytes.Length; }
@@ -383,6 +391,6 @@ public sealed class ImageByteCache : IDisposable, IAsyncDisposable
         lock (gate) cleanup = cleanupTask!;
         await cleanup.ConfigureAwait(false);
     }
-    private sealed record MemoryEntry(string Hash, byte[] Bytes);
+    private sealed record MemoryEntry(string Hash, ReadOnlyMemory<byte> Bytes);
     private sealed record PendingWrite(string Hash, byte[] Bytes, int Generation, CancellationToken AccountToken);
 }

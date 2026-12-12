@@ -29,6 +29,7 @@ public sealed partial class EpisodeCard : UserControl, IMotionParticipant
     public EpisodeCard()
     {
         InitializeComponent();
+        CardArtClip.Attach(Art, Stroke.CornerRadius);
         motion = new CardMotion(Layout);
         SetRevealed(false);
         SetPlayButtonVisual(visible: false, animate: false);

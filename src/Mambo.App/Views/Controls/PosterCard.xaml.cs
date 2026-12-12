@@ -16,9 +16,10 @@ public sealed partial class PosterCard : CardBase
     public PosterCard()
     {
         InitializeComponent();
+        CardArtClip.Attach(Art, Stroke.CornerRadius);
         TrackMotion(Visual);
         // 标题与副标题在海报下方，滚动时保持立即可读；只等海报落位再展示叠在图上的角标与进度条。
-        TrackReveal(Picture, RatingTab, Progress);
+        TrackReveal(Picture, Overlays);
         Root.AddHandler(PointerPressedEvent, new PointerEventHandler(OnPressed), true);
         Root.AddHandler(PointerReleasedEvent, new PointerEventHandler(OnReleased), true);
         Root.AddHandler(PointerCaptureLostEvent, new PointerEventHandler(OnReleased), true);

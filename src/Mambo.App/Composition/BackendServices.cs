@@ -57,7 +57,11 @@ public static class BackendServices
             return services;
         }
         services.AddSingleton(p => new FakeOperation(p.GetRequiredService<FakeOptions>(), p.GetRequiredService<TimeProvider>()));
+#if MAMBO_DIAGNOSTICS
+        services.AddSingleton(_ => new DemoCatalog(largeHome: Program.Arguments.Contains("--home-scroll-only", StringComparer.Ordinal)));
+#else
         services.AddSingleton(_ => new DemoCatalog());
+#endif
         services.AddSingleton<ISessionService>(p => new FakeSessionService(p.GetRequiredService<FakeOperation>(),
             p.GetRequiredService<IUiScheduler>(), p.GetRequiredService<IMessenger>(), p.GetRequiredService<IPlaybackService>()));
         services.AddSingleton<ILibraryService>(p => new FakeLibraryService(p.GetRequiredService<DemoCatalog>(),

@@ -93,14 +93,15 @@
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
             <Border x:Name="SidebarSlot"/>
-            <Border x:Name="Well" Grid.Column="1" Margin="{StaticResource ContentMargin}"
-                    BorderBrush="{ThemeResource ContentStrokeBrush}" BorderThickness="{StaticResource ContentBorderThickness}"
-                    CornerRadius="{StaticResource ContentCornerRadius}">
-                <Grid x:Name="WellContent">
+            <Grid Grid.Column="1" Margin="{StaticResource ContentMargin}">
+                <!-- 描边不再包裹整个滚动视口，内容只由 WellContent 的合成器圆角裁一次。 -->
+                <Border BorderBrush="{ThemeResource ContentStrokeBrush}" BorderThickness="{StaticResource ContentBorderThickness}"
+                        CornerRadius="{StaticResource ContentCornerRadius}" IsHitTestVisible="False"/>
+                <Grid x:Name="WellContent" Margin="{StaticResource ContentBorderThickness}">
                     <shell:HeroBackdropPresenter x:Name="HeroBackdrop" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
                     <shell:PageHost x:Name="Pages"/>
                 </Grid>
-            </Border>
+            </Grid>
             <Border x:Name="BrowseShade" Grid.ColumnSpan="2" Background="Black" Opacity="0"
                     IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
         </Grid>

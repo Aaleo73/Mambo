@@ -15,7 +15,7 @@
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
         <controls:PageHeader Margin="24,0" Title="最近播放" Count="{x:Bind ViewModel.CountText, Mode=OneWay}"/>
-        <ScrollViewer x:Name="Scroller" Grid.Row="1" Margin="0,4,0,0" VerticalScrollBarVisibility="Auto" ViewChanged="OnScrollViewChanged">
+        <ScrollView x:Name="Scroller" Grid.Row="1" Margin="0,4,0,0" ContentOrientation="Vertical" VerticalScrollBarVisibility="Auto" ViewChanged="OnScrollViewChanged">
             <StackPanel Padding="24,8,24,0">
                 <!-- 列数随宽度变化，卡片拉伸填满整行，图片保持 16:9 -->
                 <ItemsRepeater x:Name="Grid" ItemsSource="{x:Bind ViewModel.Cards.Items}"
@@ -39,6 +39,6 @@
                     </controls:StateView.Actions>
                 </controls:StateView>
             </StackPanel>
-        </ScrollViewer>
+        </ScrollView>
     </Grid>
 </UserControl>

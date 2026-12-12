@@ -255,12 +255,15 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
         _ = LoadBackdropAsync();
     }
 
-    private void OnScrollViewChanged(object? sender, ScrollViewerViewChangedEventArgs e) => UpdateBackdropGeometry();
+    private void OnScrollViewChanged(ScrollView sender, object args)
+    {
+        if (scrollProperties is null) UpdateBackdropGeometry();
+    }
 
     private void UpdateBackdropGeometry()
     {
         if (!active || !IsLoaded || owner is not { } current) return;
-        scrollProperties ??= ElementCompositionPreview.GetScrollViewerManipulationPropertySet(Scroller);
+        if (Scroller.ScrollPresenter is not null) scrollProperties ??= Scroller.ExpressionAnimationSources;
         var heroHeight = Hero.ActualHeight > 0 ? Hero.ActualHeight : Hero.MinHeight;
         transitions.UpdateBackdropGeometry(current, Scroller.VerticalOffset, ActualWidth, heroHeight + HeroArt.FadeExtent, scrollProperties);
     }

@@ -30,7 +30,7 @@ public sealed partial class SearchPage : UserControl, INavigablePage, IDisposabl
         if (created)
         {
             restoration = new CancellationTokenSource();
-            _ = RestoreAsync(entry.ViewState as SearchViewState, entry.VerticalOffset, restoration);
+            _ = RestoreAsync(entry.ViewState is int pages ? pages : 0, entry.VerticalOffset, restoration);
         }
     }
 
@@ -40,10 +40,14 @@ public sealed partial class SearchPage : UserControl, INavigablePage, IDisposabl
         CancelRestore();
         wheelScroller.Stop();
         entry.VerticalOffset = Scroller.VerticalOffset;
-        entry.ViewState = new SearchViewState(ViewModel.Groups.ToDictionary(group => group.LibraryId, group => group.Cards.Items.Count, StringComparer.Ordinal));
+        entry.ViewState = ViewModel.AdditionalPages;
     }
 
-    public void Refresh() { CancelRestore(); _ = ViewModel.RefreshAsync(); }
+    public void Refresh()
+    {
+        CancelRestore();
+        _ = ViewModel.RefreshAsync();
+    }
     public void Dispose()
     {
         CancelRestore();
@@ -52,29 +56,22 @@ public sealed partial class SearchPage : UserControl, INavigablePage, IDisposabl
         ViewModel.Dispose();
     }
 
-    private async Task RestoreAsync(SearchViewState? state, double offset, CancellationTokenSource operation)
+    private async Task RestoreAsync(int pages, double offset, CancellationTokenSource operation)
     {
         var token = operation.Token;
         try
         {
-            await WaitForStateAsync(ViewModel, () => !ViewModel.IsLoading, token);
-            if (state is not null)
-                foreach (var group in ViewModel.Groups.ToArray())
-                {
-                    if (!state.LoadedCounts.TryGetValue(group.LibraryId, out var count)) continue;
-                    while (group.Cards.Items.Count < count && group.Cards.HasMore && !group.Cards.HasError && !group.Cards.HasMoreError)
-                    {
-                        token.ThrowIfCancellationRequested();
-                        var before = group.Cards.Items.Count;
-                        await group.Cards.LoadMoreAsync().WaitAsync(token);
-                        if (!ViewModel.Groups.Contains(group)) break;
-                        await WaitForStateAsync(group.Cards, () => !group.Cards.IsLoadingMore, token);
-                        await Task.Yield();
-                        if (group.Cards.Items.Count <= before) break;
-                    }
-                }
+            var cards = ViewModel.Cards;
+            await WaitForStateAsync(cards, () => !cards.IsLoadingFirst, token);
+            for (var index = 0; index < pages && cards.HasMore && !cards.HasError && !cards.HasMoreError; index++)
+            {
+                token.ThrowIfCancellationRequested();
+                await ViewModel.LoadMoreAsync().WaitAsync(token);
+                await GridLoader.NextRenderAsync(token);
+            }
             token.ThrowIfCancellationRequested();
             await Task.Yield();
+            token.ThrowIfCancellationRequested();
             scrollRestore = ScrollState.Restore(Scroller, offset);
         }
         catch (OperationCanceledException) { }
@@ -105,17 +102,6 @@ public sealed partial class SearchPage : UserControl, INavigablePage, IDisposabl
         ScrollHoverGuard.NotifyWheelScroll();
         CancelRestore();
     }
-    private sealed record SearchViewState(Dictionary<string, int> LoadedCounts);
-
-    private void OnRetryClick(object sender, RoutedEventArgs e) => _ = ViewModel.RefreshAsync();
-
-    private void OnGroupRetryClick(object sender, RoutedEventArgs e)
-    {
-        if ((sender as FrameworkElement)?.Tag is SearchGroupViewModel group) _ = group.Cards.RefreshAsync();
-    }
-
-    private void OnLoadMoreClick(object sender, RoutedEventArgs e)
-    {
-        if ((sender as FrameworkElement)?.Tag is SearchGroupViewModel group) _ = group.Cards.LoadMoreAsync();
-    }
+    private void OnRetryClick(object sender, RoutedEventArgs e) => _ = ViewModel.RetryAsync();
+    private void OnLoadMoreClick(object sender, RoutedEventArgs e) => _ = ViewModel.LoadMoreAsync();
 }

@@ -7,7 +7,7 @@ using Mambo.Core.Contracts;
 namespace Mambo.Core.Fakes;
 
 /// <summary>Deterministic managed playback state, including transitions for UI debugging.</summary>
-public sealed class FakePlaybackSession : IPlaybackSession, IDisposable, IAsyncDisposable
+public sealed class FakePlaybackSession : IPlaybackSession, ILocalPlaybackImages, IDisposable, IAsyncDisposable
 {
     private readonly FakeOperation operation;
     private readonly FakeOptions options;
@@ -36,7 +36,7 @@ public sealed class FakePlaybackSession : IPlaybackSession, IDisposable, IAsyncD
 
     internal FakePlaybackSession(ImmutableArray<PlaybackEntry> entries, int entryIndex, long startTicks,
         FakeOperation operation, FakeOptions options, TimeProvider clock, IUiScheduler scheduler,
-        IMessenger messenger, Action<FakePlaybackSession, PlaybackEndReason> onClosed, Action<PlaybackEntry, AppError> onSkipped,
+        IMessenger messenger, IImageService images, Action<FakePlaybackSession, PlaybackEndReason> onClosed, Action<PlaybackEntry, AppError> onSkipped,
         Func<(ImmutableArray<PlaybackEntry> Entries, int Index, long Start)>? prepare = null, ISettingsService? settings = null)
     {
         if (options.PlaybackTick <= TimeSpan.Zero || options.BufferEvery < TimeSpan.Zero || options.BufferDuration < TimeSpan.Zero)
@@ -46,6 +46,7 @@ public sealed class FakePlaybackSession : IPlaybackSession, IDisposable, IAsyncD
         this.clock = clock;
         this.scheduler = scheduler;
         this.messenger = messenger;
+        Images = images;
         this.settings = settings;
         this.onClosed = onClosed;
         this.onSkipped = onSkipped;
@@ -78,6 +79,7 @@ public sealed class FakePlaybackSession : IPlaybackSession, IDisposable, IAsyncD
     }
 
     public SessionSnapshot Snapshot { get { lock (gate) return snapshot; } }
+    public IImageService Images { get; }
     internal bool IsClosed => Volatile.Read(ref stopped);
     internal string? ItemId => Volatile.Read(ref snapshot).Entry?.ItemId;
     public event EventHandler? SnapshotChanged;
@@ -96,7 +98,7 @@ public sealed class FakePlaybackSession : IPlaybackSession, IDisposable, IAsyncD
                 if (result is { } data) snapshot = snapshot with { Entries = data.Entries, CurrentEntryIndex = data.Index, Entry = data.Entries[data.Index],
                     PositionTicks = data.Start, DurationTicks = data.Entries[data.Index].DurationTicks ?? TimeSpan.FromMinutes(24).Ticks, DemoColorArgb = ColorFor(data.Entries[data.Index].ItemId) };
                 prepared = true;
-                snapshot = snapshot with { Phase = PlayerPhase.Opening };
+                snapshot = snapshot with { Phase = PlayerPhase.Opening, Timeline = DemoTimeline(snapshot.Entry!.ItemId, snapshot.DurationTicks) };
                 Publish();
             }
             await OpenAsync(0).ConfigureAwait(false);
@@ -321,15 +323,29 @@ public sealed class FakePlaybackSession : IPlaybackSession, IDisposable, IAsyncD
         bufferUntil = null;
         lastTimestamp = clock.GetTimestamp();
         openingStartedUtc = clock.GetUtcNow();
+        var duration = Math.Max(1, entry.DurationTicks ?? TimeSpan.FromMinutes(24).Ticks);
         snapshot = snapshot with { Phase = phase, Entry = entry, CurrentEntryIndex = index, PositionTicks = 0,
             EntryGeneration = snapshot.EntryGeneration + 1, SubtitleDelaySeconds = 0,
-            DurationTicks = Math.Max(1, entry.DurationTicks ?? TimeSpan.FromMinutes(24).Ticks), IsPaused = false,
+            DurationTicks = duration, Timeline = DemoTimeline(entry.ItemId, duration), IsPaused = false,
             IsBuffering = false, IsSeeking = false, IsSlowOpening = false, Error = null, BufferedRanges = [],
             CapturedAtUtc = clock.GetUtcNow(), DemoColorArgb = ColorFor(entry.ItemId) };
         Publish();
         _ = OpenAsync(transition);
     }
 
+    private static PlaybackTimeline DemoTimeline(string itemId, long duration)
+    {
+        PlaybackChapter Chapter(long start, string name, int index) => new(start, name,
+            new(itemId, ImageKind.Chapter, "demo-chapter", index));
+        const int frameCount = 12;
+        var thumbnails = ImmutableArray.CreateBuilder<PlaybackThumbnail>(frameCount);
+        for (var index = 0; index < frameCount; index++)
+        {
+            var ticks = duration / frameCount * index;
+            thumbnails.Add(new(ticks, new(itemId, ImageKind.Thumbnail, "demo-frames") { PositionTicks = ticks, MediaSourceId = itemId }));
+        }
+        return new([Chapter(0, "片头", 0), Chapter(duration / 10, "正片", 1), Chapter(duration - duration / 10, "片尾", 2)], thumbnails.MoveToImmutable());
+    }
     public Task StepFrameAsync(FrameStepDirection direction, CancellationToken cancellationToken = default)
     {
         if (direction is not (FrameStepDirection.Forward or FrameStepDirection.Backward))
@@ -458,7 +474,7 @@ public sealed class FakePlaybackSession : IPlaybackSession, IDisposable, IAsyncD
                 var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 closeTask = cleanup = completion.Task;
                 snapshot = snapshot with { Phase = PlayerPhase.Closed, IsBuffering = false, IsSeeking = false,
-                    CapturedAtUtc = clock.GetUtcNow() };
+                    Timeline = PlaybackTimeline.Empty, CapturedAtUtc = clock.GetUtcNow() };
                 var entry = confirmed ? snapshot.Entry : null;
                 if (!scheduler.TryEnqueue(() =>
                 {

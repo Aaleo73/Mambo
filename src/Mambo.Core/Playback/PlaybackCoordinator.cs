@@ -16,6 +16,7 @@ public sealed class PlaybackCoordinator : IPlaybackService, IDisposable, IAsyncD
     private readonly IEntryPreparer preparer;
     private readonly Func<CancellationToken, Task<IPlayerEngine>> factory;
     private readonly EmbyApi api;
+    private readonly PlaybackTimelineReader timelines;
     private readonly StopOutbox outbox;
     private readonly ISettingsService settings;
     private readonly VideoQualityPreferences? videoQualityPreferences;
@@ -34,13 +35,14 @@ public sealed class PlaybackCoordinator : IPlaybackService, IDisposable, IAsyncD
         Func<CancellationToken, Task<IPlayerEngine>> factory, EmbyApi api, StopOutbox outbox,
         ISettingsService settings, IUiScheduler scheduler, IMessenger messenger, TimeProvider clock,
         Action<AppError>? log = null, VideoQualityPreferences? videoQualityPreferences = null,
-        TrackPreferences? trackPreferences = null, LocalSubtitleLibrary? localSubtitles = null)
+        TrackPreferences? trackPreferences = null, LocalSubtitleLibrary? localSubtitles = null, RequestScheduler? requestScheduler = null)
     {
         this.accounts = accounts; this.preparer = preparer; this.factory = factory; this.api = api;
         this.outbox = outbox; this.settings = settings; this.scheduler = scheduler;
         this.videoQualityPreferences = videoQualityPreferences;
         this.trackPreferences = trackPreferences;
         this.localSubtitles = localSubtitles;
+        timelines = new(api, requestScheduler);
         this.messenger = messenger; this.clock = clock; this.log = log;
         var options = new FakeOptions();
         preview = new(new DemoCatalog(), new FakeOperation(options, clock), options, clock, scheduler, messenger, settings);
@@ -92,6 +94,7 @@ public sealed class PlaybackCoordinator : IPlaybackService, IDisposable, IAsyncD
                     Ended, (entry, error) => EntrySkipped?.Invoke(this, new(entry, error)), log,
                     settings.Current.PlaybackMode == PlaybackMode.External ? EngineKind.External : EngineKind.Embedded);
                 session.Settings = settings;
+                session.TimelineReader = timelines;
                 session.VideoQualityPreferences = videoQualityPreferences;
                 session.TrackPreferences = trackPreferences;
                 session.LocalSubtitles = localSubtitles;

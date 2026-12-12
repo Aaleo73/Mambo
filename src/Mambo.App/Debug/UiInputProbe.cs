@@ -12,7 +12,7 @@ namespace Mambo.App.Debug;
 /// </summary>
 internal sealed partial class UiInputProbe : IDisposable
 {
-    private const uint MouseMove = 0x0001, LeftDown = 0x0002, LeftUp = 0x0004;
+    private const uint MouseMove = 0x0001, LeftDown = 0x0002, LeftUp = 0x0004, MouseWheel = 0x0800;
     private const uint VirtualDesktop = 0x4000, Absolute = 0x8000;
     private readonly MainWindow window;
     private readonly nint hwnd;
@@ -138,6 +138,20 @@ internal sealed partial class UiInputProbe : IDisposable
     internal Task MoveAsync(FrameworkElement relativeTo, Point point, CancellationToken token) =>
         PointerAsync(relativeTo, point, 0, token);
 
+    internal unsafe void Wheel(int delta, CancellationToken token)
+    {
+        EnsureReady(token);
+        // 只在本探针刚刚移动到的点滚动；用户移动指针或切换窗口后不再注入。
+        if (!moved || GetCursorPos(out var current) == 0 || current.X != injectedCursor.X ||
+            current.Y != injectedCursor.Y || !LastInputWasOurMove() || IsDown(0x10) || IsDown(0x11) || IsDown(0x12))
+            throw Failure("UiInputWheelInterrupted");
+        EnsureTarget(current);
+        var input = MouseButton(MouseWheel, GetTickCount());
+        input.Data.Mouse.MouseData = unchecked((uint)delta);
+        if (SendInput(1, &input, sizeof(NativeInput)) != 1) throw Failure("UiInputInsertionFailed");
+        injectedTime = input.Data.Mouse.Time;
+    }
+
     internal Task ClickAsync(FrameworkElement relativeTo, Point point, CancellationToken token) =>
         PointerAsync(relativeTo, point, LeftDown | LeftUp, token);
 
@@ -240,6 +254,20 @@ internal sealed partial class UiInputProbe : IDisposable
                 if (IsDown(key)) throw Failure("UiInputKeyAlreadyHeld");
         }
         else EnsureReady(token);
+        EnsureTarget(screen);
+        var inserted = SendInput(count, inputs, sizeof(NativeInput));
+        if (inserted >= 1)
+        {
+            moved = true;
+            injectedCursor = screen;
+            injectedTime = move.Data.Mouse.Time;
+        }
+        if (buttons != 0 && inserted >= 2) leftDown = inserted < 3;
+        if (inserted != count) throw Failure("UiInputInsertionFailed");
+    }
+
+    private void EnsureTarget(NativePoint screen)
+    {
         // A foreground window can still be covered by another app's topmost window.
         // Permit only this window or its own same-process popup surface under the point.
         var target = WindowFromPoint(screen);
@@ -250,15 +278,6 @@ internal sealed partial class UiInputProbe : IDisposable
             throw Failure("UiInputTargetOccluded");
         }
         if (GetAncestor(target, 3) != hwnd) throw Failure("UiInputTargetScopeMismatch");
-        var inserted = SendInput(count, inputs, sizeof(NativeInput));
-        if (inserted >= 1)
-        {
-            moved = true;
-            injectedCursor = screen;
-            injectedTime = move.Data.Mouse.Time;
-        }
-        if (buttons != 0 && inserted >= 2) leftDown = inserted < 3;
-        if (inserted != count) throw Failure("UiInputInsertionFailed");
     }
 
     private unsafe void SendKeyPair(ushort key)

@@ -19,7 +19,7 @@ internal static class AssMatroskaFixture
     internal const string EventFormat = "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text";
     internal static string Dialogue(string text) => "Dialogue: 0,0:00:00.00,0:00:20.00,Default,,0,0,0,," + text + "\n";
 
-    internal static byte[] Create(string text, bool broken)
+    internal static byte[] Create(string text, bool broken, bool withChapters = false)
     {
         var ebml = Element(0x1A45DFA3, Join(
             UInt(0x4286, 1), UInt(0x42F7, 1), UInt(0x42F2, 4), UInt(0x42F3, 8),
@@ -48,7 +48,51 @@ internal static class AssMatroskaFixture
             png.CopyTo(block, 4);
             blocks.Add(Element(0xA3, block));
         }
-        return Join(ebml, Element(0x18538067, Join(info, tracks, Element(0x1F43B675, Join(blocks.ToArray())))));
+        var chapters = withChapters ? Element(0x1043A770, Element(0x45B9, Join(
+            Chapter(1, 0, "开场"), Chapter(2, 3250000000, "第二幕")))) : [];
+        return Join(ebml, Element(0x18538067, Join(info, tracks, chapters, Element(0x1F43B675, Join(blocks.ToArray())))));
+
+        static byte[] Chapter(ulong id, ulong nanos, string title) => Element(0xB6, Join(
+            UInt(0x73C4, id), UInt(0x91, nanos), Element(0x80, Join(Text(0x85, title), Text(0x437C, "und")))));
+    }
+
+    // Two 16:9 I420 scenes. Leave the clusters well outside the header and place the seek index at EOF.
+    internal static byte[] IndexedScenes(bool mismatchedCue = false, bool large = false)
+    {
+        var ebml = Element(0x1a45dfa3, Join(UInt(0x4286, 1), UInt(0x42f7, 1), UInt(0x42f2, 4), UInt(0x42f3, 8),
+            Text(0x4282, "matroska"), UInt(0x4287, 4), UInt(0x4285, 2)));
+        var duration = new byte[8];
+        BinaryPrimitives.WriteDoubleBigEndian(duration, 20_000);
+        var info = Element(0x1549a966, Join(UInt(0x2ad7b1, 1_000_000), Element(0x4489, duration),
+            Text(0x4d80, "Mambo test"), Text(0x5741, "Mambo test")));
+        var (width, height) = large ? (1280, 720) : (128, 72);
+        var tracks = Element(0x1654ae6b, Element(0xae, Join(UInt(0xd7, 1), UInt(0x73c5, 1), UInt(0x83, 1),
+            Text(0x86, "V_UNCOMPRESSED"), Element(0xe0, Join(UInt(0xb0, (ulong)width), UInt(0xba, (ulong)height),
+                Text(0x2eb524, "I420"))))));
+        var red = Cluster(0, 81, 90, 240);
+        var blue = Cluster(10_000, 41, 240, 110);
+        var gap = Element(0xec, new byte[128 * 1024]);
+        int first = SeekHead(0).Length + info.Length + tracks.Length + gap.Length;
+        int second = first + red.Length + gap.Length;
+        var cues = Element(0x1c53bb6b, Join(Cue(0, first), Cue(10_000, mismatchedCue ? first : second)));
+        return Join(ebml, Element(0x18538067, Join(SeekHead(second + blue.Length + gap.Length), info, tracks,
+            gap, red, gap, blue, gap, cues)));
+
+        static byte[] SeekHead(int offset) => Element(0x114d9b74, Element(0x4dbb,
+            Join(UInt(0x53ab, 0x1c53bb6b), Element(0x53ac, Bytes((ulong)offset, 4)))));
+        byte[] Cluster(ulong time, byte y, byte u, byte v)
+        {
+            var luma = width * height;
+            var block = new byte[4 + luma * 3 / 2];
+            block[0] = 0x81;
+            block[3] = 0x80;
+            block.AsSpan(4, luma).Fill(y);
+            block.AsSpan(4 + luma, luma / 4).Fill(u);
+            block.AsSpan(4 + luma * 5 / 4).Fill(v);
+            return Element(0x1f43b675, Join(UInt(0xe7, time), Element(0xa3, block)));
+        }
+        static byte[] Cue(ulong time, int position) => Element(0xbb, Join(UInt(0xb3, time), Element(0xb7,
+            Join(UInt(0xf7, 1), UInt(0xf1, (ulong)position), UInt(0xf0, (ulong)UInt(0xe7, time).Length)))));
     }
 
     private static byte[] SubtitleBlock(int track, string text) => Element(0xA0,

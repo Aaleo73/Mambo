@@ -9,7 +9,7 @@
 
 ## 大库浏览性能（开发版）
 
-资料库在展开筛选面板时补全选项，普通翻页只投影新增卡片。海报下载完成后可立即交付解码，带 Tag 的图片在后台写盘。无窗口 CI 用例按每页 60 项加载 5,000 项，要求投影恰好 5,000 张卡片、遍历旧卡片 0 次，并检查刷新、去重及最近播放移除失败后的恢复。
+首页按可见区域预加载相邻媒体库，不再启动时读取所有库的「最新」。资料库在展开筛选面板时补全选项，翻页整批追加卡片。滚动时海报分帧加载，命中已解码缓存直接显示。无窗口 CI 用例按每页 60 项加载 5,000 项，要求投影恰好 5,000 张卡片、遍历旧卡片 0 次，并检查刷新、去重及最近播放移除失败后的恢复。
 
 - **测量环境**用 `5a63aca` 的浏览实现和候选版在同机同 SDK 10.0.405、x64 Release Native AOT 下启用相同的计时探针，使用 5,000 项假电影库，视口约 1,276 × 691 DIP、缩放 150%、刷新率 165 Hz。每版五轮交错运行，各指标取五轮中位数。帧间隔来自 XAML 回调。
 - **早期对照**中，启动后立即切库时，追加 60 项对旧卡片的检查从 120 次降到 0 次。跨分页滚动 P95 从 16.56 ms 降到 13.72 ms，峰值私有内存从 304.2 MiB 升到 316.9 MiB。首批卡片和首屏 90% 海报就绪时间分别从 256/375 ms 升到 298/548 ms。从已加载首页切库时，中段和底部滚动超过回归线。排查发现假服务为每张电影海报扫描演员，测量代码也会在滚动中遍历可视树。后续对照在两版中同时去掉这两项干扰。假服务仍现场生成 BMP。
@@ -49,7 +49,8 @@ dotnet run --project src/Mambo.App -p:Platform=x64 -- --fake
 
 # 本机定向验收（需保持窗口在前台；加 -Aot 或 -AppDirectory 验带诊断开关构建的 Native AOT 产物）
 pwsh scripts/test-player-controls.ps1
-pwsh scripts/test-ui-lab.ps1               # 支持 -Focus All|InputCaret|LibraryFilters|Performance
+pwsh scripts/test-ui-lab.ps1               # 支持 -Focus All|InputCaret|LibraryFilters|HomeScroll|Performance
+pwsh scripts/test-ui-lab.ps1 -Focus HomeScroll  # 24 个假库，连续模拟滚轮刻度至末行再反向，记录 XAML 帧间隔
 pwsh scripts/test-ui-lab.ps1 -Aot -Focus Performance
 # 使用两份包含同版探针的诊断 AOT 目录，固定显示器、缩放和窗口大小。可加 -FromStartup 测刚启动即切库。
 pwsh scripts/compare-library-performance.ps1 -BaselineDirectory <基线目录> -CandidateDirectory <候选目录>

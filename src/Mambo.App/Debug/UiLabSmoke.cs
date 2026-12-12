@@ -87,6 +87,11 @@ internal static partial class UiLabSmoke
             await RunDetailRedesignOnlyAsync(window, reportPath, token);
             return;
         }
+        if (Program.Arguments.Contains("--search-only", StringComparer.Ordinal))
+        {
+            await RunSearchOnlyAsync(window, reportPath, token);
+            return;
+        }
         if (Program.Arguments.Contains("--browse-polish-only", StringComparer.Ordinal))
         {
             await RunBrowsePolishOnlyAsync(window, reportPath, token);
@@ -95,6 +100,11 @@ internal static partial class UiLabSmoke
         if (Program.Arguments.Contains("--stage5-audit-only", StringComparer.Ordinal))
         {
             await RunStage5AuditOnlyAsync(window, reportPath, token);
+            return;
+        }
+        if (Program.Arguments.Contains("--home-scroll-only", StringComparer.Ordinal))
+        {
+            await RunHomeScrollOnlyAsync(window, reportPath, token);
             return;
         }
         if (Program.Arguments.Contains("--perf-probe-only", StringComparer.Ordinal))
@@ -471,7 +481,7 @@ internal static partial class UiLabSmoke
         while (!ready()) await Task.Delay(20, token);
     }
 
-    private static async Task ShotAsync(MainWindow window, string directory, string name, UiLabReport report, CancellationToken token)
+    internal static async Task ShotAsync(MainWindow window, string directory, string name, UiLabReport report, CancellationToken token)
     {
         report.Stage = $"截图/{name}/页面交接";
         await window.Shell.PageHost.PendingTransition.WaitAsync(token);
@@ -573,6 +583,14 @@ internal sealed class UiLabReport
     public long WindowLoadedMilliseconds { get; set; }
     public long HomeContentMilliseconds { get; set; }
     public UiPerformanceReport? Performance { get; set; }
+    public UiScrollMeasurement? HomeScroll { get; set; }
+    public double WheelSingleDistance { get; set; }
+    public double WheelBurstEarlyDistance { get; set; }
+    public double WheelBurstDistance { get; set; }
+    public UiScrollMeasurement? LibraryWheel { get; set; }
+    public int HomeRailCount { get; set; }
+    public int HomeRailsLoadedAtStart { get; set; }
+    public int HomeRailsLoadedAtEnd { get; set; }
     public PlayerControlsReport? PlayerControls { get; set; }
     public List<AccessibilityReport> Accessibility { get; set; } = [];
     public NavigationReport? Navigation { get; set; }

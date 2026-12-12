@@ -24,8 +24,7 @@ public interface ILibraryService
     IQuery<MediaItem> ObserveNextUp(string seriesId, CancellationToken scopeToken = default);
     IQuery<ImmutableArray<SeasonInfo>> ObserveSeasons(string seriesId, CancellationToken scopeToken = default);
     IPagedQuery<MediaItem> ObserveEpisodes(string seasonId, int pageSize = 30, CancellationToken scopeToken = default);
-    IQuery<ImmutableArray<SearchGroup>> ObserveSearchGroups(CancellationToken scopeToken = default);
-    IPagedQuery<MediaItem> ObserveSearch(string libraryId, string searchText, int pageSize = 24, CancellationToken scopeToken = default);
+    IPagedQuery<MediaItem> ObserveSearch(string searchText, int pageSize = 24, CancellationToken scopeToken = default);
     /// <summary>悬停预热详情；后台优先级，失败不通知界面，不要求创建或释放观察。</summary>
     void PrefetchDetail(string itemId);
     /// <summary>清除条目的续播进度（不标记为已看），从「最近播放」移出并刷新受影响的活动观察。</summary>

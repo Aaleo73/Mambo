@@ -107,14 +107,15 @@ internal static partial class UiLabSmoke
     private static async Task RunPopupMotionAsync(MainWindow window, UiInputProbe input, MotionReport report, CancellationToken token)
     {
         var page = await OpenMotionLibraryAsync(window, token);
-        var scroller = page.FindName("Scroller").As<ScrollViewer>();
+        var scroller = page.FindName("Scroller").As<ScrollView>();
         var body = page.FindName("BodyHost").As<Grid>();
         var filters = page.FindName("FilterPanel").As<FrameworkElement>();
         var button = page.FindName("FilterButton").As<FrameworkElement>();
         page.ViewModel.FiltersOpen = false;
         await page.PendingFilterTransition.WaitAsync(token);
-        scroller.ChangeView(null, Math.Min(500, scroller.ScrollableHeight), null, true);
-        await AwaitNextRenderingAsync(token);
+        var target = Math.Min(500, scroller.ScrollableHeight);
+        scroller.JumpTo(target);
+        await MotionUntilAsync(() => Math.Abs(scroller.VerticalOffset - target) < 1, token);
         var offset = scroller.VerticalOffset;
         report.Stage = "FilterReversal";
         await ClickMotionAsync(input, button, token);
@@ -386,14 +387,14 @@ internal static partial class UiLabSmoke
             await ShotAsync(window, directory, "detail-series-light", new UiLabReport(), token);
 
             // 验证滚下后同时展示分段季条、选中态与进度条剧集卡，以及演职人员轨
-            var scroller = detail.FindName("Scroller").As<ScrollViewer>();
-            scroller.ChangeView(null, Math.Min(320, scroller.ScrollableHeight), null, true);
+            var scroller = detail.FindName("Scroller").As<ScrollView>();
+            scroller.JumpTo(Math.Min(320, scroller.ScrollableHeight));
             await Task.Delay(260, token);
             await AwaitNextRenderingAsync(token);
             await ShotAsync(window, directory, "detail-series-scrolled-light", new UiLabReport(), token);
 
             // 验证深色主题下详情页整体表现
-            scroller.ChangeView(null, 0, null, true);
+            scroller.JumpTo(0);
             await settings.UpdateAsync(value => value with { ThemeMode = SettingsThemeMode.Dark }, token);
             await MotionUntilAsync(() => detail.ActualTheme == ElementTheme.Dark, token);
             await Task.Delay(300, token);
@@ -483,15 +484,7 @@ internal static partial class UiLabSmoke
 
             await settings.UpdateAsync(value => value with { ThemeMode = SettingsThemeMode.Light }, token);
             await MotionUntilAsync(() => window.Shell.ActualTheme == ElementTheme.Light, token);
-            navigation.Navigate(Route.Search("星"));
-            await window.Shell.PageHost.PendingTransition.WaitAsync(token);
-            await MotionUntilAsync(() => window.Shell.PageHost.CurrentPage is SearchPage
-                { ViewModel: { IsLoading: false } } sp && sp.ViewModel.Groups.Any(g => g.IsVisible), token);
-            var searchPage = window.Shell.PageHost.CurrentPage.As<SearchPage>();
-            await Task.Delay(260, token);
-            MotionCheck(report, "SearchShowsQueryAndGroupCounts",
-                searchPage.ViewModel.QueryTag == "“星”" &&
-                searchPage.ViewModel.Groups.Any(g => g.IsVisible && g.CountText.Length > 0));
+            await CheckChineseTitleAsync(window, report, token);
             await ShotAsync(window, directory, "stage4-search-light", new UiLabReport(), token);
 
             report.Passed = report.Checks.Values.All(value => value);
@@ -608,7 +601,7 @@ internal static partial class UiLabSmoke
         CancellationToken token, string? screenshotDirectory = null)
     {
         var navigation = window.Services.GetRequiredService<Navigator>();
-        var scroller = page.FindName("Scroller").As<ScrollViewer>();
+        var scroller = page.FindName("Scroller").As<ScrollView>();
         var sortButton = page.FindName("SortButton").As<Button>();
         var sortMenu = page.FindName("SortMenu").As<FrameworkElement>();
         var sortOptions = page.FindName("SortOptions").As<StackPanel>();
@@ -1088,7 +1081,7 @@ internal static partial class UiLabSmoke
         internal MotionImageScope(IImageService images)
         {
             Source = new ControlledMotionImages(images);
-            Loader = new ImageLoader(Source);
+            Loader = ImageLoader.Current = new ImageLoader(Source);
         }
         internal ControlledMotionImages Source { get; }
         internal ImageLoader Loader { get; }

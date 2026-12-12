@@ -100,6 +100,19 @@ internal static class PagedCardProbe
         }
         if (cards.Items.Count != total || cards.HasMore || cards.CreatedCardCount != total || cards.ExistingCardsInspected != 0)
             throw new InvalidOperationException($"预期 5,000 张卡片各投影一次，实际投影 {cards.CreatedCardCount} 次，遍历旧卡片 {cards.ExistingCardsInspected} 次。");
+
+        var first = cards.Items[0];
+        var pageOne = query.Items[..pageSize];
+        var pageTwo = query.Items[pageSize..(pageSize * 2)];
+        _ = query.RefreshAsync();
+        query.Complete(pageOne, hasMore: true, total);
+        scheduler.Drain();
+        _ = query.LoadMoreAsync();
+        query.Complete(pageTwo, hasMore: true, total);
+        scheduler.Drain();
+        if (cards.Items.Count != pageSize * 2 || !ReferenceEquals(cards.Items[0], first) ||
+            cards.Items[pageSize].Id != pageTwo[0].Id || cards.Items[^1].Id != pageTwo[^1].Id)
+            throw new InvalidOperationException("深滚后刷新没有保留首卡或重新加载第二页。");
     }
 
     private static void VerifyRecentRollback()

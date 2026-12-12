@@ -37,6 +37,12 @@ public interface IPlaybackSession
     Task CloseAsync(PlaybackEndReason reason, CancellationToken cancellationToken = default);
 }
 
+/// <summary>离线预览的图片只由会话的本地服务提供，不属于当前服务器账号。</summary>
+public interface ILocalPlaybackImages
+{
+    IImageService Images { get; }
+}
+
 public enum PlaybackEndReason { UserClosed, Replaced, SeasonEnded, Failed, Logout, AppShutdown }
 
 public sealed class PlaybackSessionEventArgs(IPlaybackSession session, PlaybackEndReason? endReason = null) : EventArgs

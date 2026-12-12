@@ -1,6 +1,5 @@
 using System.Collections.Immutable;
 using System.Globalization;
-using System.Text;
 using CommunityToolkit.Mvvm.Messaging;
 using Mambo.Core.Contracts;
 using Mambo.Core.Networking;
@@ -110,27 +109,14 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
                 ("IncludeItemTypes", "Episode"), ("Recursive", "true"), ("SortBy", "ParentIndexNumber,IndexNumber,SortName"),
                 ("SortOrder", "Ascending"), ("Fields", EpisodeFields), ("StartIndex", Number(offset)), ("Limit", Number(count)));
         }, scope: scopeToken);
-    public IQuery<ImmutableArray<SearchGroup>> ObserveSearchGroups(CancellationToken scopeToken = default) =>
-        Observe("search-groups", "", async (account, token) =>
-            (await cache.FetchAsync(new(account.Scope, "libraries"), account, ct => FetchLibrariesAsync(account, ct), token))
-                .Select((library, index) => new SearchGroup(library.Id, library.Name, index)).ToImmutableArray(), scope: scopeToken);
-    public IPagedQuery<MediaItem> ObserveSearch(string libraryId, string searchText, int pageSize = 24,
-        CancellationToken scopeToken = default)
+    public IPagedQuery<MediaItem> ObserveSearch(string searchText, int pageSize = 24, CancellationToken scopeToken = default)
     {
-        ArgumentNullException.ThrowIfNull(searchText);
-        if (searchText.Length > 256)
-            throw new AppException(new AppError(AppErrorKind.Contract, ErrorCodes.InvalidArgument, "搜索词不能超过 256 个字符。", false));
-        var normalized = NormalizeSearch(searchText);
-        var phrase = "\"" + normalized + "\"";
-        return Paged("search", libraryId + "|" + EmbyApi.Escape(normalized), pageSize,
-            (account, offset, count, token) =>
-            {
-                ValidateId(libraryId);
-                return normalized.Length == 0 ? Task.FromResult(new EmbyItems { Items = [], TotalRecordCount = 0 }) :
-                    GetItemsAsync(account, RequestPriority.Foreground, token, ("ParentId", libraryId), ("SearchTerm", phrase),
-                        ("Recursive", "true"), ("IncludeItemTypes", "Movie,Series,Video"), ("Fields", EmbyApi.ItemFields),
-                        ("StartIndex", Number(offset)), ("Limit", Number(count)));
-            }, libraryId, foldEpisodes: true, scope: scopeToken);
+        var term = LibrarySearchTerm.FromInput(searchText);
+        return Paged("search", EmbyApi.Escape(term), pageSize, (account, offset, count, token) =>
+            term.Length == 0 ? Task.FromResult(new EmbyItems { Items = [], TotalRecordCount = 0 }) :
+            GetItemsAsync(account, RequestPriority.Foreground, token, ("SearchTerm", term),
+                ("Recursive", "true"), ("IncludeItemTypes", "Movie,Series,Video,Episode"), ("Fields", EmbyApi.ItemFields),
+                ("StartIndex", Number(offset)), ("Limit", Number(count))), searchTerm: term, scope: scopeToken);
     }
 
     public void PrefetchDetail(string itemId)
@@ -179,7 +165,7 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
 
     private PageObservation Paged(string kind, string args, int pageSize,
         Func<AccountSession, int, int, CancellationToken, Task<EmbyItems>> fetch,
-        string? libraryId = null, bool foldEpisodes = false, CancellationToken scope = default)
+        string? libraryId = null, string? searchTerm = null, CancellationToken scope = default)
     {
         if (pageSize is < 1 or > 500) throw new ArgumentOutOfRangeException(nameof(pageSize), "每页条数必须为 1 到 500。");
         var account = CaptureAccount();
@@ -187,11 +173,11 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
         IQuery<QueryPage<MediaItem>> first = account is null ? new ObservableQuery<QueryPage<MediaItem>>(scheduler,
             _ => Task.FromException<QueryPage<MediaItem>>(NotLoggedIn()), cancellation.Token) :
             cache.Observe(new(account.Scope, kind, args + "|size=" + Number(pageSize)), account,
-                ct => PageAsync(account, fetch, 0, pageSize, libraryId, foldEpisodes, ImmutableHashSet<string>.Empty, ct), scopeToken: cancellation.Token);
+                ct => PageAsync(account, fetch, 0, pageSize, libraryId, searchTerm, ImmutableHashSet<string>.Empty, ct), scopeToken: cancellation.Token);
         var initial = first.IsInitialized ? first.Current : null;
         var observation = new PageObservation(this, account, kind, args, cancellation, first, scheduler, pageSize, initial,
             (offset, seen, token) => account is null ? Task.FromException<QueryPage<MediaItem>>(NotLoggedIn()) :
-                PageAsync(account, fetch, offset, pageSize, libraryId, foldEpisodes, seen, token),
+                PageAsync(account, fetch, offset, pageSize, libraryId, searchTerm, seen, token),
             libraryId is not null && kind is "library-first" or "library" ? () => InvalidateScans(account, libraryId) : null);
         Register(observation);
         if (initial is null) Start(() => observation.LoadMoreAsync(CancellationToken.None));
@@ -208,10 +194,10 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
 
     private async Task<QueryPage<MediaItem>> PageAsync(AccountSession account,
         Func<AccountSession, int, int, CancellationToken, Task<EmbyItems>> fetch, int offset, int pageSize,
-        string? libraryId, bool foldEpisodes, ImmutableHashSet<string> seen, CancellationToken token)
+        string? libraryId, string? searchTerm, ImmutableHashSet<string> seen, CancellationToken token)
     {
         var known = seen.ToBuilder();
-        var totalUnknown = foldEpisodes;
+        var totalUnknown = false;
         while (true)
         {
             token.ThrowIfCancellationRequested();
@@ -221,23 +207,56 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
             var next = checked(offset + raw.Length);
             var more = response.TotalRecordCount is { } total ? next < total : raw.Length == pageSize;
             if (raw.Length == 0 && more) throw InvalidResponse();
-            var candidates = libraryId is not null && !foldEpisodes ? raw.Where(item =>
+            if (searchTerm is not null)
+            {
+                var results = SearchResults(raw, known, searchTerm);
+                return new LibraryPage(results, null, more, known.ToImmutable()) { NextOffset = next };
+            }
+            var candidates = libraryId is not null ? raw.Where(item =>
                 EmbyMapper.Kind(item.Type) is MediaKind.Movie or MediaKind.Series or MediaKind.Video).ToArray() : raw;
             var mapped = await MapItemsAsync(account, candidates, libraryId, token).ConfigureAwait(false);
-            if (foldEpisodes)
-            {
-                var folded = ImmutableArray.CreateBuilder<MediaItem>();
-                foreach (var item in mapped)
-                    folded.Add(item.Kind == MediaKind.Episode && item.SeriesId is { } seriesId ?
-                        await CachedDetailAsync(account, seriesId, token).ConfigureAwait(false) : item);
-                mapped = folded.Where(item => item.Kind is MediaKind.Movie or MediaKind.Series or MediaKind.Video).ToImmutableArray();
-            }
             var distinct = mapped.Where(item => known.Add(item.Id)).ToImmutableArray();
             totalUnknown |= distinct.Length != raw.Length;
             if (!distinct.IsEmpty || !more)
                 return new LibraryPage(distinct, totalUnknown ? null : response.TotalRecordCount, more, known.ToImmutable()) { NextOffset = next };
             offset = next;
         }
+    }
+
+    private static ImmutableArray<MediaItem> SearchResults(EmbyItem[] rows, ImmutableHashSet<string>.Builder seen, string term)
+    {
+        var results = ImmutableArray.CreateBuilder<MediaItem>();
+        ImmutableArray<MediaItem>.Builder? exact = null;
+        Dictionary<string, EmbyItem>? series = null;
+        foreach (var row in rows)
+        {
+            var kind = EmbyMapper.Kind(row.Type);
+            MediaItem item;
+            if (kind == MediaKind.Episode)
+            {
+                if (EmbyMapper.Identity(row.SeriesId) is not { } seriesId || !seen.Add(seriesId)) continue;
+                series ??= rows.Where(dto => dto.Type?.Equals("Series", StringComparison.OrdinalIgnoreCase) == true &&
+                        EmbyMapper.Identity(dto.Id) is not null)
+                    .DistinctBy(dto => dto.Id, StringComparer.Ordinal).ToDictionary(dto => dto.Id!, StringComparer.Ordinal);
+                item = series.TryGetValue(seriesId, out var parent) ? EmbyMapper.Item(parent)! :
+                    new MediaItem(seriesId, string.IsNullOrWhiteSpace(row.SeriesName) ? "未命名剧集" : row.SeriesName, MediaKind.Series)
+                    {
+                        Images = EmbyMapper.Images(row).Where(image => image.ItemId == seriesId).ToImmutableArray(),
+                    };
+            }
+            else if (kind is MediaKind.Movie or MediaKind.Series or MediaKind.Video &&
+                EmbyMapper.Identity(row.Id) is { } id && seen.Add(id))
+                item = EmbyMapper.Item(row)!;
+            else continue;
+
+            // Only reorder within this page; loading more never moves cards the user already saw.
+            if (LibrarySearchTerm.Normalize(item.Name).Equals(term, StringComparison.OrdinalIgnoreCase))
+                (exact ??= ImmutableArray.CreateBuilder<MediaItem>()).Add(item);
+            else results.Add(item);
+        }
+        if (exact is null) return results.ToImmutable();
+        exact.AddRange(results);
+        return exact.ToImmutable();
     }
 
     private static bool MatchesFilters(MediaItem item, LibraryQuery filters)
@@ -270,9 +289,6 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
             series = await SeriesImagesAsync(account, seriesId, token).ConfigureAwait(false);
         return EmbyMapper.Item(dto, series: series) ?? throw InvalidResponse();
     }
-    private Task<MediaItem> CachedDetailAsync(AccountSession account, string itemId, CancellationToken token) =>
-        cache.FetchAsync(new(account.Scope, "detail", itemId), account,
-            ct => FetchDetailAsync(account, itemId, RequestPriority.Visible, ct), token, updateFetcher: false);
     private Task<MediaItem> SeriesImagesAsync(AccountSession account, string seriesId, CancellationToken token) =>
         cache.FetchAsync(new(account.Scope, "series-images", seriesId), account, async ct =>
         {
@@ -449,15 +465,6 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
             string.Join(',', genres.Order(StringComparer.Ordinal).Select(EmbyApi.Escape)) + "|" +
             string.Join(',', years.Order()) + "|" +
             string.Join(',', ratings.Order(StringComparer.Ordinal).Select(EmbyApi.Escape));
-    }
-    private static string NormalizeSearch(string value)
-    {
-        var normalized = value.Normalize(NormalizationForm.FormKC);
-        if (!normalized.EnumerateRunes().Any(Rune.IsLetterOrDigit)) return "";
-        var result = new StringBuilder(normalized.Length);
-        foreach (var rune in normalized.EnumerateRunes())
-            if (Rune.IsLetterOrDigit(rune) || Rune.IsWhiteSpace(rune)) result.Append(rune.ToString());
-        return result.ToString().Trim();
     }
     private static void ValidateId(string id) { if (EmbyMapper.Identity(id) is null) throw Missing("条目"); }
     private static void ValidateQuery(LibraryQuery query)

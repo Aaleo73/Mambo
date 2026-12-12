@@ -20,7 +20,7 @@ internal sealed class MotionLibraryFixture(ILibraryService fallback, IUiSchedule
     public IReadOnlyList<MotionEpisodeRequest> EpisodeRequests => episodeRequests;
     internal IQuery<FilterOptions>? FilterOptionsOverride { get; set; }
     internal IPagedQuery<MediaItem>? RecentOverride { get; init; }
-    internal Func<string, CancellationToken, IPagedQuery<MediaItem>>? SearchOverride { get; init; }
+    internal IPagedQuery<MediaItem>? SearchOverride { get; init; }
     internal Task? PendingRecentRemoval { get; set; }
     internal int FilterObservationCount { get; private set; }
 
@@ -95,11 +95,8 @@ internal sealed class MotionLibraryFixture(ILibraryService fallback, IUiSchedule
         fallback.ObserveNextUp(seriesId, scopeToken);
     public IQuery<ImmutableArray<SeasonInfo>> ObserveSeasons(string seriesId, CancellationToken scopeToken = default) =>
         fallback.ObserveSeasons(seriesId, scopeToken);
-    public IQuery<ImmutableArray<SearchGroup>> ObserveSearchGroups(CancellationToken scopeToken = default) =>
-        fallback.ObserveSearchGroups(scopeToken);
-    public IPagedQuery<MediaItem> ObserveSearch(string libraryId, string searchText, int pageSize = 24,
-        CancellationToken scopeToken = default) =>
-        SearchOverride?.Invoke(libraryId, scopeToken) ?? fallback.ObserveSearch(libraryId, searchText, pageSize, scopeToken);
+    public IPagedQuery<MediaItem> ObserveSearch(string searchText, int pageSize = 24, CancellationToken scopeToken = default) =>
+        SearchOverride ?? fallback.ObserveSearch(searchText, pageSize, scopeToken);
     public void PrefetchDetail(string itemId) => fallback.PrefetchDetail(itemId);
     public Task RemoveFromRecentAsync(string itemId, CancellationToken cancellationToken = default) =>
         PendingRecentRemoval ?? fallback.RemoveFromRecentAsync(itemId, cancellationToken);

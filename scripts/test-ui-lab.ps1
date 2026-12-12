@@ -5,7 +5,7 @@ param(
     [string]$AppDirectory,
     [string]$ReportPath,
     [ValidateRange(1, 5)][int]$MaxAttempts = 3,
-    [ValidateSet('All', 'InputCaret', 'LibraryFilters', 'Performance')][string]$Focus = 'All',
+    [ValidateSet('All', 'InputCaret', 'LibraryFilters', 'Performance', 'HomeScroll')][string]$Focus = 'All',
     [switch]$FromStartup,
     [switch]$NoBuild
 )
@@ -27,6 +27,7 @@ if ($Focus -ne 'All') {
         'InputCaret' { 'input-caret' }
         'LibraryFilters' { 'library-filters' }
         'Performance' { 'perf-probe' }
+        'HomeScroll' { 'home-scroll' }
     }
     $launch.ArgumentList += "--$probe-only"
     if ($Focus -eq 'Performance' -and $FromStartup) { $launch.ArgumentList += '--perf-from-startup' }
@@ -120,6 +121,11 @@ try {
         if ($process.ExitCode -ne 0) { throw "界面验证退出码 $($process.ExitCode)。" }
         if (-not (Test-Path -LiteralPath $effectiveReportPath) -or (Get-Item -LiteralPath $effectiveReportPath).LastWriteTimeUtc -le $stamp) { throw '界面验证没有写出新报告。' }
         $report = Get-Content -LiteralPath $effectiveReportPath -Raw | ConvertFrom-Json
+        if ($Focus -eq 'HomeScroll') {
+            if (-not $report.Passed) { throw "首页滚动专项未完成（$($report.FailureStage)，$($report.ErrorKind)）。报告：$effectiveReportPath" }
+            Write-Host "首页滚动专项完成，首屏已加载 $($report.HomeRailsLoadedAtStart)/$($report.HomeRailCount) 行。报告：$effectiveReportPath"
+            return
+        }
         if ($Focus -eq 'Performance') {
             if (-not $report.Passed) {
                 $failure = if ($report.Performance -and $report.Performance.Reason) { $report.Performance.Reason } else { $report.FailureStage }

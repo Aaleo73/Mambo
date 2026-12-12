@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Mambo.App.Themes;
+using Mambo.App.Views.Controls;
 using Mambo.Core.Contracts;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
@@ -24,7 +25,6 @@ public sealed partial class RemoteImage : Grid, IMotionParticipant
     public static readonly DependencyProperty StretchProperty = DependencyProperty.Register(nameof(Stretch), typeof(Stretch), typeof(RemoteImage),
         new PropertyMetadata(Stretch.UniformToFill, (d, e) => ((RemoteImage)d).brush.Stretch = (Stretch)e.NewValue));
 
-    private readonly Border picture = new();
     private readonly ImageBrush brush = new() { Stretch = Stretch.UniformToFill };
     private CompositionScopedBatch? fadeBatch;
     private CancellationTokenSource? loading;
@@ -33,17 +33,16 @@ public sealed partial class RemoteImage : Grid, IMotionParticipant
     private int displayedPixelWidth;
     private int requestedPixelWidth;
     private bool resolutionQueued;
+    private bool loadQueued;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? resizeDebounce;
     private double observedScale;
 
     public RemoteImage()
     {
-        picture.Background = brush;
-        Children.Add(picture);
+        Background = brush;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
         SizeChanged += (_, args) => { if (args.NewSize.Width != args.PreviousSize.Width) QueueResolutionRefresh(); };
-        RegisterPropertyChangedCallback(CornerRadiusProperty, (_, _) => picture.CornerRadius = CornerRadius);
     }
 
     /// <summary>ImageRef；用 object 类型，避免 XAML 元数据为带 init 属性的 record 生成 setter。</summary>
@@ -98,7 +97,7 @@ public sealed partial class RemoteImage : Grid, IMotionParticipant
 
     private void QueueResolutionRefresh()
     {
-        if (!IsLoaded || XamlRoot is not { } root) return;
+        if (loadQueued || !IsLoaded || XamlRoot is not { } root) return;
         var width = ImageLoader.GetPixelWidth(DisplayWidth, root.RasterizationScale);
         if (width <= Math.Max(displayedPixelWidth, requestedPixelWidth)) return;
         // 已有成图且正在调整窗口尺寸时防抖 110ms，拖动期间靠 GPU 平滑缩放、停手后再补齐精确分辨率，避免整屏连续重解码。
@@ -136,7 +135,7 @@ public sealed partial class RemoteImage : Grid, IMotionParticipant
 
     private void TryUpgradeResolution()
     {
-        if (!IsLoaded || XamlRoot is null) return;
+        if (loadQueued || !IsLoaded || XamlRoot is null) return;
         var width = ImageLoader.GetPixelWidth(DisplayWidth, XamlRoot.RasterizationScale);
         if (width > Math.Max(displayedPixelWidth, requestedPixelWidth)) Reload(keepCurrent: true);
     }
@@ -144,6 +143,7 @@ public sealed partial class RemoteImage : Grid, IMotionParticipant
     private void Cancel()
     {
         generation++;
+        loadQueued = false;
         resizeDebounce?.Stop();
         SettleMotion();
         loading?.Cancel();
@@ -152,7 +152,7 @@ public sealed partial class RemoteImage : Grid, IMotionParticipant
         requestedPixelWidth = 0;
     }
 
-    private async void Reload(bool keepCurrent = false)
+    private void Reload(bool keepCurrent = false)
     {
         Cancel();
         if (!IsLoaded || XamlRoot is not { } root)
@@ -189,6 +189,35 @@ public sealed partial class RemoteImage : Grid, IMotionParticipant
             Pending?.Invoke(this, EventArgs.Empty);
         }
         if (pixelWidth == 0) return;
+        if (!keepCurrent && Priority != ImagePriority.Hero)
+        {
+            loadQueued = true;
+            loader.QueueCard(this, generation);
+            return;
+        }
+        LoadAsync(loader, image, width, scale, pixelWidth);
+    }
+
+    internal void CancelQueuedLoad(int version)
+    {
+        if (generation == version) loadQueued = false;
+    }
+
+    internal bool StartQueuedLoad(ImageLoader loader, int version)
+    {
+        if (generation != version || !loadQueued) return false;
+        loadQueued = false;
+        if (!IsLoaded || XamlRoot is not { } root || Source is not ImageRef image) return false;
+        var width = DisplayWidth;
+        var scale = root.RasterizationScale;
+        var pixelWidth = ImageLoader.GetPixelWidth(width, scale);
+        if (pixelWidth == 0) return false;
+        LoadAsync(loader, image, width, scale, pixelWidth);
+        return true;
+    }
+
+    private async void LoadAsync(ImageLoader loader, ImageRef image, double width, double scale, int pixelWidth)
+    {
         var cts = new CancellationTokenSource();
         var version = generation;
         var token = cts.Token;
@@ -205,7 +234,7 @@ public sealed partial class RemoteImage : Grid, IMotionParticipant
                 displayedPixelWidth = pixelWidth;
                 // 本地内存/磁盘快速命中的图直接清晰落位，避免滚动中大量卡片半透明淡入造成视觉拖影。
                 var elapsedMs = Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds;
-                Show(bitmap, animate: !hadImage && elapsedMs > 45);
+                Show(bitmap, animate: !hadImage && elapsedMs > 45 && !ScrollHoverGuard.IsSuppressed);
             }
             else if (!hadImage) Settled?.Invoke(this, false);
         }
@@ -229,7 +258,7 @@ public sealed partial class RemoteImage : Grid, IMotionParticipant
         var reveal = animate && IsLoaded && Motion.IsActive(this) && Motion.AnimationsEnabled && !Motion.IsEntranceSuppressed(this);
         if (reveal)
         {
-            var visual = ElementCompositionPreview.GetElementVisual(picture);
+            var visual = ElementCompositionPreview.GetElementVisual(this);
             visual.Opacity = 0;
             var compositor = visual.Compositor;
             using var easing = Motion.CreateEasing(compositor, Motion.EaseOut);
@@ -246,7 +275,7 @@ public sealed partial class RemoteImage : Grid, IMotionParticipant
     }
 
     internal bool IsRevealing => fadeBatch is not null;
-    internal bool IsLoading => loading is not null;
+    internal bool IsLoading => loadQueued || loading is not null;
 
     public void SettleMotion()
     {
@@ -254,7 +283,7 @@ public sealed partial class RemoteImage : Grid, IMotionParticipant
         fadeBatch = null;
         batch.Completed -= OnFadeCompleted;
         batch.Dispose();
-        var visual = ElementCompositionPreview.GetElementVisual(picture);
+        var visual = ElementCompositionPreview.GetElementVisual(this);
         visual.StopAnimation("Opacity");
         visual.Opacity = 1;
     }

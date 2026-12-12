@@ -20,6 +20,8 @@ public sealed partial class HomePage : UserControl, INavigablePage, IDisposable
     private readonly Navigator navigator;
     private readonly TitleBarService titleBar;
     private readonly BrowseTransitionCoordinator transitions;
+    private readonly Dictionary<UIElement, RailViewModel> preparedRails = [];
+    private bool railsQueued;
     private NavEntry? owner;
     private HomeViewModel? content;
     private bool active;
@@ -66,6 +68,7 @@ public sealed partial class HomePage : UserControl, INavigablePage, IDisposable
         Hero.SetOwner(entry);
         UpdateHeroVisibility();
         Hero.SetPageActive(!covered);
+        UpdateRailActivity();
         UpdateDots();
         if (created) scrollRestore = ScrollState.Restore(Scroller, entry.VerticalOffset);
         UpdateHeroHeight();
@@ -81,6 +84,7 @@ public sealed partial class HomePage : UserControl, INavigablePage, IDisposable
         wheelScroller?.Stop();
         entry.VerticalOffset = Scroller.VerticalOffset;
         Hero.SetPageActive(false);
+        UpdateRailActivity();
         titleBar.Hide(Hero.Dots);
     }
 
@@ -88,12 +92,17 @@ public sealed partial class HomePage : UserControl, INavigablePage, IDisposable
     internal bool HasFirstContent => content is { HasContent: true } && content.Rails.Any(rail => rail.Items.Count > 0);
     internal Task PendingPresentation => Hero.PendingTransition;
     internal HeroCarousel Carousel => Hero;
+#if MAMBO_DIAGNOSTICS
+    internal SmoothWheelScroller Wheel => wheelScroller!;
+#endif
 
     /// <summary>播放器覆盖首页时暂停轮播；返回后仍按导航活动状态决定是否恢复。</summary>
     public void SetCovered(bool value)
     {
         covered = value;
         Hero.SetPageActive(active && !covered);
+        if (covered) wheelScroller?.Stop();
+        UpdateRailActivity();
     }
 
     public void Dispose()
@@ -158,9 +167,40 @@ public sealed partial class HomePage : UserControl, INavigablePage, IDisposable
         content.PropertyChanged -= OnContentPropertyChanged;
         content.SlidesChanged -= OnSlidesChanged;
         RailList.ItemsSource = null;
+        preparedRails.Clear();
         content.Dispose();
         content = null;
         Hero.SetSlides([]);
+    }
+
+    private void OnRailPrepared(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs args)
+    {
+        if (content is null || args.Index == 0) return; // 最近播放始终观察。
+        preparedRails[args.Element] = content.Rails[args.Index];
+        QueueRailLoads();
+    }
+
+    private void OnRailClearing(ItemsRepeater sender, ItemsRepeaterElementClearingEventArgs args)
+    {
+        if (preparedRails.Remove(args.Element, out var rail)) rail.Deactivate();
+    }
+
+    private void UpdateRailActivity()
+    {
+        if (active && !covered) QueueRailLoads();
+        else foreach (var rail in preparedRails.Values) rail.Deactivate();
+    }
+
+    private void QueueRailLoads()
+    {
+        if (railsQueued || !active || covered || disposed || preparedRails.Count == 0) return;
+        // ElementPrepared 发生在布局中。等布局结束只观察仍在实现窗口内的行，避免缓存同步回填造成重入。
+        railsQueued = DispatcherQueue.TryEnqueue(() =>
+        {
+            railsQueued = false;
+            if (!active || covered || disposed) return;
+            foreach (var rail in preparedRails.Values) rail.Activate();
+        });
     }
 
     private void OnContentPropertyChanged(object? sender, PropertyChangedEventArgs e) => ApplyContentState();
@@ -203,10 +243,12 @@ public sealed partial class HomePage : UserControl, INavigablePage, IDisposable
         UpdateBackdropGeometry();
     }
 
-    private void OnScrollViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
+    private void OnScrollViewChanged(ScrollView sender, object args)
     {
-        if (HeroStage.Height > 0) Hero.SetVisibleFraction(Math.Max(0, (HeroStage.Height - Scroller.VerticalOffset) / HeroStage.Height));
-        UpdateBackdropGeometry();
+        // 会话恢复时滚动模板可能晚于页面加载。
+        if (scrollProperties is null) UpdateBackdropGeometry();
+        var height = HeroStage.Height;
+        if (height > 0) Hero.SetVisibleFraction(1 - Scroller.VerticalOffset / height);
     }
 
     private void OnSizeChanged(object sender, SizeChangedEventArgs e) => UpdateHeroHeight();
@@ -214,7 +256,7 @@ public sealed partial class HomePage : UserControl, INavigablePage, IDisposable
     private void UpdateBackdropGeometry()
     {
         if (!active || owner is null || disposed) return;
-        scrollProperties ??= Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetScrollViewerManipulationPropertySet(Scroller);
+        if (Scroller.ScrollPresenter is not null) scrollProperties ??= Scroller.ExpressionAnimationSources;
         transitions.UpdateBackdropGeometry(owner, Scroller.VerticalOffset, ActualWidth, HeroStage.Height + HeroArt.FadeExtent, scrollProperties);
     }
 

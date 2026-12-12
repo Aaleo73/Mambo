@@ -93,6 +93,9 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
     }
 
     public LibraryViewModel ViewModel { get; }
+#if MAMBO_DIAGNOSTICS
+    internal SmoothWheelScroller Wheel => loader.Wheel;
+#endif
 
     internal Task PendingFilterTransition => filterCompletion?.Task ?? Task.CompletedTask;
     internal Task PendingSortTransition => sortTransition.PendingTransition;
@@ -330,7 +333,7 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
     {
         loader.CancelRestore();
         filterScrollOffset = 0;
-        Scroller.ChangeView(null, 0, null, true);
+        Scroller.JumpTo(0);
         QueueBranch();
     }
 
@@ -491,7 +494,7 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
                 BodyHost.UpdateLayout();
                 var clamped = Math.Clamp(offset, 0, Scroller.ScrollableHeight);
                 if (Math.Abs(Scroller.VerticalOffset - clamped) > 0.01)
-                    Scroller.ChangeView(null, clamped, null, true);
+                    Scroller.JumpTo(clamped);
             }
             var completed = filterCompletion;
             filterCompletion = null;
@@ -651,7 +654,7 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
     private void OnRetryFiltersClick(object sender, RoutedEventArgs e) => _ = ViewModel.RefreshFiltersAsync();
     private void OnCancelApplyClick(object sender, RoutedEventArgs e) => ViewModel.CancelApply();
     private void OnLoadMoreClick(object sender, RoutedEventArgs e) => _ = ViewModel.LoadMoreAsync();
-    private void OnScrollViewChanged(object? sender, ScrollViewerViewChangedEventArgs e) => loader.CheckScroll();
+    private void OnScrollViewChanged(ScrollView sender, object args) => loader.CheckScroll();
     private void OnGridSizeChanged(object sender, SizeChangedEventArgs e) => loader.Check();
 
     private enum ResultBranch { Loading, Items, FilteredEmpty, Empty, Error }

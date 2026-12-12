@@ -26,6 +26,8 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using WinRT;
 using NativeValue = Mambo.Player.LibMpv.MpvValue;
 
 namespace Mambo.App.Debug;
@@ -176,6 +178,7 @@ internal static class NativeOverlaySmoke
             report.SeekControl = true;
             await VerifyViewportChangesAsync(window, player, report, HoldAsync, token);
             await VerifyVideoQualityAsync(player, session, engine, fixture, report, token);
+            await VerifyFramePreviewAsync(window, player, session, engine, fixture.ReportPath, report, token);
             InvokeButton(player, player.ViewModel.PauseAccessibleName);
             await WaitAsync(() => !session.Snapshot.IsPaused && !player.ViewModel.IsPaused, token);
             report.ResumeButton = true;
@@ -273,7 +276,8 @@ internal static class NativeOverlaySmoke
                 && report.AudioOutputSampleRate > 0 && report.AudioOutputChannels > 0 && report.AudioPlaybackAdvanced
                 && report.VolumeControl && report.MuteButton && report.UnmuteButton && report.NativeUnmuted && Math.Abs(report.NativeVolume - 10) < .01
                 && report.VideoQualitySwitches && report.StandardRestores && report.VideoQualityPauseAndPositionPreserved && report.VideoQualityFileUnchanged
-                && report.PauseButton && report.SeekControl && report.ResumeButton && report.Closed && report.Detached
+                && report.PauseButton && report.SeekControl && report.SeekFrameDecoded && report.SeekPreviewPositionPreserved
+                && report.ResumeButton && report.Closed && report.Detached
                 && report.Stopped && report.OutboxEmpty && report.ReportSequenceOrdered && report.ShutdownCompleted;
             if (report.Passed) report.Stage = "完成";
             if (!report.Passed) Environment.ExitCode = 1;
@@ -289,6 +293,38 @@ internal static class NativeOverlaySmoke
                 if (report.ShutdownCompleted) window.Close();
             }
         }
+    }
+
+    private static async Task VerifyFramePreviewAsync(MainWindow window, PlayerOverlay player, IPlaybackSession session,
+        LibMpvEngine engine, string reportPath, NativeOverlayReport report, CancellationToken token)
+    {
+        report.Stage = "无服务器图片的进度条取帧";
+        if (!session.Snapshot.Timeline.Thumbnails.IsEmpty || session.Snapshot.Timeline.Chapters.Any(c => c.Image is not null))
+            throw new NativeOverlayCheckException("preview.unexpected_server_image");
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(18));
+        var frame = player.FindName("SeekFrame").As<Image>();
+        var start = NativeNumber(engine.Core.GetProperty("time-pos"));
+        player.ShowControlsForSmoke();
+        try
+        {
+            player.DispatchSmokeSeekHover(.25);
+            await WaitAsync(() => player.SeekTipVisible && frame.Visibility == Visibility.Visible && frame.ActualHeight > 0 &&
+                frame.Source is WriteableBitmap { PixelWidth: > 0, PixelHeight: > 0 }, deadline.Token);
+            var first = frame.Source;
+            player.DispatchSmokeSeekHover(.52);
+            player.DispatchSmokeSeekHover(.74);
+            await WaitAsync(() => player.SeekTipVisible && frame.Visibility == Visibility.Visible && frame.ActualHeight > 0 &&
+                frame.Source is WriteableBitmap { PixelWidth: > 0, PixelHeight: > 0 } && !ReferenceEquals(first, frame.Source), deadline.Token);
+            report.SeekFrameDecoded = true;
+            await UiLabSmoke.ShotAsync(window, Path.GetDirectoryName(reportPath)!, "native-seek-preview", new UiLabReport(), deadline.Token);
+            player.DispatchSmokeSeekHover(.25);
+            if (!ReferenceEquals(first, frame.Source)) throw new NativeOverlayCheckException("preview.revisit_cache_miss");
+            report.SeekPreviewPositionPreserved = session.Snapshot.IsPaused && engine.Core.GetProperty("pause") is NativeValue.Flag { Value: true }
+                && start is { } before && NativeNumber(engine.Core.GetProperty("time-pos")) is { } after && Math.Abs(before - after) < .001;
+        }
+        finally { player.DispatchSmokeSeekExit(); }
+        if (player.SeekTipVisible || frame.Source is not null) throw new NativeOverlayCheckException("preview.exit_not_cleared");
     }
 
     private static bool ViewportMatched(PlayerOverlay player)
@@ -759,6 +795,8 @@ internal sealed class NativeOverlayReport
     public bool NativeUnmuted { get; set; }
     public bool PauseButton { get; set; }
     public bool SeekControl { get; set; }
+    public bool SeekFrameDecoded { get; set; }
+    public bool SeekPreviewPositionPreserved { get; set; }
     public bool ResumeButton { get; set; }
     public bool VideoQualitySwitches { get; set; }
     public bool StandardRestores { get; set; }

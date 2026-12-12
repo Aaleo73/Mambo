@@ -63,6 +63,6 @@ public sealed partial class RecentPage : UserControl, INavigablePage, ITransitio
 
     private void OnRetryClick(object sender, RoutedEventArgs e) => _ = ViewModel.Cards.RefreshAsync();
     private void OnLoadMoreClick(object sender, RoutedEventArgs e) => _ = ViewModel.Cards.LoadMoreAsync();
-    private void OnScrollViewChanged(object? sender, ScrollViewerViewChangedEventArgs e) => loader.CheckScroll();
+    private void OnScrollViewChanged(ScrollView sender, object args) => loader.CheckScroll();
     private void OnGridSizeChanged(object sender, SizeChangedEventArgs e) => loader.Check();
 }

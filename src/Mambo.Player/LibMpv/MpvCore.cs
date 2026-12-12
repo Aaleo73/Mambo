@@ -202,17 +202,23 @@ public sealed class MpvCore : IAsyncDisposable
     public void SetProperty(string name, bool value) => SetProperty(name, value ? "yes" : "no");
     public void SetOutputSize(int width, int height) => SetProperty("d3d11-composition-size", $"{Math.Max(1, width)}x{Math.Max(1, height)}");
 
-    public unsafe MpvValue? GetProperty(string name)
+    public MpvValue? GetProperty(string name)
     {
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
-            MpvNode node = default;
-            var error = LibMpvNative.mpv_get_property(handle, name, MpvFormat.Node, &node);
-            if (error < 0) return null;
-            try { return MpvNodeReader.Read(node); }
-            finally { LibMpvNative.mpv_free_node_contents(ref node); }
+            return ReadProperty(name);
         }
+    }
+
+    // 调用者持有 gate，或在 handle 销毁前必定退出的原生事件线程上。
+    private unsafe MpvValue? ReadProperty(string name)
+    {
+        MpvNode node = default;
+        var error = LibMpvNative.mpv_get_property(handle, name, MpvFormat.Node, &node);
+        if (error < 0) return null;
+        try { return MpvNodeReader.Read(node); }
+        finally { LibMpvNative.mpv_free_node_contents(ref node); }
     }
 
     private unsafe void ReadSwapChain()
@@ -244,7 +250,7 @@ public sealed class MpvCore : IAsyncDisposable
                     MpvEventId.Shutdown => new MpvMessage.Shutdown(),
                     MpvEventId.StartFile => new MpvMessage.StartFile(*(long*)current.Data),
                     MpvEventId.EndFile => CopyEndFile(current.Data),
-                    MpvEventId.FileLoaded => new MpvMessage.FileLoaded(),
+                    MpvEventId.FileLoaded => new MpvMessage.FileLoaded { ChapterList = ReadProperty("chapter-list") },
                     MpvEventId.PlaybackRestart => new MpvMessage.PlaybackRestart(),
                     MpvEventId.VideoReconfig => new MpvMessage.VideoReconfig(),
                     MpvEventId.PropertyChange => CopyProperty(current.Data),

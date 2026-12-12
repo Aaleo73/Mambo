@@ -155,16 +155,16 @@ public sealed class FakeLibraryTests
     public async Task SearchNormalizesFullWidthTextAndFoldsEpisodeMatchesIntoSeries()
     {
         var service = Create();
-        using var movie = service.ObserveSearch(DemoCatalog.MoviesLibraryId, " 电影０００１！ ",
+        using var movie = service.ObserveSearch(" 电，影０００１！ ",
             scopeToken: TestContext.Current.CancellationToken);
         await movie.LoadMoreAsync(TestContext.Current.CancellationToken);
         Assert.Equal("demo-movie-0001", Assert.Single(movie.Items).Id);
-        using var episodes = service.ObserveSearch(DemoCatalog.ShowsLibraryId, "第 ０１ 集",
+        using var episodes = service.ObserveSearch("第 ０１ 集",
             scopeToken: TestContext.Current.CancellationToken);
         await episodes.LoadMoreAsync(TestContext.Current.CancellationToken);
         Assert.Equal(3, episodes.Items.Length);
         Assert.All(episodes.Items, item => Assert.Equal(MediaKind.Series, item.Kind));
-        using var empty = service.ObserveSearch(DemoCatalog.ShowsLibraryId, "!@#$",
+        using var empty = service.ObserveSearch("!@#$",
             scopeToken: TestContext.Current.CancellationToken);
         await empty.LoadMoreAsync(TestContext.Current.CancellationToken);
         Assert.True(empty.IsInitialized);
@@ -179,7 +179,7 @@ public sealed class FakeLibraryTests
         string searchText, params string[] expectedIds)
     {
         var service = Create();
-        using var query = service.ObserveSearch(DemoCatalog.ShowsLibraryId, searchText, 1,
+        using var query = service.ObserveSearch(searchText, 1,
             TestContext.Current.CancellationToken);
         await query.RefreshAsync(TestContext.Current.CancellationToken);
         Assert.Equal(expectedIds.Length, query.TotalCount);

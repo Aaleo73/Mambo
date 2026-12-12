@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Mambo.App.Images;
+using Mambo.App.Shell;
 using Mambo.App.ViewModels;
 using Mambo.App.Views;
 using Mambo.App.Views.Controls;
@@ -40,7 +41,7 @@ internal static class UiPerformanceProbe
         deadline.CancelAfter(budget);
         var token = deadline.Token;
         using var process = Process.GetCurrentProcess();
-        var scroller = page.FindName("Scroller") as ScrollViewer;
+        var scroller = page.FindName("Scroller") as ScrollView;
         var repeater = page.FindName("Grid") as ItemsRepeater;
         var loader = ImageLoader.Current;
         var fetchBefore = loader?.FetchStartedCount;
@@ -162,7 +163,7 @@ internal static class UiPerformanceProbe
             foreach (var window in windows)
             {
                 report.Stage = "Scroll" + window.Name;
-                scroller.ChangeView(null, window.Start, null, true);
+                scroller.JumpTo(window.Start);
                 await Task.Delay(250, token);
                 scroller.UpdateLayout();
                 var measurement = await MeasureWindowAsync(window.Name, window.Start, window.Start + distance,
@@ -192,7 +193,7 @@ internal static class UiPerformanceProbe
             report.LoadedItems = page.ViewModel.Cards.Items.Count;
             if (loadWatch is not null) report.LoadMilliseconds = loadWatch.Elapsed.TotalMilliseconds;
             report.ElapsedMilliseconds = watch.Elapsed.TotalMilliseconds;
-            if (scroller is { IsLoaded: true }) scroller.ChangeView(null, originalOffset, null, true);
+            if (scroller is { IsLoaded: true }) scroller.JumpTo(originalOffset);
             report.PrivateBytesAfterScroll = ReadPrivateBytes(process);
             report.PeakPrivateBytes = Math.Max(report.PeakPrivateBytes, report.PrivateBytesAfterScroll);
             if (loader is not null)
@@ -210,7 +211,7 @@ internal static class UiPerformanceProbe
             await Task.Delay(10, token);
     }
 
-    private static async Task MeasureFirstViewportAsync(UiPerformanceReport report, ScrollViewer scroller,
+    private static async Task MeasureFirstViewportAsync(UiPerformanceReport report, ScrollView scroller,
         ItemsRepeater repeater, long navigationStart, CancellationToken token)
     {
         while (true)
@@ -240,7 +241,7 @@ internal static class UiPerformanceProbe
         }
     }
 
-    private static bool IsVisibleInViewport(FrameworkElement element, ScrollViewer scroller)
+    private static bool IsVisibleInViewport(FrameworkElement element, ScrollView scroller)
     {
         if (element.ActualWidth <= 0 || element.ActualHeight <= 0 || element.Visibility != Visibility.Visible) return false;
         var bounds = element.TransformToVisual(scroller)
@@ -249,9 +250,9 @@ internal static class UiPerformanceProbe
             bounds.Bottom > 0 && bounds.Top < scroller.ViewportHeight;
     }
 
-    private static async Task<UiScrollMeasurement> MeasureWindowAsync(string name, double start, double end,
-        ScrollViewer scroller, ItemsRepeater repeater, Process process, ImageLoader? loader, int? refreshRate,
-        bool performanceFocus, CancellationToken token)
+    internal static async Task<UiScrollMeasurement> MeasureWindowAsync(string name, double start, double end,
+        ScrollView scroller, ItemsRepeater repeater, Process process, ImageLoader? loader, int? refreshRate,
+        bool performanceFocus, CancellationToken token, SmoothWheelScroller? wheel = null)
     {
         var report = new UiScrollMeasurement { Name = name, RequestedStartOffset = start, RequestedEndOffset = end };
         var complete = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -260,6 +261,9 @@ internal static class UiPerformanceProbe
         TimeSpan? previousTimestamp = null;
         var unsupportedTimestamp = false;
         var nextSample = TimeSpan.Zero;
+        var nextDetent = TimeSpan.Zero;
+        var previousOffset = start;
+        var duration = wheel is null ? ScrollWindow : TimeSpan.FromSeconds(1 + (end - start) / 2100);
         var fetchBefore = loader?.FetchStartedCount;
         var hitBefore = loader?.DecodedHitCount;
         void SampleVisuals()
@@ -318,8 +322,26 @@ internal static class UiPerformanceProbe
                     SampleVisuals();
                     nextSample = watch.Elapsed + SamplePeriod;
                 }
+                if (wheel is not null)
+                {
+                    // 每 55ms 送一个普通滚轮刻度，不逐帧写位置。行高估计在向下滚动时会收敛。
+                    var offset = scroller.VerticalOffset;
+                    if (offset != previousOffset) report.MovingSamples++;
+                    previousOffset = offset;
+                    if (offset >= scroller.ScrollableHeight - 1 || watch.Elapsed >= duration)
+                    {
+                        end = report.RequestedEndOffset = scroller.ScrollableHeight;
+                        complete.TrySetResult();
+                    }
+                    else if (watch.Elapsed >= nextDetent)
+                    {
+                        if (!wheel.TryScroll(-120)) throw new InvalidOperationException("当前窗口未启用滚轮动画。");
+                        nextDetent = watch.Elapsed + TimeSpan.FromMilliseconds(55);
+                    }
+                    return;
+                }
                 var progress = Math.Clamp(watch.Elapsed.TotalMilliseconds / ScrollWindow.TotalMilliseconds, 0, 1);
-                scroller.ChangeView(null, start + (end - start) * progress, null, true);
+                scroller.JumpTo(start + (end - start) * progress);
                 if (progress >= 1) complete.TrySetResult();
             }
             catch (Exception error) { complete.TrySetException(error); }
@@ -334,8 +356,8 @@ internal static class UiPerformanceProbe
             watch.Start();
             CompositionTarget.Rendering += OnRendering;
             // 启动一个真实滚动更新；后续位置只由真实渲染回调推进。
-            scroller.ChangeView(null, start + Math.Sign(end - start), null, true);
-            var watchdog = Task.Delay(ScrollWindow + TimeSpan.FromMilliseconds(400), token);
+            if (wheel is null) scroller.JumpTo(start + Math.Sign(end - start));
+            var watchdog = Task.Delay(duration + TimeSpan.FromMilliseconds(400), token);
             var finished = await Task.WhenAny(complete.Task, watchdog);
             token.ThrowIfCancellationRequested();
             if (ReferenceEquals(finished, complete.Task)) await complete.Task;
@@ -475,6 +497,7 @@ internal sealed class UiScrollMeasurement
     public double ElapsedMilliseconds { get; set; }
     public bool FrameTimingSupported { get; set; }
     public int RenderingCallbacks { get; set; }
+    public int MovingSamples { get; set; }
     public int DuplicateTimestamps { get; set; }
     public int ValidFrameIntervals { get; set; }
     public double? MedianFrameMilliseconds { get; set; }

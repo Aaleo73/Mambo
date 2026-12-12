@@ -31,14 +31,15 @@
             </controls:StateView.Actions>
         </controls:StateView>
         <!-- 首页的滚动条不显示，和原版一样 -->
-        <ScrollViewer x:Name="Scroller" Visibility="Collapsed" VerticalScrollBarVisibility="Hidden" ViewChanged="OnScrollViewChanged">
+        <ScrollView x:Name="Scroller" Visibility="Collapsed" ContentOrientation="Vertical" VerticalScrollBarVisibility="Hidden" ViewChanged="OnScrollViewChanged">
             <Grid>
                 <StackPanel x:Name="ContentPanel" Padding="0,0,0,32">
                     <Grid x:Name="HeroStage" Height="560">
                         <controls:HeroCarousel x:Name="Hero"/>
                         <controls:HeroCopySkeleton x:Name="HeroSkeleton" VerticalAlignment="Bottom" Margin="{StaticResource HomeHeroCopyMargin}" Visibility="Collapsed"/>
                     </Grid>
-                    <ItemsRepeater x:Name="RailList">
+                    <ItemsRepeater x:Name="RailList" VerticalCacheLength="1.5"
+                                   ElementPrepared="OnRailPrepared" ElementClearing="OnRailClearing">
                         <ItemsRepeater.ItemTemplate>
                             <DataTemplate x:DataType="vm:RailViewModel">
                                 <controls:CardRail Rail="{x:Bind}"/>
@@ -52,6 +53,6 @@
                     </controls:StateView.Actions>
                 </controls:StateView>
             </Grid>
-        </ScrollViewer>
+        </ScrollView>
     </Grid>
 </UserControl>

@@ -4,6 +4,7 @@ using Mambo.App.Images;
 using Mambo.App.Themes;
 using Mambo.App.Views.Controls;
 using Mambo.Core.Contracts;
+using Microsoft.Graphics.Canvas.Effects;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -23,6 +24,7 @@ public sealed partial class HeroBackdropPresenter : Grid, IDisposable
     private WindowMotionObserver? motionObserver;
     private WindowContrastObserver? contrastObserver;
     private ContainerVisual? root;
+    private LayerVisual? artwork;
     private CompositionLinearGradientBrush? mask;
     private SpriteVisual? scrim;
     private Layer? lower;
@@ -179,7 +181,6 @@ public sealed partial class HeroBackdropPresenter : Grid, IDisposable
                 dismissed = false;
                 root!.StopAnimation("Opacity");
                 lower!.SetSurface(null);
-                upper!.SetSurface(null);
                 target = null;
             }
             root!.Opacity = 1;
@@ -191,7 +192,6 @@ public sealed partial class HeroBackdropPresenter : Grid, IDisposable
             {
                 Settle();
                 lower!.SetSurface(null);
-                upper!.SetSurface(null);
                 target = lower;
                 committed?.Invoke();
                 return true;
@@ -206,7 +206,7 @@ public sealed partial class HeroBackdropPresenter : Grid, IDisposable
                 if (batch is not null)
                 {
                     if (!canAnimate) Settle();
-                    else if (reversing) StartFade(ReferenceEquals(target, upper) ? 1 : 0);
+                    else if (reversing) StartFade();
                 }
                 prepared.Dispose();
                 return await CompleteCommitAsync();
@@ -217,9 +217,6 @@ public sealed partial class HeroBackdropPresenter : Grid, IDisposable
             {
                 Settle();
                 lower.SetSurface(prepared.TakeSurface());
-                upper!.SetSurface(null);
-                lower.Visual.Opacity = 1;
-                upper.Visual.Opacity = 0;
                 target = lower;
                 committed?.Invoke();
                 if (revealing && canAnimate) FadeRoot(0, 1, Motion.Content, Motion.EaseOut);
@@ -228,10 +225,10 @@ public sealed partial class HeroBackdropPresenter : Grid, IDisposable
 
             upper!.SetSurface(prepared.TakeSurface());
             upper.Visual.Opacity = 0;
-            lower.Visual.Opacity = 1;
+            artwork!.Children.InsertAtTop(upper.Visual);
             target = upper;
             committed?.Invoke();
-            StartFade(1);
+            StartFade();
             return await CompleteCommitAsync();
         }
         finally
@@ -264,10 +261,21 @@ public sealed partial class HeroBackdropPresenter : Grid, IDisposable
         var compositor = ElementCompositionPreview.GetElementVisual(this).Compositor;
         root = compositor.CreateContainerVisual();
         mask = HeroArt.CreateEdgeFade(compositor);
-        lower = new Layer(compositor, mask);
-        upper = new Layer(compositor, mask);
-        root.Children.InsertAtTop(lower.Visual);
-        root.Children.InsertAtTop(upper.Visual);
+        // 先合成两张图，再统一渐隐。分别遮罩后叠加会让半透明区变实，撤掉旧图时透明度突变。
+        using var effect = new AlphaMaskEffect
+        {
+            Source = new CompositionEffectSourceParameter("Artwork"),
+            AlphaMask = new CompositionEffectSourceParameter("EdgeFade"),
+        };
+        using var factory = compositor.CreateEffectFactory(effect);
+        var brush = factory.CreateBrush();
+        brush.SetSourceParameter("EdgeFade", mask);
+        artwork = compositor.CreateLayerVisual();
+        artwork.Effect = brush; // 未绑定的 Artwork 输入由 LayerVisual 的子树提供。
+        lower = new Layer(compositor);
+        upper = new Layer(compositor);
+        artwork.Children.InsertAtTop(lower.Visual);
+        root.Children.InsertAtTop(artwork);
         scrim = HeroArt.CreateCopyScrim(compositor, mask);
         root.Children.InsertAtTop(scrim);
         ElementCompositionPreview.SetElementChildVisual(this, root);
@@ -275,9 +283,9 @@ public sealed partial class HeroBackdropPresenter : Grid, IDisposable
         ApplyGeometry();
     }
 
-    private void StartFade(float opacity)
+    private void StartFade()
     {
-        // Target-only keyframes inherit the compositor's current opacity on reversal.
+        // 中途反向只改终点，沿用合成器当前的混合比例。
         ReleaseBatch();
         var compositor = upper!.Visual.Compositor;
         batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
@@ -287,7 +295,7 @@ public sealed partial class HeroBackdropPresenter : Grid, IDisposable
         using var easing = Motion.CreateEasing(compositor, Motion.Symmetric);
         using var animation = compositor.CreateScalarKeyFrameAnimation();
         animation.Duration = Motion.Image;
-        animation.InsertKeyFrame(1, opacity, easing);
+        animation.InsertKeyFrame(1, ReferenceEquals(target, upper) ? 1 : 0, easing);
         upper.Visual.StartAnimation("Opacity", animation);
         batch.End();
     }
@@ -299,20 +307,13 @@ public sealed partial class HeroBackdropPresenter : Grid, IDisposable
 
     internal void Settle()
     {
+        if (batch is null) return;
         ReleaseBatch();
-        if (lower is null || upper is null) return;
-        lower.Visual.StopAnimation("Opacity");
-        upper.Visual.StopAnimation("Opacity");
-        if (ReferenceEquals(target, upper))
-        {
-            (lower, upper) = (upper, lower);
-            root!.Children.Remove(lower.Visual);
-            root.Children.InsertAtBottom(lower.Visual);
-        }
-        lower.Visual.Opacity = 1;
-        upper.Visual.Opacity = 0;
+        upper!.Visual.StopAnimation("Opacity");
+        if (ReferenceEquals(target, upper)) (lower, upper) = (upper, lower);
+        lower!.Visual.Opacity = 1;
+        artwork!.Children.Remove(upper!.Visual);
         upper.SetSurface(null);
-        target = lower;
     }
 
     private void ReleaseBatch()
@@ -329,7 +330,7 @@ public sealed partial class HeroBackdropPresenter : Grid, IDisposable
     }
 
     /// <param name="scroll">
-    /// 所属页面 ScrollViewer 的操纵属性集（页面要缓存同一个对象传进来）。给了就由合成器直接让背景跟着滚动，
+    /// 所属页面 ScrollView 的表达式属性集（页面要缓存同一个对象传进来）。给了就由合成器直接让背景跟着滚动，
     /// 和前景内容逐帧同步；不给则按 <paramref name="offset"/> 静态定位。
     /// </param>
     internal void UpdateGeometry(double offset, double width, double height, CompositionPropertySet? scroll = null)
@@ -357,8 +358,8 @@ public sealed partial class HeroBackdropPresenter : Grid, IDisposable
         scrollBinding?.Dispose();
         scrollBinding = null;
         if (scrollSource is null) { appliedOffset = float.NaN; return; }
-        // ScrollViewer 的 Translation.Y 是滚动偏移的相反数；过滚动回弹时不让背景往下掉。
-        scrollBinding = root.Compositor.CreateExpressionAnimation("Min(scroll.Translation.Y, 0)");
+        // 相对起点的滚动距离是 Position - MinPosition；过滚动回弹时不让背景往下掉。
+        scrollBinding = root.Compositor.CreateExpressionAnimation("Min(scroll.MinPosition.Y - scroll.Position.Y, 0)");
         scrollBinding.SetReferenceParameter("scroll", scrollSource);
         root.StartAnimation("Offset.Y", scrollBinding);
     }
@@ -378,8 +379,7 @@ public sealed partial class HeroBackdropPresenter : Grid, IDisposable
         }
         if (needSize)
         {
-            root.Size = size;
-            lower!.Visual.Size = upper!.Visual.Size = scrim!.Size = size;
+            root.Size = artwork!.Size = scrim!.Size = size;
             appliedSize = size;
         }
     }
@@ -418,7 +418,6 @@ public sealed partial class HeroBackdropPresenter : Grid, IDisposable
         CancelPreparation();
         Settle();
         lower?.SetSurface(null);
-        upper?.SetSurface(null);
         target = null;
         dismissed = false;
         if (root is null) return;
@@ -467,14 +466,16 @@ public sealed partial class HeroBackdropPresenter : Grid, IDisposable
         scrollBinding?.Dispose();
         scrollBinding = null;
         scrollSource = null;
-        lower?.Dispose();
-        upper?.Dispose();
         if (scrim?.Brush is CompositionMaskBrush scrimMask)
         {
             scrimMask.Source?.Dispose();
             scrimMask.Dispose();
         }
         scrim?.Dispose();
+        lower?.Dispose();
+        upper?.Dispose();
+        artwork?.Effect?.Dispose();
+        artwork?.Dispose();
         mask?.Dispose();
         root?.Dispose();
         root = null;
@@ -482,31 +483,24 @@ public sealed partial class HeroBackdropPresenter : Grid, IDisposable
 
     private sealed class Layer : IDisposable
     {
-        private readonly CompositionMaskBrush mask;
-        private CompositionSurfaceBrush? brush;
-        internal Layer(Compositor compositor, CompositionBrush edgeFade)
+        private readonly CompositionSurfaceBrush brush;
+        internal Layer(Compositor compositor)
         {
-            mask = compositor.CreateMaskBrush();
-            mask.Mask = edgeFade;
+            brush = compositor.CreateSurfaceBrush();
+            brush.Stretch = CompositionStretch.UniformToFill;
             Visual = compositor.CreateSpriteVisual();
-            Visual.Brush = mask;
-            Visual.Scale = Vector3.One;
+            Visual.RelativeSizeAdjustment = Vector2.One;
+            Visual.Brush = brush;
         }
         internal SpriteVisual Visual { get; }
         internal BackdropSurface? Surface { get; private set; }
         internal void SetSurface(BackdropSurface? surface)
         {
-            mask.Source = null;
-            brush?.Dispose();
-            brush = null;
+            brush.Surface = surface?.Surface;
             Surface?.Release();
             Surface = surface;
-            if (surface is null) return;
-            brush = Visual.Compositor.CreateSurfaceBrush(surface.Surface);
-            brush.Stretch = CompositionStretch.UniformToFill;
-            mask.Source = brush;
         }
-        public void Dispose() { SetSurface(null); Visual.Dispose(); mask.Dispose(); }
+        public void Dispose() { SetSurface(null); Visual.Dispose(); brush.Dispose(); }
     }
 }
 

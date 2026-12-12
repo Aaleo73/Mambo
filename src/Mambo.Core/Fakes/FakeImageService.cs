@@ -13,12 +13,19 @@ public sealed class FakeImageService(DemoCatalog catalog, FakeOperation operatio
     {
         ArgumentNullException.ThrowIfNull(image);
         if (pixelWidth <= 0 || string.IsNullOrWhiteSpace(image.ItemId) || Encoding.UTF8.GetByteCount(image.ItemId) > 256 ||
-            image.ItemId.Any(char.IsControl) || image.Index < 0 || !Enum.IsDefined(image.Kind) || !Enum.IsDefined(priority))
+            image.ItemId.Any(char.IsControl) || image.Index < 0 || !image.HasValidFrameSelector || !Enum.IsDefined(image.Kind) || !Enum.IsDefined(priority))
             throw new AppException(new AppError(AppErrorKind.Contract, ErrorCodes.InvalidArgument, "图片请求参数无效。", false));
         await operation.ExecuteAsync(cancellationToken).ConfigureAwait(false);
         var item = catalog.Find(image.ItemId);
         string title;
-        if (item is not null && item.Images.Any(candidate => candidate.ItemId == image.ItemId &&
+        if (item is { Kind: MediaKind.Movie or MediaKind.Episode or MediaKind.Video } &&
+            image.Kind is ImageKind.Thumbnail or ImageKind.Chapter)
+        {
+            title = image.PositionTicks is long ticks
+                ? TimeSpan.FromTicks(ticks).ToString("c", System.Globalization.CultureInfo.InvariantCulture)
+                : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"CHAPTER {(long)image.Index + 1}");
+        }
+        else if (item is not null && item.Images.Any(candidate => candidate.ItemId == image.ItemId &&
             candidate.Kind == image.Kind && candidate.Index == image.Index))
         {
             title = item.Name;
@@ -52,7 +59,10 @@ public sealed class FakeImageService(DemoCatalog catalog, FakeOperation operatio
         BinaryPrimitives.WriteInt16LittleEndian(pixels.AsSpan(26), 1);
         BinaryPrimitives.WriteInt16LittleEndian(pixels.AsSpan(28), 24);
         BinaryPrimitives.WriteInt32LittleEndian(pixels.AsSpan(34), stride * height);
-        var color = SHA256.HashData(Encoding.UTF8.GetBytes($"{image.ItemId}|{image.Kind}|{image.Tag}|{image.Index}"));
+        var identity = image.Kind == ImageKind.Thumbnail
+            ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{image.ItemId}|{image.Kind}|{image.Tag}|{image.PositionTicks}|{image.MediaSourceId}")
+            : $"{image.ItemId}|{image.Kind}|{image.Tag}|{image.Index}";
+        var color = SHA256.HashData(Encoding.UTF8.GetBytes(identity));
         for (var y = 0; y < height; y++)
         {
             if ((y & 63) == 0) cancellationToken.ThrowIfCancellationRequested();

@@ -1,6 +1,9 @@
 using System.Diagnostics;
+using System.Numerics;
+using Mambo.App.Shell;
 using Mambo.App.Themes;
 using Microsoft.UI;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -10,61 +13,56 @@ using Windows.System;
 
 namespace Mambo.App.Views.Controls;
 
-/// <summary>
-/// 竖向 ScrollViewer 的高刷平滑鼠标滚轮驱动：
-/// 在 ScrollViewer.Content 层拦截普通鼠标竖向滚轮（先于 ScrollViewer 默认步进处理），
-/// 精密触控板、触摸、笔、Shift/Ctrl 组合与横向滚轮完全交给系统原生处理；
-/// 按屏幕实际刷新率通过指数阻尼平滑推进偏移，消除离散滚轮步进在 144/165Hz 屏幕上的顿挫与视觉拖影。
-/// </summary>
+/// <summary>一次连续滚轮只启动一次 ScrollView 滚动；合成器叠加各刻度的位移。</summary>
 internal sealed class SmoothWheelScroller : IDisposable
 {
     private const double StepPerDetent = 132;
-    private const double Smoothing = 16.0;
-    private const double StopEpsilon = 0.4;
-    private const double RapidFlickWindowSeconds = 0.14;
-    private const double MaxVelocityBoost = 1.45;
-
-    private readonly ScrollViewer scroller;
-    private readonly UIElement wheelTarget;
+    private const int WheelDelta = 120;
+    private const int MaxFlicks = 5;
+    private static readonly TimeSpan RapidFlickWindow = TimeSpan.FromMilliseconds(100);
+    private static readonly ScrollingScrollOptions Instant = new(ScrollingAnimationMode.Disabled, ScrollingSnapPointsMode.Ignore);
+    private static readonly ScrollingScrollOptions Animated = new(ScrollingAnimationMode.Enabled, ScrollingSnapPointsMode.Ignore);
+    private static readonly string[] Channels = ["A", "B", "C", "D"];
+    private static readonly TimeSpan GlideDuration = TimeSpan.FromMilliseconds(180);
+    private readonly ScrollView scroller;
+    private readonly ScrollingInputKinds originalIgnoredInputs;
     private readonly PointerEventHandler wheelHandler;
-    private bool active;
-    private bool disposed;
-    private double currentOffset;
+    private int scrollId = -1;
+    private CompositionPropertySet? travel;
+    private CompositionScopedBatch? batch;
+    private Vector4 destinations;
+    private int channel;
     private double targetOffset;
-    private double lastAppliedOffset;
-    private long lastFrameTicks;
-    private long activityVersion;
+    private float pendingTravel;
+    private bool disposed;
     private long lastWheelTicks;
     private int lastWheelSign;
     private int consecutiveFlicks;
 
-    public SmoothWheelScroller(ScrollViewer scroller)
+    public SmoothWheelScroller(ScrollView scroller)
     {
         ArgumentNullException.ThrowIfNull(scroller);
         this.scroller = scroller;
-        if (scroller.Content is UIElement content)
-        {
-            if (content is Panel { Background: null } panel)
-                panel.Background = new SolidColorBrush(Colors.Transparent);
-            wheelTarget = content;
-        }
-        else
-        {
-            wheelTarget = scroller;
-        }
+        if (scroller.Content is Panel { Background: null } panel)
+            panel.Background = new SolidColorBrush(Colors.Transparent);
+        // 只关闭 ScrollView 自己的滚轮重定向。精密触控板仍由原生操作跟踪器处理，
+        // 横向轨道和子控件已消费的输入不重复处理。
+        originalIgnoredInputs = scroller.IgnoredInputKinds;
+        scroller.IgnoredInputKinds = originalIgnoredInputs | ScrollingInputKinds.MouseWheel;
         wheelHandler = OnPointerWheelChanged;
-        // 挂在内容元素上以早于 ScrollViewer 自身的 OnPointerWheelChanged 类处理器接管鼠标滚轮。
-        wheelTarget.AddHandler(UIElement.PointerWheelChangedEvent, wheelHandler, false);
+        scroller.AddHandler(UIElement.PointerWheelChangedEvent, wheelHandler, false);
+        scroller.ViewChanged += OnViewChanged;
+        scroller.ScrollAnimationStarting += OnScrollAnimationStarting;
+        scroller.ScrollCompleted += OnScrollCompleted;
         scroller.Unloaded += OnUnloaded;
     }
 
     public void Stop()
     {
-        if (!active) return;
-        active = false;
-        consecutiveFlicks = 0;
         lastWheelSign = 0;
-        CompositionTarget.Rendering -= OnRendering;
+        if (scrollId < 0) return;
+        ClearMotion();
+        if (scroller.IsLoaded) scroller.JumpTo(scroller.VerticalOffset);
     }
 
     public void Dispose()
@@ -72,119 +70,195 @@ internal sealed class SmoothWheelScroller : IDisposable
         if (disposed) return;
         disposed = true;
         Stop();
-        wheelTarget.RemoveHandler(UIElement.PointerWheelChangedEvent, wheelHandler);
+        scroller.RemoveHandler(UIElement.PointerWheelChangedEvent, wheelHandler);
+        scroller.IgnoredInputKinds = originalIgnoredInputs;
+        scroller.ViewChanged -= OnViewChanged;
+        scroller.ScrollAnimationStarting -= OnScrollAnimationStarting;
+        scroller.ScrollCompleted -= OnScrollCompleted;
         scroller.Unloaded -= OnUnloaded;
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e) => Stop();
 
-    private void OnPointerWheelChanged(object sender, PointerRoutedEventArgs e)
+    private void OnViewChanged(ScrollView sender, object args)
     {
-        if (disposed || e.Handled) return;
-        ScrollHoverGuard.NotifyWheelScroll();
-        if (!Motion.AnimationsEnabled || !Motion.IsActive(scroller) || !scroller.IsLoaded) return;
-        activityVersion = Motion.ActivityVersion;
-        if (e.Pointer.PointerDeviceType != PointerDeviceType.Mouse) return;
-
-        var properties = e.GetCurrentPoint(scroller).Properties;
-        if (properties.IsHorizontalMouseWheel) return;
-        var shift = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift) & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
-        var ctrl = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control) & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
-        if (shift || ctrl) return;
-
-        var rawDelta = properties.MouseWheelDelta;
-        if (rawDelta == 0) return;
-
-        var limit = scroller.ScrollableHeight;
-        if (limit <= 0.5) return;
-
-        var sign = rawDelta > 0 ? -1 : 1; // 向上滚（正值）减小偏移，向下滚（负值）增大偏移。
-        var now = Stopwatch.GetTimestamp();
-        if (lastWheelSign == sign && (now - lastWheelTicks) / (double)Stopwatch.Frequency <= RapidFlickWindowSeconds)
-            consecutiveFlicks = Math.Min(consecutiveFlicks + 1, 6);
-        else
-            consecutiveFlicks = 0;
-        lastWheelSign = sign;
-        lastWheelTicks = now;
-
-        var boost = 1.0 + Math.Min(consecutiveFlicks * 0.08, MaxVelocityBoost - 1.0);
-        var step = -(rawDelta / 120.0) * StepPerDetent * boost;
-
-        var actual = scroller.VerticalOffset;
-        if (!active || Math.Abs(actual - lastAppliedOffset) > 2.5)
-        {
-            currentOffset = actual;
-            targetOffset = actual;
-        }
-        else if ((targetOffset - currentOffset) * step < 0)
-        {
-            // 反向滚动立刻响应，不拖着旧方向的余量。
-            targetOffset = currentOffset;
-        }
-
-        var nextTarget = Math.Clamp(targetOffset + step, 0, limit);
-        if (Math.Abs(nextTarget - currentOffset) < StopEpsilon && !active)
-        {
-            // 已经顶到尽头：仍消耗滚轮事件，避免默认步进抖动。
-            e.Handled = true;
-            return;
-        }
-
-        targetOffset = nextTarget;
-        e.Handled = true;
-
-        if (!active)
-        {
-            active = true;
-            lastAppliedOffset = currentOffset;
-            lastFrameTicks = now;
-            CompositionTarget.Rendering += OnRendering;
-        }
+        if (scrollId >= 0 || sender.State != ScrollingInteractionState.Idle)
+            ScrollHoverGuard.NotifyWheelScroll();
     }
 
-    private void OnRendering(object? sender, object args)
+    private void OnScrollCompleted(ScrollView sender, ScrollingScrollCompletedEventArgs args)
     {
-        if (!active || disposed || !scroller.IsLoaded || !Motion.AnimationsEnabled)
-        {
-            Stop();
-            return;
-        }
-        // 失活会立即使祖先检查失效；同一次滚动的其余帧复用输入时的结果。
-        if (activityVersion != Motion.ActivityVersion)
-        {
-            if (!Motion.IsActive(scroller)) { Stop(); return; }
-            activityVersion = Motion.ActivityVersion;
-        }
+        // 拖动、键盘或其他程序滚动可以打断当前手势。
+        if (args.CorrelationId == scrollId) ClearMotion();
+    }
 
-        // 外部（拖动滚动条、键盘翻页、筛选重置回顶）改动了位置时立即交还控制权。
-        var actual = scroller.VerticalOffset;
-        if (Math.Abs(actual - lastAppliedOffset) > 2.5)
-        {
-            Stop();
-            return;
-        }
+    private void OnPointerWheelChanged(object sender, PointerRoutedEventArgs e)
+    {
+        if (e.Handled || e.Pointer.PointerDeviceType != PointerDeviceType.Mouse) return;
+        var properties = e.GetCurrentPoint(scroller).Properties;
+        if (properties.IsHorizontalMouseWheel) return;
+        var modifiers = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift) |
+            InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control);
+        if ((modifiers & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0) return;
+        e.Handled = TryScroll(properties.MouseWheelDelta);
+    }
 
-        var limit = scroller.ScrollableHeight;
-        targetOffset = Math.Clamp(targetOffset, 0, limit);
-        var remaining = targetOffset - currentOffset;
-        if (Math.Abs(remaining) <= StopEpsilon)
-        {
-            currentOffset = targetOffset;
-            lastAppliedOffset = currentOffset;
-            scroller.ChangeView(null, currentOffset, null, true);
-            Stop();
-            return;
-        }
-
-        var now = Stopwatch.GetTimestamp();
-        var dt = Math.Clamp((now - lastFrameTicks) / (double)Stopwatch.Frequency, 0.001, 0.05);
-        lastFrameTicks = now;
-
-        // 指数阻尼：与刷新率无关，60Hz/144Hz/165Hz 曲线完全一致。
-        var alpha = 1.0 - Math.Exp(-Smoothing * dt);
-        currentOffset = Math.Clamp(currentOffset + remaining * alpha, 0, limit);
-        lastAppliedOffset = currentOffset;
+    internal bool TryScroll(int delta)
+    {
+        if (disposed || delta == 0 || !scroller.IsLoaded || !Motion.IsActive(scroller)) return false;
         ScrollHoverGuard.NotifyWheelScroll();
-        scroller.ChangeView(null, currentOffset, null, true);
+        var limit = scroller.ScrollableHeight;
+        if (limit <= 0.5) return false;
+        var detents = -delta / (double)WheelDelta;
+        if (!Motion.AnimationsEnabled)
+        {
+            if (scrollId >= 0) ClearMotion();
+            lastWheelSign = 0;
+            return scroller.ScrollBy(0, detents * StepPerDetent, Instant) >= 0;
+        }
+        var sign = -Math.Sign(delta);
+        var reversing = lastWheelSign != sign;
+        var offset = scrollId < 0 || reversing ? scroller.VerticalOffset : targetOffset;
+        // 到边后不积攒未消费的刻度，否则分页扩容时会突然跳过新内容。
+        if (sign > 0 ? offset >= limit : offset <= 0)
+        {
+            if (reversing) Stop();
+            return true;
+        }
+        var now = Stopwatch.GetTimestamp();
+        // 按刻度而非事件次数加速；高分辨率鼠标的碎步按原比例移动。
+        if (reversing || Stopwatch.GetElapsedTime(lastWheelTicks, now) > RapidFlickWindow)
+            consecutiveFlicks = 0;
+        if (delta % WheelDelta == 0)
+        {
+            // 系统可能把多个刻度合成一个事件。前五格逐格递增，之后按满速结算。
+            var remaining = Math.Abs(delta / WheelDelta);
+            var boost = 0;
+            while (remaining > 0 && consecutiveFlicks < MaxFlicks)
+            {
+                boost += consecutiveFlicks++;
+                remaining--;
+            }
+            detents += sign * 0.18 * (boost + remaining * MaxFlicks);
+        }
+        else consecutiveFlicks = 0;
+        lastWheelSign = sign;
+        lastWheelTicks = now;
+        targetOffset = Math.Clamp(offset + detents * StepPerDetent, 0, limit);
+        if (scrollId < 0)
+        {
+            scrollId = scroller.ScrollTo(0, targetOffset, Animated);
+            return scrollId >= 0;
+        }
+
+        // ScrollTo 会排队，动画启动前的刻度已经累加到 targetOffset。
+        if (travel is null) return true;
+        if (reversing)
+        {
+            ResetTravel(travel, offset);
+            AddTravel(travel, (float)(targetOffset - offset));
+        }
+        else
+        {
+            // 一帧里可能涌入多个刻度。只更新一个分量，不能让所有分量都反复从起点加速。
+            if (pendingTravel == 0) CompositionTarget.Rendering += OnWheelFrame;
+            pendingTravel += (float)(targetOffset - offset);
+        }
+        return true;
+    }
+
+    private void OnWheelFrame(object? sender, object args)
+    {
+        // 同一轮 Rendering 中较早的回调可能已离页或反向。
+        if (pendingTravel == 0 || travel is null) return;
+        var distance = pendingTravel;
+        CancelPendingFrame();
+        AddTravel(travel, distance);
+    }
+
+    private void CancelPendingFrame()
+    {
+        if (pendingTravel == 0) return;
+        CompositionTarget.Rendering -= OnWheelFrame;
+        pendingTravel = 0;
+    }
+
+    private void OnScrollAnimationStarting(ScrollView sender, ScrollingScrollAnimationStartingEventArgs args)
+    {
+        if (scrollId < 0 || args.CorrelationId != scrollId) return;
+        var sources = sender.ExpressionAnimationSources;
+        var compositor = sources.Compositor;
+        travel = compositor.CreatePropertySet();
+        var offset = sender.VerticalOffset;
+        ResetTravel(travel, offset);
+
+        // 直接驱动真实滚动位置，虚拟化、滚动条和命中测试仍由 ScrollView 管理。
+        // 分页和行高估计都可能改变边界，不能在手势开始时把最大位置写死。
+        var position = compositor.CreateExpressionAnimation(
+            "Vector3(x, Clamp(scroll.MinPosition.Y + move.Start + move.A + move.B + move.C + move.D, scroll.MinPosition.Y, scroll.MaxPosition.Y), 0)");
+        position.SetScalarParameter("x", args.StartPosition.X);
+        position.SetReferenceParameter("move", travel);
+        position.SetReferenceParameter("scroll", sources);
+        args.Animation = position;
+        AddTravel(travel, (float)(targetOffset - offset));
+    }
+
+    private void ResetTravel(CompositionPropertySet offsets, double offset)
+    {
+        CancelPendingFrame();
+        offsets.InsertScalar("Start", (float)offset);
+        foreach (var name in Channels)
+        {
+            if (batch is not null) offsets.StopAnimation(name);
+            offsets.InsertScalar(name, 0);
+        }
+        destinations = default;
+        channel = 0;
+    }
+
+    private void AddTravel(CompositionPropertySet offsets, float distance)
+    {
+        // 连续滚动时交替推进四个分量。重用一个分量时其余分量仍有速度，不会整帧静止。
+        var compositor = offsets.Compositor;
+        // 首刻即刻响应，连滚把新增速度摊开，避免每个刻度都瞬间加速。
+        using var easing = destinations == Vector4.Zero
+            ? compositor.CreateCubicBezierEasingFunction(new Vector2(0.28f, 0.78f), new Vector2(0.45f, 1))
+            : compositor.CreateCubicBezierEasingFunction(new Vector2(0.24f, 0.34f), new Vector2(0.38f, 1));
+        using var glide = compositor.CreateScalarKeyFrameAnimation();
+        glide.Duration = GlideDuration;
+        destinations[channel] += distance;
+        glide.InsertKeyFrame(1, destinations[channel], easing);
+        ReleaseBatch();
+        batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+        batch.Completed += OnGlideCompleted;
+        offsets.StartAnimation(Channels[channel], glide);
+        batch.End();
+        channel = (channel + 1) % Channels.Length;
+    }
+
+    private void OnGlideCompleted(object sender, CompositionBatchCompletedEventArgs args)
+    {
+        if (!ReferenceEquals(sender, batch) || pendingTravel != 0) return;
+        // 表达式没有自然结束点，最后一段走完后提交落点，交还原生空闲状态。
+        ClearMotion();
+        if (scroller.IsLoaded && scroller.State == ScrollingInteractionState.Animation)
+            scroller.JumpTo(Math.Clamp(targetOffset, 0, scroller.ScrollableHeight));
+    }
+
+    private void ReleaseBatch()
+    {
+        if (batch is null) return;
+        batch.Completed -= OnGlideCompleted;
+        batch.Dispose();
+        batch = null;
+    }
+
+    private void ClearMotion()
+    {
+        scrollId = -1;
+        CancelPendingFrame();
+        ReleaseBatch();
+        travel?.Dispose();
+        travel = null;
     }
 }

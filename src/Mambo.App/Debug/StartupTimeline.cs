@@ -194,12 +194,13 @@ internal static class StartupTimeline
                 }
                 var isScrollViewer = element is Microsoft.UI.Xaml.Controls.ScrollViewer;
                 var isScrollView = element is Microsoft.UI.Xaml.Controls.ScrollView;
-                if (isScrollViewer)
+                if (isScrollViewer) scrollViewerAncestors++;
+                if (isScrollView)
                 {
-                    scrollViewerAncestors++;
+                    scrollViewAncestors++;
                     if (!geometry.HasOuterScrollViewer)
                     {
-                        var scroller = (Microsoft.UI.Xaml.Controls.ScrollViewer)element;
+                        var scroller = (Microsoft.UI.Xaml.Controls.ScrollView)element;
                         geometry.HasOuterScrollViewer = true;
                         geometry.ScrollViewerWidth = Finite(scroller.ActualWidth);
                         geometry.ScrollViewerHeight = Finite(scroller.ActualHeight);
@@ -209,10 +210,9 @@ internal static class StartupTimeline
                         geometry.VerticalOffset = Finite(scroller.VerticalOffset);
                     }
                 }
-                if (isScrollView) scrollViewAncestors++;
                 Windows.Foundation.Rect bounds = default;
                 var boundsAvailable = false;
-                if (isScrollViewer || element is CardBase)
+                if (isScrollView || isScrollViewer || element is CardBase)
                 {
                     try
                     {
@@ -221,7 +221,7 @@ internal static class StartupTimeline
                         boundsAvailable = true;
                         clip.Intersect(bounds);
                         if (clip.IsEmpty || clip.Width <= 0 || clip.Height <= 0)
-                            Exclude(isScrollViewer ? "EmptyScrollViewerClip" : "EmptyCardClip");
+                            Exclude(element is CardBase ? "EmptyCardClip" : "EmptyScrollViewerClip");
                     }
                     catch (Exception)
                     {
@@ -272,7 +272,7 @@ internal static class StartupTimeline
 
     private static double Finite(double number) => double.IsFinite(number) ? number : 0;
 
-    // 排除虚拟化预取区：必须与首页及每层 ScrollViewer 的实际视口相交。
+    // 排除虚拟化预取区：必须与首页及每层滚动容器的实际视口相交。
     private static IEnumerable<MediaItem> VisibleHomeItems(HomePage page)
     {
         var viewport = new Windows.Foundation.Rect(0, 0, page.ActualWidth, page.ActualHeight);
@@ -284,7 +284,7 @@ internal static class StartupTimeline
             if (node is FrameworkElement element)
             {
                 if (!element.IsLoaded) yield break;
-                if (element is Microsoft.UI.Xaml.Controls.ScrollViewer or CardBase)
+                if (element is Microsoft.UI.Xaml.Controls.ScrollViewer or Microsoft.UI.Xaml.Controls.ScrollView or CardBase)
                 {
                     var bounds = element.TransformToVisual(page).TransformBounds(
                         new Windows.Foundation.Rect(0, 0, element.ActualWidth, element.ActualHeight));

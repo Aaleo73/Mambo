@@ -50,6 +50,18 @@ public sealed class FakeImageTests
     }
 
     [Fact]
+    public async Task TimelineFramesAreDeterministicLandscapeImagesDistinctByPosition()
+    {
+        var service = new FakeImageService(new DemoCatalog(), new FakeOperation(new FakeOptions { Delay = TimeSpan.Zero }));
+        var frame = new ImageRef("demo-movie-0001", ImageKind.Thumbnail, "shared") { PositionTicks = 0 };
+        var token = TestContext.Current.CancellationToken;
+        var first = (await service.FetchAsync(frame, 160, cancellationToken: token)).ToArray();
+        Assert.Equal(90, BinaryPrimitives.ReadInt32LittleEndian(first.AsSpan(22)));
+        Assert.Equal(first, (await service.FetchAsync(frame, 160, cancellationToken: token)).ToArray());
+        Assert.NotEqual(first, (await service.FetchAsync(frame with { PositionTicks = TimeSpan.TicksPerMinute }, 160, cancellationToken: token)).ToArray());
+    }
+
+    [Fact]
     public async Task CancellationAndConfiguredFailureReturnNoImage()
     {
         var clock = new FakeTimeProvider();

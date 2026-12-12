@@ -82,7 +82,8 @@ Mambo/
 ### 3.1 libmpv 加载与事件模型
 
 - **动态解析**：通过 `NativeLibrary.SetDllImportResolver` 按 `<BaseDir>\mpv\libmpv-2.dll` → `<BaseDir>\libmpv-2.dll` 加载，并由 `MpvRuntime.Probe()` 校验 API 版本与 `d3d11-output-mode=composition` 可用性（启动后台预热）。
-- **句柄与生命周期**：每个播放会话创建一个独立 mpv 实例，由 `MpvHandle : SafeHandleZeroOrMinusOneIsInvalid` 保护；所有属性写入与命令均为异步，UI 线程永不阻塞等待 mpv。
+- **句柄与生命周期**：每个播放会话拥有独立的主播放实例，由 `MpvHandle : SafeHandleZeroOrMinusOneIsInvalid` 保护；所有属性写入与命令均为异步，UI 线程永不阻塞等待 mpv。
+- **进度条预览**：优先用服务器的预览图和章节图；两者都不可用时，按需用独立的静音解码器读取同一条已解析的直连片源，不向主播放实例发 seek，也不重复上报播放。只排队最新位置，换片时取消，闲置 20 秒释放解码器。界面只接收当前条目的小尺寸像素，取帧结果仅缓存在内存中。
 - **专用事件线程**：`MpvCore` 后台循环调用 `mpv_wait_event`，立即拷贝事件数据为 `EngineEvent` 写入单读者 `Channel<EngineEvent>`；收到 `VIDEO_RECONFIG` 时读取 `display-swapchain`（借用指针，事件线程 `AddRef` 后经 `MpvSwapChain` 交 UI 线程绑定后释放）。
 - **DPI、无闪烁缩放与圆角黑框**：
   - 交换链经 `SwapChainPanelInterop` 绑定到 `SwapChainPanel`，并用 `IDXGISwapChain2::SetMatrixTransform(1/scale, 1/scale)` 适配 `XamlRoot.RasterizationScale`。
@@ -116,8 +117,8 @@ Mambo/
 - **Core 层**：`ImageFetcher` 按 Hero > Visible > Prefetch 优先级合并在途请求，最多 12 路 HTTP/2 并发。下载完成后将字节放入 64 MiB 内存 LRU 并交付解码。带 Tag 的图片进入单写入者队列，待写及在写合计上限为 32 项、32 MiB，满时跳过本次磁盘缓存。磁盘预算为 512 MiB，支持 8 路并发读；写入者累计写入 32 MiB 后检查预算。清缓存时统一失效旧代写入。
 - **App 层**：
   - `DecodedImageCache`：UI 线程 O(1) 双层 LRU（**240 张强引用 + 512 张弱引用上限**），按 `(ImageRef, 物理像素宽)` 缓存并带代次隔离（换账号/清缓存立即失效）。
-  - `ImageLoader`：相同 `(ImageRef, 物理像素宽)` **在途合并** + **6 路并发解码门控**，并在解码流创建阶段避免跨套间死锁。
-  - `RemoteImage`：已有成图时调整窗口宽度防抖 **110ms** 避免拖拽风暴；本地缓存命中直接落位，冷图仅在无父级转场时淡入；容器回收或卸载时取消请求。
+  - `ImageLoader`：卡片冷图每帧最多启动 4 个请求，同图同物理像素宽在途合并。创建 WinRT 流、写入和解码共用 6 路门控，流和位图在同一 UI 套间创建。已解码命中、Hero 和时间轴预览不排卡片队列。
+  - `RemoteImage`：已有成图时调整窗口宽度防抖 **110ms** 避免拖拽风暴；滚动中或本地缓存命中直接落位，冷图只在静止且无父级转场时淡入；容器换绑或卸载时取消请求。
 
 ## 5. 界面、导航、动效与更新器
 
@@ -125,7 +126,7 @@ Mambo/
 - **自建导航与 6 页热缓存**：`Navigator` + `PageHost` 取代 `Frame`，LRU 保留最多 **6 个活跃页面实例**（首页常驻），返回活跃页瞬时恢复滚动与布局；淘汰页面从 ViewState 重建并由 `PagedScrollRestorer` 恢复偏移。
 - **空间感转场与高刷滚轮**：
   - `BrowseTransitionCoordinator` + `PageHost` 驱动 GPU 合成空间转场（列表 ↔ 详情景深缩放、同级双向轻移、详情间横移）；`HeroBackdropPresenter` 作为窗口唯一背景宿主经表达式绑定随滚动同帧移动。
-  - 全站竖向滚动接入 `SmoothWheelScroller`（按显示器实际刷新率指数阻尼平滑普通鼠标滚轮，触控板原生）与 `ScrollHoverGuard`（滚动期间 180ms 抑制静止指针下卡片悬停抖动）。
+  - 浏览页与侧栏使用 `ScrollView`。`SmoothWheelScroller` 让一次连续滚轮共用一次合成器滚动，后续刻度叠加位移，反向从当前位置重新起步。列表虚拟化、滚动条与命中测试都跟随真实滚动位置；触控板、触摸、键盘保留原生行为。`ScrollHoverGuard` 在滚动期间和停下后 180ms 内抑制静止指针下卡片悬停抖动。
   - 最近播放移除卡片由 `ReflowAnimator` 执行 GPU FLIP 补位；侧栏由 `SidebarView` 驱动悬停磁吸与跨项液滴滑移。
   - 详细视觉令牌与 WinUI/AOT 避坑规则见 [decisions/visual-design-system.md](decisions/visual-design-system.md)。
 - **播放层覆盖架构**：`PlayerOverlay` 作为 `ShellView` 的覆盖层与底层浏览页共存，通过 `PlayerFoldTransition` 执行 480ms Y 轴翻折切换；关闭时先停焦点并解绑 `VideoSurface`，冻结静态 XAML 退场后释放全部资源。

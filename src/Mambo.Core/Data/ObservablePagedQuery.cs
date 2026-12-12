@@ -88,7 +88,7 @@ public class ObservablePagedQuery<T> : IPagedQuery<T>
             active = completion.Task;
             activeRefresh = refresh;
             requestGeneration = ++generation;
-            offset = refresh ? 0 : items.Length;
+            offset = refresh ? 0 : lastPage?.NextOffset ?? items.Length;
             loading = true;
         }
         Notify();
@@ -107,7 +107,7 @@ public class ObservablePagedQuery<T> : IPagedQuery<T>
             if (page.Items.IsDefault || page.Items.Length > pageSize || page.TotalCount < 0 ||
                 (page.TotalCount is { } count && (count < offset + page.Items.Length ||
                     page.HasMore != (offset + page.Items.Length < count))) ||
-                (page.HasMore && page.Items.IsEmpty))
+                (page.HasMore && page.Items.IsEmpty && !(page.NextOffset > offset)))
                 throw new AppException(new AppError(AppErrorKind.Contract, "demo.invalid_page", "演示分页结果无效。", false));
             lock (gate)
             {

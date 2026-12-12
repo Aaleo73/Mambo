@@ -13,8 +13,8 @@ using Microsoft.UI.Xaml.Media;
 namespace Mambo.App.Debug;
 
 /// <summary>
-/// 在真实假数据页面上验证淘汰后的滚动恢复。恢复阶段只观察 ScrollViewer，
-/// 不替页面补页或调用 ChangeView；报告不保存路由参数、搜索文本或媒体元数据。
+/// 在真实假数据页面上验证淘汰后的滚动恢复。恢复阶段只观察 ScrollView，
+/// 不替页面补页或调用 ScrollTo；报告不保存路由参数、搜索文本或媒体元数据。
 /// </summary>
 internal static class NavigationSmoke
 {
@@ -47,7 +47,7 @@ internal static class NavigationSmoke
         // 只在以上全部假服务、当前窗口和 UI 线程守卫通过后开启；不触发调试断点。
         debugSettings.LayoutCycleTracingLevel = LayoutCycleTracingLevel.High;
         report.LayoutCycleTracingEnabled = true;
-        async Task CheckpointAsync(string stage, ScrollViewer? scroller = null, int loadedItems = 0, int stepIndex = 0)
+        async Task CheckpointAsync(string stage, ScrollView? scroller = null, int loadedItems = 0, int stepIndex = 0)
         {
             report.Stage = stage;
             report.ActivePageKind = (int)navigation.Current.Route.Kind;
@@ -147,9 +147,9 @@ internal static class NavigationSmoke
                 Mark(report, "SearchReplaceCreatesNewEntry", !ReferenceEquals(entry, replacedEntry));
                 await WaitAsync(() => SearchReady(page), "SearchReplacementData", token);
                 Mark(report, "SearchReplacementStartsAtTop", Scroller(page).VerticalOffset <= OffsetTolerance);
-                await PrepareSearchAsync(page, scenario,
-                    (stage, count) => CheckpointAsync(stage, Scroller(page), count), token);
-                var savedCounts = page.ViewModel.Groups.ToDictionary(group => group.LibraryId, group => group.Cards.Items.Count, StringComparer.Ordinal);
+                await PrepareGridAsync(page.ViewModel.Cards, Scroller(page), scenario,
+                    (stage, count) => CheckpointAsync(stage, Scroller(page), count), token, page.ViewModel.LoadMoreAsync);
+                var savedCount = page.ViewModel.Cards.Items.Count;
                 var fillers = Fillers();
                 await VisitAsync(window, navigation, fillers, token,
                     index => CheckpointAsync("SearchSavedPageEviction", stepIndex: index));
@@ -159,12 +159,11 @@ internal static class NavigationSmoke
                 Mark(report, "SearchBackReplacedEntryIdentity", ReferenceEquals(navigation.Current, entry));
                 var restored = await CurrentAsync<SearchPage>(window, token);
                 Mark(report, "SearchBackNewPage", !ReferenceEquals(page, restored));
-                bool CountsRestored() => SearchReady(restored) && savedCounts.All(pair =>
-                    restored.ViewModel.Groups.Any(group => group.LibraryId == pair.Key && group.Cards.Items.Count >= pair.Value));
-                await CheckpointAsync("SearchRestoreObserve", Scroller(restored), restored.ViewModel.Groups.Sum(group => group.Cards.Items.Count));
+                bool CountsRestored() => SearchReady(restored) && restored.ViewModel.Cards.Items.Count >= savedCount;
+                await CheckpointAsync("SearchRestoreObserve", Scroller(restored), restored.ViewModel.Cards.Items.Count);
                 await ObserveRestoreAsync(Scroller(restored), CountsRestored, scenario, token);
                 Mark(report, "SearchBackOffsetWithinTolerance", scenario.OffsetDifference <= OffsetTolerance);
-                Mark(report, "SearchGroupPagesRestored", CountsRestored());
+                Mark(report, "SearchPagesRestored", CountsRestored());
                 await CheckpointAsync("SearchBackToAnchor");
                 Mark(report, "SearchReplaceBackSkipsOldQuery", navigation.GoBack() && ReferenceEquals(navigation.Current, anchor));
                 await CurrentAsync<HomePage>(window, token);
@@ -177,7 +176,7 @@ internal static class NavigationSmoke
                     "SearchForwardOffset", token, stable: true);
                 scenario.ForwardOffset = forwardScroller.VerticalOffset;
                 Mark(report, "SearchForwardOffsetWithinTolerance", Math.Abs(scenario.ForwardOffset.Value - scenario.ExpectedOffset) <= OffsetTolerance);
-                await CheckpointAsync("SearchCompleted", forwardScroller, forwardPage.ViewModel.Groups.Sum(group => group.Cards.Items.Count));
+                await CheckpointAsync("SearchCompleted", forwardScroller, forwardPage.ViewModel.Cards.Items.Count);
             }, token);
             await CheckpointAsync("RestoreStartingRoute");
         }
@@ -375,15 +374,14 @@ internal static class NavigationSmoke
         _ => false,
     });
 
-    private static ScrollViewer Scroller(FrameworkElement page) => page.FindName("Scroller") as ScrollViewer
+    private static ScrollView Scroller(FrameworkElement page) => page.FindName("Scroller") as ScrollView
         ?? throw new ProbeFailure("ScrollerNotFound", "Unsupported");
 
     private static bool Ready(PagedCards cards) => cards.IsInitialized && !cards.IsLoadingFirst && !cards.IsLoadingMore && !cards.HasError && !cards.HasMoreError;
-    private static bool SearchReady(SearchPage page) => !page.ViewModel.IsLoading && !page.ViewModel.HasError &&
-        page.ViewModel.Groups.Count > 0 && page.ViewModel.Groups.All(group => Ready(group.Cards));
+    private static bool SearchReady(SearchPage page) => Ready(page.ViewModel.Cards);
 
-    private static async Task PrepareGridAsync(PagedCards cards, ScrollViewer scroller, NavigationScrollScenario scenario,
-        Func<string, int, Task> checkpoint, CancellationToken token)
+    private static async Task PrepareGridAsync(PagedCards cards, ScrollView scroller, NavigationScrollScenario scenario,
+        Func<string, int, Task> checkpoint, CancellationToken token, Func<Task>? loadMore = null)
     {
         await checkpoint(scenario.Name + "FixtureInitialLayout", cards.Items.Count);
         await WaitAsync(() => Ready(cards), "GridInitialData", token);
@@ -398,7 +396,7 @@ internal static class NavigationSmoke
             if (watch.Elapsed >= StepBudget) throw new ProbeFailure("FixturePagingTimedOut");
             if (!cards.HasMore) throw new ProbeFailure("FixtureDepthUnavailable", "Unsupported");
             await checkpoint(scenario.Name + "FixtureLoadMore", cards.Items.Count);
-            await cards.LoadMoreAsync().WaitAsync(StepBudget, token);
+            await (loadMore?.Invoke() ?? cards.LoadMoreAsync()).WaitAsync(StepBudget, token);
             await WaitAsync(() => Ready(cards), "GridAdditionalPage", token);
             await LayoutAsync(scroller, token);
         }
@@ -408,36 +406,7 @@ internal static class NavigationSmoke
         await checkpoint(scenario.Name + "FixtureOffsetSaved", cards.Items.Count);
     }
 
-    private static async Task PrepareSearchAsync(SearchPage page, NavigationScrollScenario scenario,
-        Func<string, int, Task> checkpoint, CancellationToken token)
-    {
-        await checkpoint("SearchFixtureInitialLayout", page.ViewModel.Groups.Sum(group => group.Cards.Items.Count));
-        await WaitAsync(() => SearchReady(page), "SearchInitialData", token);
-        var scroller = Scroller(page);
-        await LayoutAsync(scroller, token);
-        scenario.InitialLoadedItems = page.ViewModel.Groups.Sum(group => group.Cards.Items.Count);
-        scenario.InitialScrollableHeight = scroller.ScrollableHeight;
-        var target = Math.Max(scroller.ViewportHeight * 2.5, scroller.ScrollableHeight + scroller.ViewportHeight * 1.25);
-        var watch = Stopwatch.StartNew();
-        while (scroller.ScrollableHeight < target || page.ViewModel.Groups.Sum(group => group.Cards.Items.Count) <= scenario.InitialLoadedItems)
-        {
-            token.ThrowIfCancellationRequested();
-            if (watch.Elapsed >= StepBudget) throw new ProbeFailure("SearchFixturePagingTimedOut");
-            var group = page.ViewModel.Groups.FirstOrDefault(group => group.Cards.HasMore);
-            if (group is null) throw new ProbeFailure("SearchFixtureDepthUnavailable", "Unsupported");
-            // 使用当前真实页面的分页命令，与“加载更多”按钮调用相同观察。
-            await checkpoint("SearchFixtureLoadMore", page.ViewModel.Groups.Sum(group => group.Cards.Items.Count));
-            await group.Cards.LoadMoreAsync().WaitAsync(StepBudget, token);
-            await WaitAsync(() => SearchReady(page), "SearchAdditionalPage", token);
-            await LayoutAsync(scroller, token);
-        }
-        scenario.LoadedItemsAtSave = page.ViewModel.Groups.Sum(group => group.Cards.Items.Count);
-        await checkpoint("SearchFixtureSetOffset", scenario.LoadedItemsAtSave);
-        await SetFixtureOffsetAsync(scroller, target, scenario, token);
-        await checkpoint("SearchFixtureOffsetSaved", page.ViewModel.Groups.Sum(group => group.Cards.Items.Count));
-    }
-
-    private static async Task LayoutAsync(ScrollViewer scroller, CancellationToken token)
+    private static async Task LayoutAsync(ScrollView scroller, CancellationToken token)
     {
         double? previous = null;
         await WaitAsync(() =>
@@ -449,11 +418,11 @@ internal static class NavigationSmoke
         }, "StableScrollerLayout", token, stable: true);
     }
 
-    private static async Task SetFixtureOffsetAsync(ScrollViewer scroller, double target, NavigationScrollScenario scenario, CancellationToken token)
+    private static async Task SetFixtureOffsetAsync(ScrollView scroller, double target, NavigationScrollScenario scenario, CancellationToken token)
     {
         scenario.ViewportHeight = scroller.ViewportHeight;
         scenario.ExpectedOffset = target;
-        scroller.ChangeView(null, target, null, true);
+        scroller.JumpTo(target);
         await WaitAsync(() => Math.Abs(scroller.VerticalOffset - target) <= OffsetTolerance, "SetDeepFixtureOffset", token, stable: true);
         scenario.OffsetAtSave = scroller.VerticalOffset;
         if (scenario.OffsetAtSave <= scenario.InitialScrollableHeight + OffsetTolerance || scenario.OffsetAtSave < scenario.ViewportHeight * 2)
@@ -479,7 +448,7 @@ internal static class NavigationSmoke
         }
     }
 
-    private static async Task ObserveRestoreAsync(ScrollViewer scroller, Func<bool> dataReady, NavigationScrollScenario scenario, CancellationToken token)
+    private static async Task ObserveRestoreAsync(ScrollView scroller, Func<bool> dataReady, NavigationScrollScenario scenario, CancellationToken token)
     {
         var watch = Stopwatch.StartNew();
         try

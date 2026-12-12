@@ -25,6 +25,7 @@ public sealed partial class LandscapeCard : CardBase
     public LandscapeCard()
     {
         InitializeComponent();
+        CardArtClip.Attach(Art, Stroke.CornerRadius);
         TrackMotion(Layout);
         ApplySizing();
         SetActionVisuals(visible: false, animate: false);
@@ -66,6 +67,7 @@ public sealed partial class LandscapeCard : CardBase
 
     protected override void OnCardReset()
     {
+        if (!removing) return;
         removing = false;
         Motion.SetOpacity(Layout, 1f);
         Motion.SetScale(Layout, Vector3.One);

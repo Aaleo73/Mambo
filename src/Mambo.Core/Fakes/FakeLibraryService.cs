@@ -1,6 +1,5 @@
 using System.Collections.Immutable;
 using System.Globalization;
-using System.Text;
 using Mambo.Core.Contracts;
 
 namespace Mambo.Core.Fakes;
@@ -94,10 +93,6 @@ public sealed class FakeLibraryService : ILibraryService
             return catalog.AllItems.Where(item => item.Kind == MediaKind.Episode && item.SeasonId == seasonId)
                 .OrderBy(item => item.IndexNumber).ToImmutableArray();
         }, pageSize, scopeToken);
-    public IQuery<ImmutableArray<SearchGroup>> ObserveSearchGroups(CancellationToken scopeToken = default) =>
-        Observe("search-groups", () => catalog.Libraries.Select((library, index) => new SearchGroup(library.Id, library.Name, index))
-            .ToImmutableArray(), scopeToken);
-
     // 合成目录已全部驻留内存，无需额外 I/O；与真实服务的悬停入口保持一致。
     public void PrefetchDetail(string itemId) { _ = catalog.Find(itemId); }
 
@@ -121,20 +116,18 @@ public sealed class FakeLibraryService : ILibraryService
         if (tasks.Length > 0) await Task.WhenAll(tasks).ConfigureAwait(false);
     }
 
-    public IPagedQuery<MediaItem> ObserveSearch(string libraryId, string searchText, int pageSize = 24,
+    public IPagedQuery<MediaItem> ObserveSearch(string searchText, int pageSize = 24,
         CancellationToken scopeToken = default)
     {
-        ArgumentNullException.ThrowIfNull(searchText);
-        var normalized = NormalizeSearch(searchText);
+        var normalized = LibrarySearchTerm.FromInput(searchText);
         return Paged("search", () =>
         {
-            RequireLibrary(libraryId);
             if (normalized.Length == 0) return [];
-            return catalog.AllItems.Where(item => item.LibraryId == libraryId && item.Kind is
+            return catalog.AllItems.Where(item => item.Kind is
                     MediaKind.Movie or MediaKind.Series or MediaKind.Video or MediaKind.Episode)
                 .Select(item => (Item: item, Rank: SearchRank(item.Name, normalized)))
                 .Where(match => match.Rank < 3 ||
-                    (match.Item.SeriesName is { } seriesName && NormalizeSearch(seriesName).Contains(normalized, StringComparison.OrdinalIgnoreCase)))
+                    (match.Item.SeriesName is { } seriesName && LibrarySearchTerm.Normalize(seriesName).Contains(normalized, StringComparison.OrdinalIgnoreCase)))
                 .Select(match =>
                 {
                     if (match.Item.Kind != MediaKind.Episode || match.Item.SeriesId is not { } seriesId) return match;
@@ -241,20 +234,9 @@ public sealed class FakeLibraryService : ILibraryService
 
     private static int SearchRank(string title, string normalizedSearch)
     {
-        var normalizedTitle = NormalizeSearch(title);
+        var normalizedTitle = LibrarySearchTerm.Normalize(title);
         return normalizedTitle.Equals(normalizedSearch, StringComparison.OrdinalIgnoreCase) ? 0
             : normalizedTitle.StartsWith(normalizedSearch, StringComparison.OrdinalIgnoreCase) ? 1
             : normalizedTitle.Contains(normalizedSearch, StringComparison.OrdinalIgnoreCase) ? 2 : 3;
-    }
-
-    private static string NormalizeSearch(string value)
-    {
-        var normalized = value.Normalize(NormalizationForm.FormKC);
-        var builder = new StringBuilder(normalized.Length);
-        foreach (var rune in normalized.EnumerateRunes())
-        {
-            if (Rune.IsLetterOrDigit(rune)) builder.Append(rune.ToString());
-        }
-        return builder.ToString();
     }
 }

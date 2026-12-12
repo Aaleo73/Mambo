@@ -26,17 +26,17 @@ public sealed partial class MediaCardViewModel
         Item = item;
         Id = item.Id;
         var episode = item.Kind == MediaKind.Episode;
+        var fraction = Progress(item);
         Title = context == CardContext.ContinueWatching && episode && !string.IsNullOrEmpty(item.SeriesName) ? item.SeriesName! : item.Name;
         Subtitle = context switch
         {
             CardContext.ContinueWatching => episode ? EpisodeLine(item) : Year(item),
-            CardContext.Library => JoinParts(Year(item), ProgressPercent(item)),
+            CardContext.Library when fraction > 0 => JoinParts(Year(item), string.Create(CultureInfo.InvariantCulture, $"{fraction * 100:0}%")),
             CardContext.Latest when episode => EpisodeCode(item),
             _ => Year(item),
         };
         Image = landscape ? ImagePicker.Landscape(item) : ImagePicker.First(item, ImageKind.Primary);
         RatingText = item.CommunityRating is > 0 and var rating ? rating.ToString("0.0", CultureInfo.InvariantCulture) : "";
-        var fraction = Progress(item);
         ProgressFraction = fraction;
         Played = item.UserData.Played;
         CanRemoveFromRecent = context == CardContext.ContinueWatching;
@@ -103,12 +103,6 @@ public sealed partial class MediaCardViewModel
         item.ProductionYear is { } year ? year.ToString(CultureInfo.InvariantCulture) : "";
 
     internal static string JoinParts(params string[] parts) => string.Join(" · ", parts.Where(p => !string.IsNullOrEmpty(p)));
-
-    private static string ProgressPercent(MediaItem item)
-    {
-        var fraction = Progress(item);
-        return fraction > 0 ? string.Create(CultureInfo.InvariantCulture, $"{fraction * 100:0}%") : "";
-    }
 
     internal static string RemainingText(MediaItem item)
     {

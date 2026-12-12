@@ -145,11 +145,11 @@
                 </ScrollViewer>
             </Border>
 
-        <ScrollViewer x:Name="Scroller" Margin="0,4,0,0" VerticalScrollBarVisibility="Auto" ViewChanged="OnScrollViewChanged">
+        <ScrollView x:Name="Scroller" Margin="0,4,0,0" ContentOrientation="Vertical" VerticalScrollBarVisibility="Auto" ViewChanged="OnScrollViewChanged">
             <!-- 上留 8：第一行卡片悬停上浮时不被裁掉 -->
             <StackPanel Padding="24,8,24,0">
                 <!-- 海报随宽度缩放：列间距固定，卡片填满整行，图片保持 150:220 -->
-                <ItemsRepeater x:Name="Grid" ItemsSource="{x:Bind ViewModel.Cards.Items, Mode=OneWay}"
+                <ItemsRepeater x:Name="Grid" ItemsSource="{x:Bind ViewModel.Cards.Items, Mode=OneWay}" VerticalCacheLength="1"
                                Layout="{StaticResource PosterGridLayout}" XYFocusKeyboardNavigation="Enabled" SizeChanged="OnGridSizeChanged">
                     <ItemsRepeater.ItemTemplate>
                         <DataTemplate x:DataType="vm:MediaCardViewModel">
@@ -173,7 +173,7 @@
                     </controls:StateView.Actions>
                 </controls:StateView>
             </StackPanel>
-        </ScrollViewer>
+        </ScrollView>
         </Grid>
     </Grid>
 </UserControl>

@@ -86,6 +86,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         this.settings = settings;
         this.bulletChat = bulletChat;
         ViewModel = new(session);
+        if (session is ILocalPlaybackImages local) localSeekImages = new(local.Images);
         InitializeComponent();
         Surface.EffectiveCornerRadiusChanged += OnEffectiveCornerRadiusChanged;
         SubtitlesPanel.EnableSubtitleControls(session);
@@ -170,6 +171,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         IsHitTestVisible = !active;
         if (active)
         {
+            ResetSeekInteraction();
             CloseVolume();
             Surface.Detach();
             attached = false;
@@ -197,6 +199,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     {
         if (closing || disposed || presentationFrozen) return;
         closing = true;
+        ResetSeekInteraction();
         singleClick.Stop();
         CloseVolume();
         HideMenus(restoreFocus: false, animate: false);
@@ -241,6 +244,10 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     private void ReleaseActiveResources()
     {
         if (presentationFrozen) return;
+        ResetSeekInteraction();
+        if (seekFrameTimer is not null) seekFrameTimer.Tick -= OnSeekFrameTick;
+        seekFrameCache.Clear();
+        localSeekImages?.Dispose();
         CloseVolume();
         closing = true;
         // An idle player can have no visible controls. Resolve its static closing
@@ -346,6 +353,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         InputSurface.PointerReleased -= OnSurfacePointerReleased;
         InputSurface.PointerCanceled -= OnSurfacePointerReleased;
         SeekHost.SizeChanged -= OnSeekHostSizeChanged;
+        SeekTip.SizeChanged -= OnSeekTipSizeChanged;
         VideoViewport.SizeChanged -= OnViewportSizeChanged;
         SeekSlider.ValueChanged -= OnSeekValueChanged;
         VolumeSlider.ValueChanged -= OnVolumeChanged;
@@ -407,6 +415,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         if (disposed || presentationFrozen) return;
+        ResetSeekInteraction();
         clock.Stop();
         singleClick.Stop();
         Surface.Detach();
@@ -439,6 +448,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         UpdateControls();
         UpdateStatus();
         DrawBuffers();
+        RefreshSeekTimeline();
         UpdateEpisodePanel();
         UpdateBulletChat();
         if (ReferenceEquals(openMenuContent, SubtitlesPanel)) RefreshSubtitlesMenu();
@@ -482,7 +492,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     {
         var focused = XamlRoot is null ? null : FocusManager.GetFocusedElement(XamlRoot) as DependencyObject;
         var focusInControls = IsWithin(focused, Chrome) || IsWithin(focused, UpNext);
-        return ViewModel.IsFailed || pointerPressed || HasOpenMenu || focusInControls
+        return ViewModel.IsFailed || pointerPressed || seekPointerInside || HasOpenMenu || focusInControls
             || volumePointerInside || volumePopupPointerInside || dragVolume
             || pointerInside && Environment.TickCount64 - lastActivity < 3000;
     }

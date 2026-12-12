@@ -7,6 +7,13 @@ namespace Mambo.Core.Networking;
 /// <summary>只将可用于界面的元数据映射到契约，不传递 DTO、片源或认证字段。</summary>
 public static class EmbyMapper
 {
+    // 目录图片与定时预览是不同索引：Chapter/Thumbnail 必须由播放时间轴提供。
+    private static readonly (ImageKind Kind, string Key)[] Artwork =
+    [
+        (ImageKind.Primary, nameof(ImageKind.Primary)), (ImageKind.Backdrop, nameof(ImageKind.Backdrop)),
+        (ImageKind.Thumb, nameof(ImageKind.Thumb)), (ImageKind.Logo, nameof(ImageKind.Logo)),
+    ];
+
     public static MediaLibrary? Library(EmbyItem item)
     {
         var id = Identity(item.Id);
@@ -47,14 +54,14 @@ public static class EmbyMapper
         var id = Identity(item.Id);
         if (id is null) return [];
         var images = ImmutableArray.CreateBuilder<ImageRef>();
-        foreach (var kind in Enum.GetValues<ImageKind>())
+        foreach (var (kind, key) in Artwork)
         {
             if (kind == ImageKind.Backdrop && item.BackdropImageTags is { Length: > 0 } backdrops)
             {
                 for (var index = 0; index < backdrops.Length; index++)
                     if (Text(backdrops[index]) is { } tag) images.Add(new(id, kind, tag, index));
             }
-            else if (item.ImageTags?.FirstOrDefault(pair => pair.Key.Equals(kind.ToString(), StringComparison.OrdinalIgnoreCase)).Value is { } ownTag && Text(ownTag) is not null)
+            else if (ImageTag(item.ImageTags, key) is { } ownTag)
                 images.Add(new(id, kind, ownTag));
 
             if (kind == ImageKind.Primary && Identity(item.PrimaryImageItemId) is { } primary && Text(item.PrimaryImageTag) is { } primaryTag)
@@ -65,9 +72,19 @@ public static class EmbyMapper
             if (kind == ImageKind.Logo && Identity(item.ParentLogoItemId) is { } logo && Text(item.ParentLogoImageTag) is { } logoTag)
                 images.Add(new(logo, kind, logoTag));
             if (series is not null)
-                images.AddRange(series.Images.Where(image => image.Kind == kind));
+                foreach (var image in series.Images)
+                    if (image.Kind == kind) images.Add(image);
         }
         return images.Distinct().ToImmutableArray();
+    }
+
+    private static string? ImageTag(Dictionary<string, string>? tags, string key)
+    {
+        if (tags is null) return null;
+        if (tags.TryGetValue(key, out var value)) return Text(value);
+        foreach (var pair in tags)
+            if (pair.Key.Equals(key, StringComparison.OrdinalIgnoreCase)) return Text(pair.Value);
+        return null;
     }
 
     public static ImmutableArray<string> Strings(IEnumerable<string>? values) => values is null ? [] :

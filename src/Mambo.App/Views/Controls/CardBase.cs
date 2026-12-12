@@ -89,11 +89,12 @@ public partial class CardBase : UserControl, IMotionParticipant
     {
         focusGeneration++;
         Hovering = pressed = false;
+        var wasActive = active;
         active = IsCardFocused();
         prefetch?.Stop();
         if (motion is null) return;
         motion.Reset();
-        VisualStateManager.GoToState(this, active ? "Hover" : "Rest", false);
+        if (wasActive || active) VisualStateManager.GoToState(this, active ? "Hover" : "Rest", false);
         OnCardReset();
         OnVisualActiveChanged(active, animate: false);
     }

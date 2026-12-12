@@ -18,6 +18,7 @@ public sealed partial class PagedCards : ObservableObject, IDisposable
     private readonly bool landscape;
     private readonly CardActions? actions;
     private readonly HashSet<string> ids = new(StringComparer.Ordinal);
+    private readonly CardCollection cards = [];
     private long itemsGeneration;
     private int processedItemCount;
     internal long ExistingCardsInspected { get; private set; }
@@ -56,7 +57,7 @@ public sealed partial class PagedCards : ObservableObject, IDisposable
 
     public event Action? BeforeItemsShift;
 
-    public ObservableCollection<MediaCardViewModel> Items { get; } = [];
+    public ObservableCollection<MediaCardViewModel> Items => cards;
 
     [ObservableProperty]
     public partial bool IsInitialized { get; private set; }
@@ -134,16 +135,23 @@ public sealed partial class PagedCards : ObservableObject, IDisposable
     {
         var snapshot = query.ItemsSnapshot;
         var items = snapshot.Items;
-        if (reconcile || itemsGeneration != snapshot.Generation)
+        var replace = reconcile || itemsGeneration != snapshot.Generation;
+        if (replace && cards.Count > 0)
         {
             SyncItems(items);
         }
         else
         {
-            for (var i = processedItemCount; i < items.Length; i++)
+            var start = replace ? 0 : processedItemCount;
+            if (start < items.Length)
             {
-                var item = items[i];
-                if (actions?.IsRemovingRecent(item.Id) != true && ids.Add(item.Id)) Items.Add(CreateCard(item));
+                var page = new List<MediaCardViewModel>(items.Length - start);
+                for (var i = start; i < items.Length; i++)
+                {
+                    var item = items[i];
+                    if (actions?.IsRemovingRecent(item.Id) != true && ids.Add(item.Id)) page.Add(CreateCard(item));
+                }
+                cards.Append(page);
             }
         }
         itemsGeneration = snapshot.Generation;
@@ -190,7 +198,20 @@ public sealed partial class PagedCards : ObservableObject, IDisposable
             BeforeItemsShift?.Invoke();
         }
 
-        for (var i = Items.Count - 1; i >= 0; i--)
+        // 深滚后刷新通常只返回首页，不让几千次 RemoveAt 分别穿过 WinRT 绑定。
+        var retained = cards.Count;
+        while (retained > 0)
+        {
+            CountExistingCardInspection();
+            if (seen.Contains(cards[retained - 1].Id)) break;
+            retained--;
+        }
+        if (retained < cards.Count)
+        {
+            CaptureShift();
+            cards.RemoveTail(retained);
+        }
+        for (var i = retained - 2; i >= 0; i--)
         {
             CountExistingCardInspection();
             if (seen.Contains(Items[i].Id)) continue;

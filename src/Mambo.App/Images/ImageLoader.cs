@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Mambo.Core.Contracts;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Storage.Streams;
 
@@ -13,6 +14,8 @@ namespace Mambo.App.Images;
 public sealed class ImageLoader : IDisposable
 {
     private const int MaxConcurrentDecodes = 6;
+    private const int CardStartsPerFrame = 4;
+    private readonly Queue<(RemoteImage Target, int Version)> pendingCards = [];
     private readonly IImageService images;
     private readonly DecodedImageCache<BitmapImage> decoded = new();
     private readonly SemaphoreSlim decodeSlots = new(MaxConcurrentDecodes, MaxConcurrentDecodes);
@@ -20,11 +23,11 @@ public sealed class ImageLoader : IDisposable
     private long fetchStartedCount;
     private long decodedHitCount;
     private int activeFetchCount;
+    private bool disposed;
 
     public ImageLoader(IImageService images)
     {
         this.images = images;
-        Current = this;
     }
 
     /// <summary>XAML 中直接声明的 RemoteImage 无法注入服务，经此取得。</summary>
@@ -33,7 +36,30 @@ public sealed class ImageLoader : IDisposable
     internal long FetchStartedCount => Interlocked.Read(ref fetchStartedCount);
     internal long DecodedHitCount => Interlocked.Read(ref decodedHitCount);
     internal int ActiveFetchCount => Volatile.Read(ref activeFetchCount);
-    internal bool HasPendingDecodes => inFlight.Count != 0;
+    internal bool HasPendingDecodes => pendingCards.Count != 0 || inFlight.Count != 0;
+
+    // 虚拟化布局可能在同一次测量中反复借用同一个容器。只为最后一次绑定取图，
+    // 把冷图启动成本分摊到后续帧；已解码命中、Hero 和时间轴预览不排队。
+    internal void QueueCard(RemoteImage target, int version)
+    {
+        if (pendingCards.Count == 0) CompositionTarget.Rendering += StartCards;
+        pendingCards.Enqueue((target, version));
+    }
+
+    private void StartCards(object? sender, object args)
+    {
+        var budget = CardStartsPerFrame;
+        while (budget > 0 && pendingCards.TryDequeue(out var card))
+            if (card.Target.StartQueuedLoad(this, card.Version)) budget--;
+        if (pendingCards.Count == 0) CompositionTarget.Rendering -= StartCards;
+    }
+
+    private void ClearPendingCards()
+    {
+        if (pendingCards.Count == 0) return;
+        CompositionTarget.Rendering -= StartCards;
+        while (pendingCards.TryDequeue(out var card)) card.Target.CancelQueuedLoad(card.Version);
+    }
 
     /// <summary>缓存键使用物理像素宽度，避免不同 DPI 下复用低分辨率位图。</summary>
     public BitmapImage? TryGetDecoded(ImageRef image, int pixelWidth)
@@ -46,6 +72,7 @@ public sealed class ImageLoader : IDisposable
     /// <summary>账号变化时在清理旧页面前调用；清缓存也可调用。</summary>
     public void ClearDecodedCache()
     {
+        ClearPendingCards();
         decoded.Clear();
         foreach (var entry in inFlight.Values.ToArray()) entry.Cancel();
         inFlight.Clear();
@@ -53,6 +80,9 @@ public sealed class ImageLoader : IDisposable
 
     public void Dispose()
     {
+        if (disposed) return;
+        disposed = true;
+        ClearPendingCards();
         foreach (var entry in inFlight.Values.ToArray()) entry.Cancel();
         inFlight.Clear();
         decoded.Dispose();
@@ -103,12 +133,12 @@ public sealed class ImageLoader : IDisposable
         var acquiredSlot = false;
         try
         {
-            using var stream = await FetchStreamAsync(image, pixelWidth, priority, token);
-            if (stream is null) return null;
-            token.ThrowIfCancellationRequested();
+            var bytes = await FetchBytesAsync(image, pixelWidth, priority, token);
+            if (bytes.IsEmpty) return null;
             await decodeSlots.WaitAsync(token);
             acquiredSlot = true;
-            token.ThrowIfCancellationRequested();
+            // 流的创建和写入也算在解码并发内；WinRT 流和位图始终在同一 UI 套间创建。
+            using var stream = await CreateStreamAsync(bytes, token);
             // 位图从流创建时尚未挂到 XamlRoot；显式使用物理像素，不依赖隐式的 DPI 推断。
             var bitmap = new BitmapImage { DecodePixelType = DecodePixelType.Physical, DecodePixelWidth = pixelWidth };
             try { await bitmap.SetSourceAsync(stream); }
@@ -127,7 +157,7 @@ public sealed class ImageLoader : IDisposable
         }
         finally
         {
-            if (acquiredSlot) decodeSlots.Release();
+            if (acquiredSlot && !disposed) decodeSlots.Release();
             if (inFlight.TryGetValue(key, out var current) && ReferenceEquals(current, flight))
                 inFlight.Remove(key);
             flight.Dispose();
@@ -143,19 +173,28 @@ public sealed class ImageLoader : IDisposable
     {
         ArgumentNullException.ThrowIfNull(image);
         using var scope = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, decoded.Token);
-        var token = scope.Token;
-        ReadOnlyMemory<byte> bytes;
+        var bytes = await FetchBytesAsync(image, pixelWidth, priority, scope.Token);
+        return bytes.IsEmpty ? null : await CreateStreamAsync(bytes, scope.Token);
+    }
+
+    private async Task<ReadOnlyMemory<byte>> FetchBytesAsync(ImageRef image, int pixelWidth, ImagePriority priority, CancellationToken token)
+    {
         Interlocked.Increment(ref fetchStartedCount);
         Interlocked.Increment(ref activeFetchCount);
         try
         {
-            bytes = await images.FetchAsync(image, Math.Max(1, pixelWidth), priority, token);
+            return await images.FetchAsync(image, Math.Max(1, pixelWidth), priority, token).ConfigureAwait(false);
         }
         catch (AppException)
         {
-            return null;
+            return default;
         }
         finally { Interlocked.Decrement(ref activeFetchCount); }
+    }
+
+    private static async Task<IRandomAccessStream> CreateStreamAsync(ReadOnlyMemory<byte> bytes, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
         var buffer = MemoryMarshal.TryGetArray(bytes, out var segment) && segment.Array is not null
             ? segment.Array.AsBuffer(segment.Offset, segment.Count)
             : bytes.ToArray().AsBuffer();

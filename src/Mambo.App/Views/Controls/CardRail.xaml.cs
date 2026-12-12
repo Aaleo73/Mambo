@@ -3,6 +3,7 @@ using Mambo.App.ViewModels;
 using Mambo.App.Themes;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 
 namespace Mambo.App.Views.Controls;
 
@@ -17,7 +18,8 @@ public sealed partial class CardRail : UserControl, IMotionParticipant, IDisposa
     private readonly RailScroller rail;
     private readonly ReflowAnimator reflow;
     private RailViewModel? subscribedRail;
-    private bool? skeletonLandscape;
+    private bool? layoutLandscape;
+    private bool filling;
     private bool disposed;
     internal RailScroller RailInteraction => rail;
 
@@ -36,11 +38,14 @@ public sealed partial class CardRail : UserControl, IMotionParticipant, IDisposa
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        if (!disposed) rail.Attach();
+        if (disposed) return;
+        rail.Attach();
+        ScheduleCards();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        StopFilling();
         rail.Detach();
         reflow.Cancel();
     }
@@ -55,6 +60,7 @@ public sealed partial class CardRail : UserControl, IMotionParticipant, IDisposa
     {
         if (disposed) return;
         disposed = true;
+        StopFilling();
         if (subscribedRail is not null)
         {
             subscribedRail.BeforeItemsShift -= reflow.Capture;
@@ -73,36 +79,66 @@ public sealed partial class CardRail : UserControl, IMotionParticipant, IDisposa
 
     private void OnRailChanged()
     {
-        rail.Stop();
-        reflow.Cancel();
+        StopFilling();
         if (subscribedRail is not null)
         {
             subscribedRail.BeforeItemsShift -= reflow.Capture;
             subscribedRail.PropertyChanged -= OnRailPropertyChanged;
+            if (rail.IsPressed || rail.IsGliding || Scroller.State != ScrollingInteractionState.Idle) rail.Stop();
+            reflow.Cancel();
+            if (Scroller.HorizontalOffset > 0) Scroller.ScrollTo(0, 0, Instant);
         }
         subscribedRail = Rail;
         if (Rail is not { } model) return;
         model.BeforeItemsShift += reflow.Capture;
         model.PropertyChanged += OnRailPropertyChanged;
-        Repeater.ItemTemplate = XamlResources.Template(Resources, model.IsLandscape ? "LandscapeTemplate" : "PosterTemplate");
-        var resources = Application.Current.Resources;
-        rail.Pitch = (double)resources[model.IsLandscape ? "LandscapeWidth" : "PosterWidth"] + (double)resources["RailSpacing"];
+        if (layoutLandscape != model.IsLandscape)
+        {
+            layoutLandscape = model.IsLandscape;
+            Skeleton.Children.Clear();
+            Repeater.ItemTemplate = XamlResources.Template(Resources, model.IsLandscape ? "LandscapeTemplate" : "PosterTemplate");
+            var resources = Application.Current.Resources;
+            var art = model.IsLandscape ? CardArtSize.Wide : CardArtSize.Poster;
+            rail.Pitch = art.Width + (double)resources["RailSpacing"];
+            var margin = (Thickness)resources["CardCopyMargin"];
+            var copy = (double)resources[model.IsLandscape ? "LandscapeCopyHeight" : "PosterCopyHeight"];
+            // 初次测量就占好整行，骨架和真卡同高。上下各 8，另留 2 DIP 给缩放取整。
+            Scroller.Height = art.Height + margin.Top + copy + margin.Bottom + 18;
+            Skeleton.Height = Scroller.Height + Scroller.Margin.Top;
+        }
         EnsureLoadingSkeleton(model);
+        ScheduleCards();
     }
 
     private void OnRailPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(RailViewModel.IsLoading) && sender is RailViewModel model) EnsureLoadingSkeleton(model);
+        if (e.PropertyName == nameof(RailViewModel.HasItems)) ScheduleCards();
+    }
+
+    private void ScheduleCards()
+    {
+        if (filling || !rail.IsAttached || subscribedRail is not { HasPendingCards: true }) return;
+        filling = true;
+        CompositionTarget.Rendering += OnFillFrame;
+    }
+
+    private void OnFillFrame(object? sender, object args)
+    {
+        subscribedRail?.AppendInitialBatch();
+        if (subscribedRail is not { HasPendingCards: true }) StopFilling();
+    }
+
+    private void StopFilling()
+    {
+        if (!filling) return;
+        filling = false;
+        CompositionTarget.Rendering -= OnFillFrame;
     }
 
     private void EnsureLoadingSkeleton(RailViewModel model)
     {
         if (!model.IsLoading) return;
-        if (skeletonLandscape != model.IsLandscape)
-        {
-            Skeleton.Children.Clear();
-            skeletonLandscape = model.IsLandscape;
-        }
         CardSkeleton.FitRail(Skeleton, ActualWidth, model.IsLandscape);
     }
 

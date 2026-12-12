@@ -8,61 +8,38 @@
         <UniformGridLayout x:Key="SearchGridLayout" MinItemWidth="{StaticResource LandscapeMinWidth}"
                            MinColumnSpacing="{StaticResource RailSpacing}" MinRowSpacing="{StaticResource GridRowSpacing}" ItemsStretch="Fill"/>
     </UserControl.Resources>
-    <!-- 与资料库、最近播放页统一：页头固定、下方网格留足首行悬停上浮留白 -->
     <Grid Padding="0,20,0,32">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
-        <controls:PageHeader Margin="24,0" Title="搜索" Count="{x:Bind ViewModel.QueryTag, Mode=OneWay}"/>
-        <ScrollViewer x:Name="Scroller" Grid.Row="1" Margin="0,4,0,0" VerticalScrollBarVisibility="Hidden">
+        <controls:PageHeader Margin="24,0" Title="搜索" Count="{x:Bind ViewModel.QueryTag}"/>
+        <ScrollView x:Name="Scroller" Grid.Row="1" Margin="0,4,0,0" ContentOrientation="Vertical" VerticalScrollBarVisibility="Hidden">
             <StackPanel Padding="24,8,24,0">
-                <ItemsRepeater x:Name="GroupRepeater" ItemsSource="{x:Bind ViewModel.Groups}">
-                    <ItemsRepeater.Layout>
-                        <StackLayout Spacing="28"/>
-                    </ItemsRepeater.Layout>
+                <controls:CardSkeletonGrid Landscape="True" Layout="{StaticResource SearchGridLayout}"
+                                           Visibility="{x:Bind ViewModel.Cards.IsLoadingFirst, Mode=OneWay}"/>
+                <ItemsRepeater x:Name="Results" ItemsSource="{x:Bind ViewModel.Cards.Items}" Layout="{StaticResource SearchGridLayout}"
+                               XYFocusKeyboardNavigation="Enabled">
                     <ItemsRepeater.ItemTemplate>
-                        <DataTemplate x:DataType="vm:SearchGroupViewModel">
-                            <StackPanel Visibility="{x:Bind IsVisible, Mode=OneWay}">
-                                <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,12">
-                                    <TextBlock Style="{StaticResource SubtitleTextStyle}" VerticalAlignment="Bottom" Text="{x:Bind Name}"/>
-                                    <TextBlock Style="{StaticResource BodySmallTextStyle}" Foreground="{ThemeResource TextTertiaryBrush}"
-                                               VerticalAlignment="Bottom" Margin="0,0,0,2" Typography.NumeralAlignment="Tabular"
-                                               Text="{x:Bind CountText, Mode=OneWay}"/>
-                                </StackPanel>
-                                <controls:CardSkeletonGrid Landscape="True" Rows="1" Layout="{StaticResource SearchGridLayout}"
-                                                           Visibility="{x:Bind Cards.IsLoadingFirst, Mode=OneWay}"/>
-                                <ItemsRepeater ItemsSource="{x:Bind Cards.Items}" XYFocusKeyboardNavigation="Enabled"
-                                               Layout="{StaticResource SearchGridLayout}">
-                                    <ItemsRepeater.ItemTemplate>
-                                        <DataTemplate x:DataType="vm:MediaCardViewModel">
-                                            <controls:LandscapeCard Item="{x:Bind}" IsAdaptive="True" ShowPlayButton="False"/>
-                                        </DataTemplate>
-                                    </ItemsRepeater.ItemTemplate>
-                                </ItemsRepeater>
-                                <StackPanel Orientation="Horizontal" Spacing="12" Visibility="{x:Bind Cards.HasError, Mode=OneWay}">
-                                    <TextBlock Style="{StaticResource BodySmallTextStyle}" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center"
-                                               Text="{x:Bind Cards.ErrorText, Mode=OneWay}"/>
-                                    <Button Style="{StaticResource SoftButtonStyle}" Content="重试" Tag="{x:Bind}" Click="OnGroupRetryClick"/>
-                                </StackPanel>
-                                <Button Style="{StaticResource SoftButtonStyle}" Margin="0,16,0,0" HorizontalAlignment="Center" Content="加载更多"
-                                        Tag="{x:Bind}" Click="OnLoadMoreClick" Visibility="{x:Bind CanLoadMore, Mode=OneWay}"/>
-                                <Button Style="{StaticResource SoftButtonStyle}" Margin="0,16,0,0" HorizontalAlignment="Center" Content="重试加载"
-                                        Tag="{x:Bind}" Click="OnLoadMoreClick" Visibility="{x:Bind Cards.HasMoreError, Mode=OneWay}"/>
-                                <TextBlock Style="{StaticResource CaptionTextStyle}" Margin="0,16,0,0" HorizontalAlignment="Center" Text="正在加载"
-                                           Visibility="{x:Bind Cards.IsLoadingMore, Mode=OneWay}"/>
-                            </StackPanel>
+                        <DataTemplate x:DataType="vm:MediaCardViewModel">
+                            <controls:LandscapeCard Item="{x:Bind}" IsAdaptive="True" ShowPlayButton="False"/>
                         </DataTemplate>
                     </ItemsRepeater.ItemTemplate>
                 </ItemsRepeater>
-                <TextBlock Style="{StaticResource CaptionTextStyle}" Text="正在搜索…" Visibility="{x:Bind ViewModel.IsDiscoveringGroups, Mode=OneWay}"/>
-                <controls:StateView Title="{x:Bind ViewModel.NoResultsTitle}" Visibility="{x:Bind ViewModel.HasNoResults, Mode=OneWay}"/>
-                <controls:StateView Title="搜索失败" Visibility="{x:Bind ViewModel.HasError, Mode=OneWay}">
+                <controls:StateView Title="{x:Bind ViewModel.NoResultsTitle}"
+                                    Visibility="{x:Bind ViewModel.HasNoResults, Mode=OneWay}"/>
+                <controls:StateView Title="搜索失败" Visibility="{x:Bind ViewModel.Cards.HasError, Mode=OneWay}">
                     <controls:StateView.Actions>
                         <Button Style="{StaticResource SoftButtonStyle}" Content="重试" Click="OnRetryClick"/>
                     </controls:StateView.Actions>
                 </controls:StateView>
+                <Button Style="{StaticResource SoftButtonStyle}" Margin="0,16,0,0" HorizontalAlignment="Center" Content="加载更多" Click="OnLoadMoreClick"
+                        Visibility="{x:Bind ViewModel.CanLoadMore, Mode=OneWay}"/>
+                <Button Style="{StaticResource SoftButtonStyle}" Margin="0,16,0,0" HorizontalAlignment="Center" Content="重试加载" Click="OnRetryClick"
+                        Visibility="{x:Bind ViewModel.Cards.HasMoreError, Mode=OneWay}"/>
+                <TextBlock Style="{StaticResource CaptionTextStyle}" Margin="0,16,0,0" HorizontalAlignment="Center" Text="正在加载"
+                           Visibility="{x:Bind ViewModel.Cards.IsLoadingMore, Mode=OneWay}"/>
             </StackPanel>
-        </ScrollViewer>
+        </ScrollView>
     </Grid>
 </UserControl>

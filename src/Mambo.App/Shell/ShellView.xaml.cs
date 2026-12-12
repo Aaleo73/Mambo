@@ -47,7 +47,7 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDisposab
     private bool browseCovered;
     private bool playerFacing;
     private bool presentationPending;
-    private CompositionRoundedRectangleGeometry? wellClip;
+    private readonly RectangleClip wellClip;
     private bool disposed;
 
     public ShellView(ShellViewModel viewModel, Navigator navigator, ToastService toasts, DialogService dialogs, Func<Route, FrameworkElement> pageFactory,
@@ -85,7 +85,12 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDisposab
         playback.EntrySkipped += OnEntrySkipped;
         window.PresentationChanged += OnPresentationChanged;
         window.ActiveChanged += OnWindowActiveChanged;
-        Well.SizeChanged += (_, _) => UpdateWellClip();
+        // 用合成器的原生圆角矩形，避免整个浏览内容在滚动期间经过几何蒙版。
+        var contentVisual = ElementCompositionPreview.GetElementVisual(WellContent);
+        wellClip = contentVisual.Compositor.CreateRectangleClip();
+        wellClip.TopLeftRadius = wellClip.TopRightRadius = new Vector2(11);
+        contentVisual.Clip = wellClip;
+        WellContent.SizeChanged += OnWellContentSizeChanged;
         TitleBar.SizeChanged += OnTitleBarSizeChanged;
         Root.SizeChanged += OnRootSizeChanged;
         NavButtons.SizeChanged += (_, _) => TitleBarLayoutChanged?.Invoke(this, EventArgs.Empty);
@@ -209,12 +214,9 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDisposab
         Sidebar.Dispose();
         Pages.Dispose();
         transitions.Dispose();
-        var visual = ElementCompositionPreview.GetElementVisual(WellContent);
-        var clip = visual.Clip;
-        visual.Clip = null;
-        clip?.Dispose();
-        wellClip?.Dispose();
-        wellClip = null;
+        WellContent.SizeChanged -= OnWellContentSizeChanged;
+        ElementCompositionPreview.GetElementVisual(WellContent).Clip = null;
+        wellClip.Dispose();
     }
 
     private void OnAnimationsChanged(bool enabled)
@@ -660,18 +662,9 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDisposab
     private bool IsTextInputFocused() =>
         XamlRoot is not null && FocusManager.GetFocusedElement(XamlRoot) is TextBox or PasswordBox or AutoSuggestBox;
 
-    /// <summary>内容区只圆左上、右上两个角：裁剪几何向下多延伸一个圆角，把下方两个角藏到可见区域外。</summary>
-    private void UpdateWellClip()
+    private void OnWellContentSizeChanged(object sender, SizeChangedEventArgs args)
     {
-        if (disposed) return;
-        var visual = ElementCompositionPreview.GetElementVisual(WellContent);
-        var compositor = visual.Compositor;
-        if (wellClip is null)
-        {
-            wellClip = compositor.CreateRoundedRectangleGeometry();
-            wellClip.CornerRadius = new Vector2(11, 11);
-            visual.Clip = compositor.CreateGeometricClip(wellClip);
-        }
-        wellClip.Size = new Vector2((float)WellContent.ActualWidth, (float)WellContent.ActualHeight + 12);
+        wellClip.Right = (float)args.NewSize.Width;
+        wellClip.Bottom = (float)args.NewSize.Height;
     }
 }

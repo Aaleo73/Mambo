@@ -77,7 +77,7 @@ public sealed partial class PlayerOverlay
         seekEditVersion++;
         draggingSeek = false;
         pointerPressed = false;
-        SeekTip.Visibility = seekPointerInside ? Visibility.Visible : Visibility.Collapsed;
+        if (!seekPointerInside) HideSeekTip();
         ViewModel.CommitSeekPreview();
         var target = TimeSpan.FromTicks(ViewModel.DisplayPositionTicks);
         Run(() => session.SeekAsync(target, lifetime.Token), cancelSeekOnError: true);
@@ -86,8 +86,7 @@ public sealed partial class PlayerOverlay
 
     private void OnSeekPointerMoved(object sender, PointerRoutedEventArgs e)
     {
-        var width = Math.Max(1, SeekHost.ActualWidth - 14);
-        PreviewSeekHover((e.GetCurrentPoint(SeekHost).Position.X - 7) / width);
+        PreviewSeekHover((e.GetCurrentPoint(SeekHost).Position.X - SeekInset) / Math.Max(1, SeekTrackWidth));
     }
 
     private void OnSeekPointerExited(object sender, PointerRoutedEventArgs e) => ExitSeekHover();
@@ -105,41 +104,41 @@ public sealed partial class PlayerOverlay
     {
         if (disposed || presentationFrozen) return;
         seekPointerInside = false;
-        if (!draggingSeek) SeekTip.Visibility = Visibility.Collapsed;
+        if (!draggingSeek) HideSeekTip();
     }
 
     private void UpdateSeekTip()
     {
         if (disposed || presentationFrozen) return;
         seekTipSeconds = draggingSeek ? SeekSlider.Value : seekHoverFraction * SeekSlider.Maximum;
-        SeekTipText.Text = PlayerViewModel.FormatTicks((long)(seekTipSeconds * TimeSpan.TicksPerSecond));
-        // 外层 DesiredSize 包含上次定位的 Margin；只量内容，避免连续悬停时气泡向左漂移。
-        SeekTipText.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
-        var width = SeekTipText.DesiredSize.Width + SeekTip.Padding.Left + SeekTip.Padding.Right +
-            SeekTip.BorderThickness.Left + SeekTip.BorderThickness.Right;
-        var x = 7 + (SeekSlider.Maximum > 0 ? seekTipSeconds / SeekSlider.Maximum : 0) * Math.Max(0, SeekHost.ActualWidth - 14);
-        SeekTip.Margin = new(Math.Clamp(x - width / 2, 0, Math.Max(0, SeekHost.ActualWidth - width)), -30, 0, 0);
+        var ticks = ViewModel.ClampPosition((long)(seekTipSeconds * TimeSpan.TicksPerSecond));
+        SeekTipText.Text = PlayerViewModel.FormatTicks(ticks);
+        var (chapter, frame) = SeekPreview.At(seekTimeline, ticks);
+        SeekChapterText.Text = chapter?.Name ?? "";
+        SeekChapterText.Visibility = chapter is null ? Visibility.Collapsed : Visibility.Visible;
+        SelectSeekFrame(frame, chapter?.Image, ticks);
+        PositionSeekTip();
     }
 
     private void OnSeekHostSizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (disposed || presentationFrozen) return;
         DrawBuffers();
-        if (SeekTipVisible) UpdateSeekTip();
+        RefreshSeekTimeline();
     }
 
     private void DrawBuffers()
     {
         if (disposed || presentationFrozen) return;
         var duration = ViewModel.Snapshot.DurationTicks;
-        var width = Math.Max(0, SeekHost.ActualWidth - 14);
+        var width = SeekTrackWidth;
         var used = 0;
         if (duration > 0 && width > 0)
         {
             foreach (var range in ViewModel.Snapshot.BufferedRanges)
             {
-                var left = 7 + Math.Clamp((double)range.StartTicks / duration, 0, 1) * width;
-                var right = 7 + Math.Clamp((double)range.EndTicks / duration, 0, 1) * width;
+                var left = SeekInset + Math.Clamp((double)range.StartTicks / duration, 0, 1) * width;
+                var right = SeekInset + Math.Clamp((double)range.EndTicks / duration, 0, 1) * width;
                 if (right <= left) continue;
                 Border bar;
                 if (used < BufferedCanvas.Children.Count) bar = BufferedCanvas.Children[used].As<Border>();

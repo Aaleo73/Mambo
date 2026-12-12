@@ -823,6 +823,12 @@ public sealed partial class RealPlaybackSessionTests
         public FakeTimeProvider Clock { get; } = new(new DateTimeOffset(2026, 10, 2, 0, 0, 0, TimeSpan.Zero));
         public QueueScheduler Scheduler { get; } = new();
         public ConcurrentQueue<Report> Reports { get; } = new();
+        public Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? TimelineResponse { get; set; }
+        public event Action<AccountSession> AuthenticationExpired
+        {
+            add => api.AuthenticationExpired += value;
+            remove => api.AuthenticationExpired -= value;
+        }
         public ConcurrentQueue<AppError> Diagnostics { get; } = new();
         public ConcurrentQueue<string> Cleanups { get; } = new();
         public ConcurrentQueue<string> NetworkAndLoads { get; } = new();
@@ -834,12 +840,14 @@ public sealed partial class RealPlaybackSessionTests
         public PlaybackCoordinator Coordinator { get; }
 
         public Harness(int entryCount = 1, int candidateCount = 1, bool videoQuality = false, string? seriesId = null,
-            VideoQualityMode? prepareFailureMode = null)
+            VideoQualityMode? prepareFailureMode = null, EngineKind engineKind = EngineKind.Embedded)
         {
             accounts.Set(new(new("https://" + Guid.NewGuid().ToString("N") + ".invalid", Guid.NewGuid().ToString("N"),
                 Guid.NewGuid().ToString("N"), "测试用户", Guid.NewGuid().ToString("N"))));
             api = new(Guid.NewGuid(), new Handler(async (request, token) =>
             {
+                if (request.Method == HttpMethod.Get)
+                    return TimelineResponse is { } respond ? await respond(request, token) : new(HttpStatusCode.NotFound);
                 if (request.Method == HttpMethod.Delete)
                 {
                     Assert.EndsWith("/Videos/ActiveEncodings", request.RequestUri!.AbsolutePath, StringComparison.Ordinal);
@@ -866,7 +874,7 @@ public sealed partial class RealPlaybackSessionTests
             Preparer = new(entryCount, candidateCount, seriesId);
             Coordinator = new(accounts, Preparer, _ =>
             {
-                var engine = videoQuality ? new FakeVideoQualityEngine(NetworkAndLoads) : new FakeEngine(NetworkAndLoads);
+                var engine = videoQuality ? new FakeVideoQualityEngine(NetworkAndLoads) : new FakeEngine(NetworkAndLoads, engineKind);
                 if (engine is FakeVideoQualityEngine quality) quality.PrepareFailureMode = prepareFailureMode;
                 engine.EmitInitialControls();
                 Engines.Enqueue(engine); return Task.FromResult<IPlayerEngine>(engine);
@@ -881,9 +889,9 @@ public sealed partial class RealPlaybackSessionTests
             Scheduler.Drain();
             return session;
         }
-        public async Task ConfirmAsync(PlaybackSession session)
+        public async Task ConfirmAsync(PlaybackSession session, ImmutableArray<PlaybackChapter> fileChapters = default)
         {
-            Engine.Emit(new EngineEvent.FileLoaded());
+            Engine.Emit(new EngineEvent.FileLoaded { Chapters = fileChapters.IsDefault ? [] : fileChapters });
             Engine.Emit(new EngineEvent.PlaybackRestart());
             await UntilAsync(() => session.Snapshot.Phase == PlayerPhase.Playing);
             Scheduler.Drain();
@@ -918,6 +926,9 @@ public sealed partial class RealPlaybackSessionTests
         public TaskCompletionSource PlanCancelled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public ConcurrentQueue<long> Starts { get; } = new();
         public EmbyStreamInfo[] MediaStreams { get; set; } = [];
+        public string? MediaSourceId { get; set; } = "source";
+        public EmbyChapter?[]? SourceChapters { get; set; }
+        public EmbyMediaSource? OtherEdition { get; set; }
         public int Count(string id) => counts.GetValueOrDefault(id);
         public TaskCompletionSource Hold(string id, bool ignoreCancellation = false)
         {
@@ -941,12 +952,13 @@ public sealed partial class RealPlaybackSessionTests
             counts.AddOrUpdate(entry.ItemId, 1, (_, count) => count + 1); Starts.Enqueue(startTicks);
             if (held.TryGetValue(entry.ItemId, out var gate))
                 await gate.Source.Task.WaitAsync(gate.IgnoreCancellation ? CancellationToken.None : cancellationToken);
-            var source = new EmbyMediaSource { Id = "source", MediaStreams = MediaStreams };
+            var source = new EmbyMediaSource { Id = MediaSourceId, MediaStreams = MediaStreams, Chapters = SourceChapters };
             var candidates = Enumerable.Range(0, candidateCount).Select(index => new StreamCandidate(
                 account.Address.Endpoint("Videos/" + entry.ItemId + "/candidate/" + index),
                 transcode.TryGetValue(entry.ItemId, out var firstOnly) && (!firstOnly || index == 0) ? "Transcode" : "DirectPlay", source,
                 ImmutableDictionary<string, string>.Empty)).ToImmutableArray();
-            return new(entry, new EmbyPlaybackInfo { PlaySessionId = "session-" + entry.ItemId, MediaSources = [source] }, candidates, [], startTicks);
+            return new(entry, new EmbyPlaybackInfo { PlaySessionId = "session-" + entry.ItemId,
+                MediaSources = OtherEdition is { } other ? [other, source] : [source] }, candidates, [], startTicks);
         }
         public Task<ResolvedCandidate> ResolveCandidateAsync(AccountSession account, PreparedEntry entry, int candidateIndex, CancellationToken cancellationToken)
         {
@@ -958,11 +970,14 @@ public sealed partial class RealPlaybackSessionTests
         public Task ReleaseSubtitlesAsync(ImmutableArray<ResolvedSubtitle> subtitles) => Task.CompletedTask;
     }
 
-    private class FakeEngine(ConcurrentQueue<string> operationOrder) : IPlayerEngine
+    private class FakeEngine(ConcurrentQueue<string> operationOrder, EngineKind kind = EngineKind.Embedded) : IPlayerEngine, IPlaybackPreviewEngine
     {
+        public Func<ResolvedPlaybackUrl, IPlaybackPreviewDecoder>? PreviewFactory { get; set; }
+        public IPlaybackPreviewDecoder CreatePreviewDecoder(ResolvedPlaybackUrl source) =>
+            (PreviewFactory ?? throw new InvalidOperationException("测试未提供预览片源。"))(source);
         private readonly Channel<EngineEvent> events = Channel.CreateUnbounded<EngineEvent>();
         private long nextId;
-        public EngineKind Kind => EngineKind.Embedded;
+        public EngineKind Kind => kind;
         public ChannelReader<EngineEvent> Events => events.Reader;
         public ConcurrentQueue<Load> Loads { get; } = new();
         public ConcurrentQueue<string[]> Commands { get; } = new();

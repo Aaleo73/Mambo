@@ -18,8 +18,9 @@
 ## 2. 页面与组件核心约定
 
 - **单轴 24px 网格线**：首页 Hero 与详情页 Hero 均收拢在左侧 24px 单轴网格线上（Logo 底部贴齐，无 Logo 时自然回落为片名高度），与下方卡片轨、季页签严格对齐。
-- **加载占位**：资料库、最近播放与搜索的骨架卡片使用结果网格的列宽、间距和图片比例，随窗口宽度变化；搜索只在实际等待中的分组显示占位。首页卡片轨和详情剧集轨按各自卡片的固定尺寸占位。
+- **加载占位**：资料库、最近播放与搜索的骨架卡片使用结果网格的列宽、间距和图片比例，随窗口宽度变化；搜索在首屏结果到达前显示一组占位。首页卡片轨和详情剧集轨按各自卡片的固定尺寸占位。
 - **卡片交互**：
+  - 竖版海报、横版剧照和剧集卡片的占位底、图片与叠层共用外沿圆角，尺寸跟随网格列宽。避免每层独立裁剪拖慢高刷滚动，保留描边和悬停态。
   - `PosterCard`：右上角轻透悬浮评分胶囊、底部半透深底轨进度条。
   - `LandscapeCard` / `EpisodeCard`：快捷播放钮常态隐藏不截获点击，悬停/聚焦由 GPU 轻盈浮现（`Opacity 0↔1`、`Scale 0.86↔1.0`）；最近播放横版卡右上角悬停出现移除钮，移出后由 `ReflowAnimator` 执行 GPU FLIP 补位。
   - `EpisodeCard` 选中态采用剧照内 2px 强调色内轮廓环 + 标题圆点，不在卡片外围画溢出灰底板。
@@ -42,7 +43,7 @@
 | `Mode` | 480 ms | 浏览 ↔ 播放翻折（`Symmetric`） |
 
 - **语义化空间转场**：`BrowseTransitionCoordinator` 与 `PageHost` 在 GPU 合成器执行四类空间转场：列表 → 详情景深放大进入、详情 → 列表微缩退场、同级页面双向轻移、详情间水平横移；最多保留两层呈现页，快速连续切换只提交最新目标。
-- **高刷滚动与防抖**：所有竖向浏览页接入 `SmoothWheelScroller`（仅拦截鼠标竖向滚轮，精密触控板/触摸/键盘保持原生）与 `ScrollHoverGuard`（滚动期间 180ms 抑制静止指针下卡片悬停抖动）；`HeroBackdropPresenter` 通过表达式绑定 `ScrollViewer` 操纵属性集逐帧同步，不经 UI 线程 `ViewChanged` 挪动。
+- **高刷滚动与防抖**：浏览页和侧栏的 `ScrollView` 由合成器驱动。竖向鼠标滚轮单格可微调，快速连拨按刻度加速，细分滚轮按比例移动。`SmoothWheelScroller` 将同帧输入合并到同一次滚动，避免快拨时反复起步或丢失刻度。精密触控板/触摸/键盘保持原生。`ScrollHoverGuard` 在滚动期间和停下后 180ms 内抑制静止指针下卡片悬停抖动；`HeroBackdropPresenter` 跟随 `ScrollView` 的 `MinPosition.Y - Position.Y`，不经 UI 线程 `ViewChanged` 挪动。
 - **生命周期收尾**：系统关闭动画（`UISettings.AnimationsEnabled == false`）、窗口失活、离页或释放时，所有 `IMotionParticipant` 必须立即落到最新有效终态。
 
 ## 4. WinUI 3 / Native AOT 前端实现铁律

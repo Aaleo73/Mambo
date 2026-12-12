@@ -29,9 +29,8 @@
                     <RowDefinition Height="{StaticResource LandscapeHeightGridLength}"/>
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
-                <Grid x:Name="Art" CornerRadius="{StaticResource LandscapeCornerRadius}" Background="{ThemeResource ImagePlaceholderBrush}">
-                    <images:RemoteImage x:Name="Picture" Source="{x:Bind Episode.Image, Mode=OneWay}" DecodeWidth="{StaticResource LandscapeWidth}"
-                                        CornerRadius="{StaticResource LandscapeCornerRadius}"/>
+                <Grid x:Name="Art" Background="{ThemeResource ImagePlaceholderBrush}">
+                    <images:RemoteImage x:Name="Picture" Source="{x:Bind Episode.Image, Mode=OneWay}" DecodeWidth="{StaticResource LandscapeWidth}"/>
                     <!-- 已播进度：半透深底轨 + 亮白进度，清晰表达当前进度比例 -->
                     <Grid x:Name="Progress" Margin="10,0,10,9" Height="3" VerticalAlignment="Bottom" Visibility="{x:Bind Episode.HasProgress, Mode=OneWay}">
                         <Grid.ColumnDefinitions>
