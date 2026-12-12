@@ -14,7 +14,8 @@
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
         <controls:PageHeader Margin="24,0" Title="搜索" Count="{x:Bind ViewModel.QueryTag}"/>
-        <ScrollView x:Name="Scroller" Grid.Row="1" Margin="0,4,0,0" ContentOrientation="Vertical" VerticalScrollBarVisibility="Hidden">
+        <ScrollView x:Name="Scroller" Grid.Row="1" Margin="0,4,0,0" ContentOrientation="Vertical" VerticalScrollBarVisibility="Hidden"
+                    ViewChanged="OnScrollViewChanged" SizeChanged="OnScrollerSizeChanged">
             <StackPanel Padding="24,8,24,0">
                 <controls:CardSkeletonGrid Landscape="True" Layout="{StaticResource SearchGridLayout}"
                                            Visibility="{x:Bind ViewModel.Cards.IsLoadingFirst, Mode=OneWay}"/>
@@ -33,8 +34,6 @@
                         <Button Style="{StaticResource SoftButtonStyle}" Content="重试" Click="OnRetryClick"/>
                     </controls:StateView.Actions>
                 </controls:StateView>
-                <Button Style="{StaticResource SoftButtonStyle}" Margin="0,16,0,0" HorizontalAlignment="Center" Content="加载更多" Click="OnLoadMoreClick"
-                        Visibility="{x:Bind ViewModel.CanLoadMore, Mode=OneWay}"/>
                 <Button Style="{StaticResource SoftButtonStyle}" Margin="0,16,0,0" HorizontalAlignment="Center" Content="重试加载" Click="OnRetryClick"
                         Visibility="{x:Bind ViewModel.Cards.HasMoreError, Mode=OneWay}"/>
                 <TextBlock Style="{StaticResource CaptionTextStyle}" Margin="0,16,0,0" HorizontalAlignment="Center" Text="正在加载"

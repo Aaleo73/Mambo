@@ -14,7 +14,6 @@
                 <ComboBox x:Name="LibraryBox" ItemsSource="{x:Bind Libraries}" SelectionChanged="LibraryChanged" Width="220">
                     <ComboBox.ItemTemplate><DataTemplate x:DataType="debug:DemoLibraryRow"><TextBlock Text="{x:Bind Name}"/></DataTemplate></ComboBox.ItemTemplate>
                 </ComboBox>
-                <Button Content="加载下一页" Click="MoreClicked"/>
                 <Button Content="刷新" Click="RefreshClicked"/>
                 <Button Content="预览 12 集连播" Click="PreviewClicked"/>
             </StackPanel>
@@ -22,7 +21,8 @@
         <Grid Grid.Row="1" RowSpacing="8">
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
             <TextBlock x:Name="CountText" Text="正在准备示例媒体库…"/>
-            <ListView x:Name="ItemList" Grid.Row="1" ItemsSource="{x:Bind Items}" IsItemClickEnabled="True" ItemClick="MediaClicked">
+            <ListView x:Name="ItemList" Grid.Row="1" ItemsSource="{x:Bind Items}" IsItemClickEnabled="True" ItemClick="MediaClicked"
+                      ContainerContentChanging="OnItemContainerChanging">
                 <ListView.ItemTemplate>
                     <DataTemplate x:DataType="debug:DemoMediaRow">
                         <StackPanel Padding="4" Spacing="2">

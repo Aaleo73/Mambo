@@ -26,15 +26,14 @@ public sealed partial class SearchViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     public partial bool HasNoResults { get; private set; }
 
-    [ObservableProperty]
-    public partial bool CanLoadMore { get; private set; }
+    internal event Action? PageReady;
 
     private void OnUpdated(object? sender, EventArgs args) => UpdateState();
 
     private void UpdateState()
     {
-        CanLoadMore = query.IsInitialized && query.HasMore && !query.IsLoading && query.Error is null;
         HasNoResults = query.IsInitialized && !query.HasMore && query.Items.IsEmpty && query.Error is null;
+        if (query.IsInitialized && query.HasMore && !query.IsLoading && query.Error is null) PageReady?.Invoke();
     }
 
     internal async Task LoadMoreAsync()

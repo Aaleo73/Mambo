@@ -17,6 +17,7 @@ internal sealed class GridLoader : IDisposable
     private readonly ScrollView scroller;
     private readonly SmoothWheelScroller wheelScroller;
     private readonly Func<PagedCards> cards;
+    private readonly Func<Task>? loadMore;
     private CancellationTokenSource presentation = new();
     private TaskCompletionSource sourceChanged = NewSourceSignal();
     private Task pendingRestore = Task.CompletedTask;
@@ -25,10 +26,11 @@ internal sealed class GridLoader : IDisposable
     private bool active = true;
     private bool disposed;
 
-    public GridLoader(ScrollView scroller, Func<PagedCards> cards)
+    public GridLoader(ScrollView scroller, Func<PagedCards> cards, Func<Task>? loadMore = null)
     {
         this.scroller = scroller;
         this.cards = cards;
+        this.loadMore = loadMore;
         wheelScroller = new SmoothWheelScroller(scroller);
         scroller.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(OnUserScroll), true);
     }
@@ -37,7 +39,19 @@ internal sealed class GridLoader : IDisposable
     {
         if (disposed || checkQueued || !active || restoration is not null) return;
         var source = cards();
-        if (source.HasMore && source.IsInitialized && !source.IsLoadingMore && !source.HasMoreError && IsNearEnd()) Check();
+        if (CanLoadMore(source) && IsNearEnd()) Check();
+    }
+
+    public async void CheckAfterRender()
+    {
+        if (disposed || !active || restoration is not null || !scroller.IsLoaded) return;
+        var token = presentation.Token;
+        try
+        {
+            await NextRenderAsync(token);
+            CheckScroll();
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
     public void Check()
@@ -53,9 +67,13 @@ internal sealed class GridLoader : IDisposable
         checkQueued = false;
         if (disposed || !active || restoration is not null || !scroller.IsLoaded) return;
         var source = cards();
-        if (!source.HasMore || source.IsLoadingMore || source.HasMoreError || !source.IsInitialized) return;
-        if (IsNearEnd()) _ = source.LoadMoreAsync();
+        if (CanLoadMore(source) && IsNearEnd()) _ = LoadMoreAsync(source);
     }
+
+    private static bool CanLoadMore(PagedCards source) =>
+        source.IsInitialized && source.HasMore && !source.IsLoadingMore && !source.HasError && !source.HasMoreError;
+
+    private Task LoadMoreAsync(PagedCards source) => loadMore?.Invoke() ?? source.LoadMoreAsync();
 
     private bool IsNearEnd() => scroller.ScrollableHeight - scroller.VerticalOffset < scroller.ViewportHeight * 2;
 
@@ -130,20 +148,29 @@ internal sealed class GridLoader : IDisposable
         restoration = null;
     }
 
-    public Task RestoreAsync(double offset)
+    public Task RestoreAsync(double offset, int additionalPages = 0)
     {
         CancelRestore();
-        if (offset <= 0 || disposed || !active) return pendingRestore = Task.CompletedTask;
+        if ((offset <= 0 && additionalPages == 0) || disposed || !active) return pendingRestore = Task.CompletedTask;
         restoration = new CancellationTokenSource();
-        return pendingRestore = RestoreCoreAsync(offset, restoration);
+        return pendingRestore = RestoreCoreAsync(offset, additionalPages, restoration);
     }
 
-    private async Task RestoreCoreAsync(double offset, CancellationTokenSource operation)
+    private async Task RestoreCoreAsync(double offset, int additionalPages, CancellationTokenSource operation)
     {
         var token = operation.Token;
         try
         {
-            await WaitForReadyAsync(cards(), token);
+            var initial = cards();
+            await WaitForReadyAsync(initial, token);
+            // 搜索页需恢复已浏览的页数，即使离开前已滚回顶部。
+            for (var i = 0; i < additionalPages && CanLoadMore(initial); i++)
+            {
+                token.ThrowIfCancellationRequested();
+                await LoadMoreAsync(initial).WaitAsync(token);
+                await NextRenderAsync(token);
+                await WaitForReadyAsync(initial, token);
+            }
             await NextRenderAsync(token);
             await PagedScrollRestorer.RestoreAsync(offset,
                 () => scroller.ScrollableHeight,
@@ -155,7 +182,7 @@ internal sealed class GridLoader : IDisposable
                     await NextRenderAsync(cancellationToken);
                     if (scroller.ScrollableHeight + 0.5 >= offset || !source.HasMore || source.HasError || source.HasMoreError) return false;
                     var count = source.Items.Count;
-                    await source.LoadMoreAsync().WaitAsync(cancellationToken);
+                    await LoadMoreAsync(source).WaitAsync(cancellationToken);
                     await WaitForReadyAsync(source, cancellationToken);
                     await NextRenderAsync(cancellationToken);
                     return source.Items.Count > count;

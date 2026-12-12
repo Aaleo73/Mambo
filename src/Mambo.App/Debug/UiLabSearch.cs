@@ -48,23 +48,25 @@ internal static partial class UiLabSmoke
             await CheckChineseTitleAsync(window, report, token);
             await ShotAsync(window, directory, "search-title", new UiLabReport(), token);
 
-            report.Stage = "LoadSecondSearchPage";
+            report.Stage = "ScrollSearchResults";
             var page = await SubmitSidebarSearchAsync(window, "电，影 ０", token);
             var cards = page.ViewModel.Cards;
+            var scroller = page.FindName("Scroller").As<ScrollView>();
+            await MotionUntilAsync(() => !cards.IsLoadingMore && scroller.ScrollableHeight > 0, token);
             var firstIds = cards.Items.Select(card => card.Id).ToArray();
-            var more = MotionDescendants<Button>(page).Single(button => button.Content is "加载更多");
-            MotionCheck(report, "MoreResultsOffered", firstIds.Length > 0 && more.Visibility == Visibility.Visible);
-            InvokeMotionButton(more);
+            MotionCheck(report, "SearchHasNoManualPaging", cards.HasMore &&
+                !MotionDescendants<Button>(page).Any(button => button.Content is "加载更多"));
+            scroller.JumpTo(scroller.ScrollableHeight);
             await MotionUntilAsync(() => cards.Items.Count > firstIds.Length, token);
             var ids = cards.Items.Select(card => card.Id).ToArray();
             MotionCheck(report, "SearchAppendsDistinctIds", firstIds.SequenceEqual(ids.Take(firstIds.Length)) &&
                 ids.Distinct(StringComparer.Ordinal).Count() == ids.Length);
-            var scroller = page.FindName("Scroller").As<ScrollView>();
             await AwaitNextRenderingAsync(token);
             scroller.JumpTo(scroller.ScrollableHeight);
             var results = page.FindName("Results").As<ItemsRepeater>();
             await MotionUntilAsync(() => results.TryGetElement(ids.Length - 1) is LandscapeCard { ActualWidth: > 0 }, token);
-            MotionCheck(report, "SecondPageCardRendered", results.TryGetElement(ids.Length - 1) is LandscapeCard card && card.Item?.Id == ids[^1]);
+            MotionCheck(report, "AppendedCardRendered", results.TryGetElement(ids.Length - 1) is LandscapeCard card && card.Item?.Id == ids[^1]);
+            await ShotAsync(window, directory, "search-scroll", new UiLabReport(), token);
 
             report.Stage = "EmptySearch";
             page = await SubmitSidebarSearchAsync(window, "不存在的合成片名", token);

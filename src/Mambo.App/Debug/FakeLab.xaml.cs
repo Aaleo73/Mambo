@@ -106,10 +106,13 @@ public sealed partial class FakeLab : UserControl
         catch { if (!closed) StatusText.Text = "演示操作失败，请重试。"; }
     }
 
-    private async void MoreClicked(object sender, RoutedEventArgs args)
+    private async void OnItemContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
-        if (mediaQuery is { } query) await GuardAsync(() => query.LoadMoreAsync(lifetime.Token));
+        if (closed || args.InRecycleQueue || mediaQuery is not { IsInitialized: true, HasMore: true, IsLoading: false, Error: null } query ||
+            args.ItemIndex != query.Items.Length - 1) return;
+        await GuardAsync(() => query.LoadMoreAsync(lifetime.Token));
     }
+
     private async void RefreshClicked(object sender, RoutedEventArgs args)
     {
         if (mediaQuery is { } query) await GuardAsync(() => query.RefreshAsync(lifetime.Token));
@@ -205,15 +208,17 @@ public sealed partial class FakeLab : UserControl
             // 不依赖 catalog 的具体 ID：取确定性第一库。
             if (Libraries.Count > 0)
             {
-                using var first = library.ObserveLibrary(Libraries[0].Id, new LibraryQuery(), scopeToken: lifetime.Token);
-                await first.RefreshAsync(lifetime.Token);
-                var firstCount = first.Items.Length;
-                await first.LoadMoreAsync(lifetime.Token);
-                report.PageCount = first.Items.Length;
-                report.TotalCount = first.TotalCount ?? 0;
+                using var paging = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+                paging.CancelAfter(TimeSpan.FromSeconds(5));
+                while (Items.Count == 0) await UiLabSmoke.AwaitNextRenderingAsync(paging.Token);
+                var firstCount = Items.Count;
+                ItemList.ScrollIntoView(Items[^1]);
+                while (Items.Count == firstCount) await UiLabSmoke.AwaitNextRenderingAsync(paging.Token);
+                report.PageCount = Items.Count;
+                report.TotalCount = mediaQuery?.TotalCount ?? 0;
                 report.PagingPassed = firstCount == 60 && report.PageCount == 120 && report.TotalCount == 5000;
                 report.Stage = "图片";
-                var bytes = await services.GetRequiredService<IImageService>().FetchAsync(new ImageRef(first.Items[0].Id, ImageKind.Primary), 320, cancellationToken: lifetime.Token);
+                var bytes = await services.GetRequiredService<IImageService>().FetchAsync(new ImageRef(Items[0].Item.Id, ImageKind.Primary), 320, cancellationToken: lifetime.Token);
                 using var stream = new InMemoryRandomAccessStream();
                 using (var writer = new DataWriter(stream)) { writer.WriteBytes(bytes.ToArray()); await writer.StoreAsync(); writer.DetachStream(); }
                 stream.Seek(0);

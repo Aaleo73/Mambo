@@ -1,107 +1,58 @@
 using Mambo.App.Shell;
 using Mambo.App.ViewModels;
 using Mambo.App.Views.Controls;
-using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Input;
 
 namespace Mambo.App.Views;
 
 public sealed partial class SearchPage : UserControl, INavigablePage, IDisposable
 {
-    private CancellationTokenSource? restoration;
-    private IDisposable? scrollRestore;
-    private readonly SmoothWheelScroller wheelScroller;
+    private readonly GridLoader loader;
+
     public SearchPage(SearchViewModel viewModel)
     {
         ViewModel = viewModel;
         InitializeComponent();
-        wheelScroller = new SmoothWheelScroller(Scroller);
-        Scroller.AddHandler(PointerWheelChangedEvent, new PointerEventHandler(OnUserScroll), true);
+        loader = new GridLoader(Scroller, () => ViewModel.Cards, ViewModel.LoadMoreAsync);
+        // 一页单集可能全部折叠到已有剧集，不能只靠网格高度变化触发续载。
+        ViewModel.PageReady += loader.CheckAfterRender;
+        Unloaded += OnUnloaded;
     }
 
     public SearchViewModel ViewModel { get; }
 
-    /// <summary>返回搜索页时恢复滚动位置（B5）。</summary>
     public void OnNavigatedTo(NavEntry entry, NavigationMode mode, bool created)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        if (created)
-        {
-            restoration = new CancellationTokenSource();
-            _ = RestoreAsync(entry.ViewState is int pages ? pages : 0, entry.VerticalOffset, restoration);
-        }
+        loader.SetActive(true);
+        if (created) _ = loader.RestoreAsync(entry.VerticalOffset, entry.ViewState is int pages ? pages : 0);
     }
 
     public void OnNavigatedFrom(NavEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        CancelRestore();
-        wheelScroller.Stop();
+        loader.SetActive(false);
         entry.VerticalOffset = Scroller.VerticalOffset;
         entry.ViewState = ViewModel.AdditionalPages;
     }
 
     public void Refresh()
     {
-        CancelRestore();
+        loader.CancelRestore();
         _ = ViewModel.RefreshAsync();
     }
+
     public void Dispose()
     {
-        CancelRestore();
-        wheelScroller.Dispose();
-        Scroller.RemoveHandler(PointerWheelChangedEvent, new PointerEventHandler(OnUserScroll));
+        Unloaded -= OnUnloaded;
+        ViewModel.PageReady -= loader.CheckAfterRender;
+        loader.Dispose();
         ViewModel.Dispose();
     }
 
-    private async Task RestoreAsync(int pages, double offset, CancellationTokenSource operation)
-    {
-        var token = operation.Token;
-        try
-        {
-            var cards = ViewModel.Cards;
-            await WaitForStateAsync(cards, () => !cards.IsLoadingFirst, token);
-            for (var index = 0; index < pages && cards.HasMore && !cards.HasError && !cards.HasMoreError; index++)
-            {
-                token.ThrowIfCancellationRequested();
-                await ViewModel.LoadMoreAsync().WaitAsync(token);
-                await GridLoader.NextRenderAsync(token);
-            }
-            token.ThrowIfCancellationRequested();
-            await Task.Yield();
-            token.ThrowIfCancellationRequested();
-            scrollRestore = ScrollState.Restore(Scroller, offset);
-        }
-        catch (OperationCanceledException) { }
-        finally
-        {
-            if (ReferenceEquals(restoration, operation)) { restoration = null; operation.Dispose(); }
-        }
-    }
-
-    private static async Task WaitForStateAsync(INotifyPropertyChanged source, Func<bool> ready, CancellationToken token)
-    {
-        if (ready()) return;
-        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        void OnChanged(object? sender, PropertyChangedEventArgs args) { if (ready()) completion.TrySetResult(); }
-        source.PropertyChanged += OnChanged;
-        try { OnChanged(null, new PropertyChangedEventArgs(null)); await completion.Task.WaitAsync(token); }
-        finally { source.PropertyChanged -= OnChanged; }
-    }
-
-    private void CancelRestore()
-    {
-        restoration?.Cancel(); restoration?.Dispose(); restoration = null;
-        scrollRestore?.Dispose(); scrollRestore = null;
-    }
-
-    private void OnUserScroll(object sender, PointerRoutedEventArgs args)
-    {
-        ScrollHoverGuard.NotifyWheelScroll();
-        CancelRestore();
-    }
+    private void OnUnloaded(object sender, RoutedEventArgs e) => loader.SetActive(false);
+    private void OnScrollViewChanged(ScrollView sender, object args) => loader.CheckScroll();
+    private void OnScrollerSizeChanged(object sender, SizeChangedEventArgs e) => loader.Check();
     private void OnRetryClick(object sender, RoutedEventArgs e) => _ = ViewModel.RetryAsync();
-    private void OnLoadMoreClick(object sender, RoutedEventArgs e) => _ = ViewModel.LoadMoreAsync();
 }
