@@ -37,7 +37,7 @@ dotnet run --project src/Mambo.App -p:Platform=x64 -- --fake
 本地构建安装包与组件包：
 
 ```powershell
-pwsh scripts/publish.ps1 -Version 0.2.0 -Installer -UpdateRepository Aaleo73/Mambo
+pwsh scripts/publish.ps1 -Version 0.2.1 -Installer -UpdateRepository Aaleo73/Mambo
 ```
 
 下载入口见 [GitHub Releases](https://github.com/Aaleo73/Mambo/releases)：普通安装使用 `setup.exe`，免安装使用 `portable.zip`。内置播放器采用带完整匹配源码、补丁、构建记录与 Rust 锁定依赖的 MSYS2 原生运行时，源码由 `sources.zip` 与 `native-sources-*.zip` 组成并附 `SHA256SUMS.txt` 校验，详见 [原生源码与发布记录](docs/decisions/native-distribution.md) 与 [应用内组件更新](docs/decisions/component-updates.md)。

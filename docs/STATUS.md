@@ -4,10 +4,9 @@
 
 ## 当前版本
 
-- **最新发布**：[v0.2.0](releases/v0.2.0.md)（2026-12-11）——整站前端视觉轻量化重构、大库性能与 165Hz 平滑滚轮优化、GPU 空间感页面转场与 6 页热缓存、Native AOT 资源强转修复。
-- **开发分支最新进展（`main`，未发布）**：完成侧栏悬停磁吸/液滴滑移、最近播放卡片移除 + FLIP 补位动效，并完成全仓系统整理：重写并归档文档体系、补齐 CI Native AOT 门禁与最小权限发布流、修复更新器事务/TOCTOU/缓存上限/播放关闭与 IPC 竞态、将正式 Release 构建与 `Debug/` 诊断工具解耦，并拆分前后端大文件与单元测试工程。
+- **最新发布**：[v0.2.1](releases/v0.2.1.md)（2026-12-12）——全库搜索与滚动自动分页、播放时间轴预览、移除最近播放记录，以及大库浏览、侧栏切换和更新可靠性改进。
 
-## 大库浏览性能（开发版）
+## 大库浏览性能（开发期测量）
 
 首页按可见区域预加载相邻媒体库，不再启动时读取所有库的「最新」。资料库在展开筛选面板时补全选项，翻页整批追加卡片。滚动时海报分帧加载，命中已解码缓存直接显示。无窗口 CI 用例按每页 60 项加载 5,000 项，要求投影恰好 5,000 张卡片、遍历旧卡片 0 次，并检查刷新、去重及最近播放移除失败后的恢复。
 
@@ -56,9 +55,9 @@ pwsh scripts/test-ui-lab.ps1 -Aot -Focus Performance
 pwsh scripts/compare-library-performance.ps1 -BaselineDirectory <基线目录> -CandidateDirectory <候选目录>
 
 # 打包发布（自动处理 vswhere PATH、Native AOT、更新器、组件包与安装包）
-pwsh scripts/publish.ps1 -Version 0.2.0 -Installer -UpdateRepository Aaleo73/Mambo
+pwsh scripts/publish.ps1 -Version 0.2.1 -Installer -UpdateRepository Aaleo73/Mambo
 ```
 
 ## 历史发布记录
 
-各历史版本的详细变更与验证记录均保存在 `docs/releases/`（[v0.2.0](releases/v0.2.0.md)、[v0.1.9](releases/v0.1.9.md)、[v0.1.8](releases/v0.1.8.md)、[v0.1.7](releases/v0.1.7.md)、[v0.1.6](releases/v0.1.6.md)），更早期重构阶段过程文档归档在 [docs/decisions/archive/](decisions/archive/) 及 Git 标签（`v0.1.0–v0.2.0`、`qt-prototype`）。
+各历史版本的详细变更与验证记录均保存在 `docs/releases/`（[v0.2.1](releases/v0.2.1.md)、[v0.2.0](releases/v0.2.0.md)、[v0.1.9](releases/v0.1.9.md)、[v0.1.8](releases/v0.1.8.md)、[v0.1.7](releases/v0.1.7.md)、[v0.1.6](releases/v0.1.6.md)），更早期重构阶段过程文档归档在 [docs/decisions/archive/](decisions/archive/) 及 Git 标签（`v0.1.0–v0.2.1`、`qt-prototype`）。
