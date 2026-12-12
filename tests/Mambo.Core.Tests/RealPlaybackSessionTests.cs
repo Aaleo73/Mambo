@@ -752,6 +752,33 @@ public sealed partial class RealPlaybackSessionTests
     }
 
     [Fact]
+    public async Task ExplicitVersionRetryDoesNotAdvanceWhenTheSelectedSourceIsNoLongerAvailable()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var harness = new Harness(entryCount: 2);
+        var request = new PlayRequest("entry-0") { VersionKey = "chosen" };
+        var session = Assert.IsType<PlaybackSession>(await harness.Coordinator.PlayAsync(request, token));
+        await UntilAsync(() => session.Snapshot.Phase == PlayerPhase.Opening);
+        await harness.ConfirmAsync(session);
+        Assert.Equal(request.VersionKey, session.Snapshot.Entry?.VersionKey);
+        Assert.Same(session, await harness.Coordinator.PlayAsync(request, token));
+        var error = await Assert.ThrowsAsync<AppException>(() =>
+            harness.Coordinator.PlayAsync(request with { VersionKey = "different" }, token));
+        Assert.Equal(ErrorCodes.ReplaceConfirmationRequired, error.Error.Code);
+        await UntilAsync(() => harness.Engine.Loads.Count == 2);
+        harness.Engine.Emit(new EngineEvent.Shutdown());
+        await UntilAsync(() => session.Snapshot.Phase == PlayerPhase.Failed);
+        var retryGate = harness.Preparer.Hold("entry-0");
+        await session.RetryAsync(token);
+        await UntilAsync(() => harness.Preparer.Count("entry-0") == 2);
+        retryGate.SetException(PlaybackVersions.Unavailable());
+        await UntilAsync(() => session.Snapshot.Phase == PlayerPhase.Failed);
+        Assert.Equal(request.VersionKey, session.Snapshot.Entry?.VersionKey);
+        Assert.Equal(1, harness.Preparer.Count("entry-1"));
+        Assert.Empty(harness.Engine.Loads);
+    }
+
+    [Fact]
     public async Task CoordinatorReusesSameItemAndRejectsUnconfirmedReplacement()
     {
         await using var harness = new Harness(entryCount: 2);

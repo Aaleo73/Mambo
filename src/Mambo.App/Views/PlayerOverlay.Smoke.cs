@@ -39,9 +39,9 @@ public sealed partial class PlayerOverlay
     }
 
     /// <summary>回归入口复用真实事件的分派路径；调用后还需等待快照通知到达。</summary>
-    internal async Task<bool> DispatchSmokeKeyAsync(VirtualKey key, bool alt = false, bool control = false)
+    internal async Task<bool> DispatchSmokeKeyAsync(VirtualKey key, bool alt = false, bool control = false, bool wasKeyDown = false)
     {
-        var handled = HandleKey(key, alt, control);
+        var handled = HandleKey(key, alt, control, wasKeyDown);
         if (handled) await lastCommand;
         return handled;
     }

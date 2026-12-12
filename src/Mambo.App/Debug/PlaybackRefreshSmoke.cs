@@ -146,6 +146,11 @@ internal static class PlaybackRefreshSmoke
             var initialFraction = (double)InitialPosition / duration;
             await WaitAsync(() => detail.IsLoaded && DetailAt(detail, initialFraction), probeToken);
             Require(report, "InitialDetailRingAndHint", DetailAt(detail, initialFraction));
+            Require(report, "DetailOffersBothVersions", detailModel.Versions.Length == 2 &&
+                detail.FindName("VersionButton").As<Button>().Visibility == Visibility.Visible);
+            var selectedVersion = detailModel.Versions[1].Key;
+            detailModel.SelectVersion(ItemId, selectedVersion);
+            Require(report, "VersionChoosesTheCorrectItem", detailModel.VersionLabel == "版本 2");
             report.Stage = "ObserveInitialRecent";
             await WaitAsync(() => recent.IsLoaded && CardAt(recent, initialFraction, InitialPosition), probeToken);
             Require(report, "InitialRecentCardBinding", CardAt(recent, initialFraction, InitialPosition));
@@ -211,6 +216,7 @@ internal static class PlaybackRefreshSmoke
                 libraryModel.Cards.Items.Count == LibrarySize && libraryModel.Cards.Items[0].Id == ItemId &&
                 ReferenceEquals(lastCardBefore, libraryModel.Cards.Items[^1]));
             Require(report, "DetailRingAndContinueHintUpdated", DetailAt(detail, fraction) && hintBefore != detailModel.PlayHint);
+            Require(report, "VersionPreservedAcrossRefresh", detailModel.VersionKey == selectedVersion);
             Require(report, "RecentProgressUpdatedByNewItem", CardAt(recent, fraction, finalPosition) &&
                 !ReferenceEquals(recentItemBefore, recentModel.Cards.Items.Single().Item));
             Require(report, "LibraryProgressAndSubtitleUpdatedByNewItem", CardAt(libraryPage, fraction, finalPosition) &&
@@ -342,7 +348,10 @@ internal static class PlaybackRefreshSmoke
             if (uri.AbsolutePath == prefix + "/Items/" + ItemId)
             {
                 Interlocked.Increment(ref DetailRequests);
-                return Respond(item, EmbyJsonContext.Default.EmbyItem);
+                return Respond(item with { MediaSources = [
+                    new() { Id = "first", Container = "mp4", MediaStreams = [new() { Type = "Video", Height = 720 }] },
+                    new() { Id = "second", Container = "mkv", MediaStreams = [new() { Type = "Video", Height = 1080 }] },
+                ] }, EmbyJsonContext.Default.EmbyItem);
             }
             if (uri.AbsolutePath == prefix + "/Views")
                 return Respond(new EmbyItems { Items = [new EmbyItem { Id = DemoCatalog.MoviesLibraryId,

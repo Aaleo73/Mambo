@@ -32,7 +32,7 @@ public sealed partial class PlayerOverlay
 
     private void ToggleEpisodePanel(bool animate)
     {
-        if (disposed || presentationFrozen || closing || transitionActive || !ViewModel.ShowEpisodePanelSlot) return;
+        if (disposed || presentationFrozen || closing || transitionActive || window.IsImmersive || !ViewModel.ShowEpisodePanelSlot) return;
         episodePanelCollapsed = !episodePanelCollapsed;
         UpdateEpisodePanel(animate && CanAnimate);
         layoutSave = SaveEpisodePreferenceAsync(null, episodePanelCollapsed, layoutSave);
@@ -42,7 +42,7 @@ public sealed partial class PlayerOverlay
     {
         if (disposed || presentationFrozen) return;
         UpdateEpisodeContentVisibility();
-        var available = ViewModel.ShowEpisodePanelSlot && !window.IsFullscreen;
+        var available = ViewModel.ShowEpisodePanelSlot && !window.IsImmersive;
         var visible = available && !episodePanelCollapsed;
         if (available == episodesAvailable && visible == episodeTargetVisible) return;
         episodesAvailable = available;
@@ -99,7 +99,7 @@ public sealed partial class PlayerOverlay
     {
         // 只改变占位宽度。面板内容保持定宽，随画面右缘整体移出窗口。
         EpisodePanel.Opacity = progress;
-        EpisodeColumn.Width = new GridLength(window.IsFullscreen ? 0 :
+        EpisodeColumn.Width = new GridLength(window.IsImmersive ? 0 :
             ViewportInset + (EpisodePanel.Width - ViewportInset) * progress);
     }
 

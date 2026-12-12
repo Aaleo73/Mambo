@@ -48,11 +48,11 @@ public sealed class PlaybackLauncher(IPlaybackService playback, DialogService di
         }
     }
 
-    public async Task PlayAsync(string itemId, long? startTicks = null, PlaybackLaunchHint? hint = null)
+    public async Task PlayAsync(string itemId, long? startTicks = null, PlaybackLaunchHint? hint = null, string? versionKey = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(itemId);
         if (playback.IsStarting || dialogs.IsOpen) return;
-        if (playback.Current?.Snapshot.Entry?.ItemId == itemId) return;
+        if (playback.Current?.Snapshot.Entry?.Matches(itemId, versionKey) == true) return;
         var generation = toasts.AccountGeneration;
         var replace = false;
         if (playback.Current is not null)
@@ -64,7 +64,7 @@ public sealed class PlaybackLauncher(IPlaybackService playback, DialogService di
         RecordHint(hint);
         try
         {
-            await playback.PlayAsync(new PlayRequest(itemId, startTicks, replace));
+            await playback.PlayAsync(new PlayRequest(itemId, startTicks, replace) { VersionKey = versionKey });
         }
         catch (AppException ex) when (ex.Error.Code is ErrorCodes.PlaybackBusy)
         {
@@ -73,7 +73,7 @@ public sealed class PlaybackLauncher(IPlaybackService playback, DialogService di
         catch (AppException ex)
         {
             ClearHint(hint);
-            toasts.ShowPlaybackError(generation, "播放失败：" + ex.Error.Message, () => _ = PlayAsync(itemId, startTicks, hint));
+            toasts.ShowPlaybackError(generation, "播放失败：" + ex.Error.Message, () => _ = PlayAsync(itemId, startTicks, hint, versionKey));
         }
         catch (OperationCanceledException)
         {

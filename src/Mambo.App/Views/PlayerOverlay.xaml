@@ -305,8 +305,11 @@
                     <TextBlock FontFamily="{StaticResource MiSansSemiboldFontFamily}" Text="{x:Bind ViewModel.Title, Mode=OneWay}" FontSize="17" FontWeight="SemiBold" Foreground="{ThemeResource PlayerTextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
                     <TextBlock FontFamily="{StaticResource MiSansRegularFontFamily}" Text="{x:Bind ViewModel.Subtitle, Mode=OneWay}" FontSize="12.5" Foreground="{ThemeResource PlayerTextSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
+                <TextBlock x:Name="CompactTitle" Visibility="Collapsed" VerticalAlignment="Center" Margin="0,0,10,0" FontSize="13"
+                           FontFamily="{StaticResource MiSansMediumFontFamily}" Text="{x:Bind ViewModel.Title, Mode=OneWay}"
+                           Foreground="{ThemeResource PlayerTextPrimaryBrush}" TextTrimming="CharacterEllipsis" IsHitTestVisible="False"/>
                 <Button x:Name="CloseButton" Grid.Column="1" Style="{ThemeResource PlayerButton}" Background="{ThemeResource PlayerModePillBrush}"
-                        Click="OnCloseClick" AutomationProperties.Name="关闭播放" ToolTipService.ToolTip="关闭播放（Esc）">
+                        Click="OnCloseClick" AutomationProperties.Name="关闭播放">
                     <themes:LineIcon Glyph="{StaticResource IconClose}" Width="16" Height="16"/>
                 </Button>
             </Grid>
@@ -320,14 +323,14 @@
                             <themes:LineIcon Glyph="{StaticResource IconSkipPrevious}" Width="16" Height="16" Filled="True"/>
                         </Button>
                         <Button x:Name="PauseButton" Style="{StaticResource PlayerTransportPlayButton}" AllowFocusOnInteraction="False"
-                                Click="OnPauseClick" IsEnabled="{x:Bind ViewModel.CanControl, Mode=OneWay}" AutomationProperties.Name="{x:Bind ViewModel.PauseAccessibleName, Mode=OneWay}" ToolTipService.ToolTip="播放 / 暂停（空格）">
+                                Click="OnPauseClick" IsEnabled="{x:Bind ViewModel.CanControl, Mode=OneWay}" AutomationProperties.Name="{x:Bind ViewModel.PauseAccessibleName, Mode=OneWay}">
                             <themes:LineIcon Glyph="{x:Bind ViewModel.PauseGlyph, Mode=OneWay}" Width="18" Height="18" Filled="True"/>
                         </Button>
                         <Button x:Name="NextButton" Style="{ThemeResource PlayerButton}" Width="34" Height="34" CornerRadius="17" Click="OnNextClick" IsEnabled="{x:Bind ViewModel.CanNext, Mode=OneWay}"
                                 Visibility="{x:Bind ViewModel.HasEpisodes, Mode=OneWay}" AutomationProperties.Name="下一集" ToolTipService.ToolTip="下一集">
                             <themes:LineIcon Glyph="{StaticResource IconSkipNext}" Width="16" Height="16" Filled="True"/>
                         </Button>
-                        <StackPanel Orientation="Horizontal" Spacing="5" Margin="14,0,0,0" VerticalAlignment="Center">
+                        <StackPanel x:Name="TransportTime" Orientation="Horizontal" Spacing="5" Margin="14,0,0,0" VerticalAlignment="Center">
                             <TextBlock FontFamily="{StaticResource MiSansMediumFontFamily}" Text="{x:Bind ViewModel.PositionText, Mode=OneWay}" Foreground="{ThemeResource PlayerTextPrimaryBrush}" FontSize="13" FontWeight="Medium" Typography.NumeralAlignment="Tabular"/>
                             <TextBlock FontFamily="{StaticResource MiSansRegularFontFamily}" Text="/" Foreground="{ThemeResource PlayerTextTertiaryBrush}" FontSize="12"/>
                             <TextBlock FontFamily="{StaticResource MiSansRegularFontFamily}" Text="{x:Bind ViewModel.DurationText, Mode=OneWay}" Foreground="{ThemeResource PlayerTextSecondaryBrush}" FontSize="13" Typography.NumeralAlignment="Tabular"/>
@@ -341,26 +344,34 @@
                             <themes:LineIcon Glyph="{StaticResource IconPlaybackSpeed}" Width="18" Height="18"/>
                         </Button>
                         <Button x:Name="BulletChatButton" Style="{ThemeResource PlayerButton}" Click="OnMenuButtonClick" AllowFocusOnInteraction="True" IsEnabled="{x:Bind ViewModel.CanControl, Mode=OneWay}"
-                                AutomationProperties.Name="弹幕" ToolTipService.ToolTip="弹幕（D）">
+                                AutomationProperties.Name="弹幕">
                             <themes:LineIcon x:Name="BulletChatGlyph" Glyph="{StaticResource IconBulletChat}" Width="18" Height="18"/>
                         </Button>
                         <Button x:Name="SubtitlesButton" Style="{ThemeResource PlayerButton}" Click="OnMenuButtonClick" AllowFocusOnInteraction="True" IsEnabled="{x:Bind ViewModel.CanControl, Mode=OneWay}"
-                                AutomationProperties.Name="字幕" ToolTipService.ToolTip="字幕（C）">
+                                AutomationProperties.Name="字幕">
                             <themes:LineIcon Glyph="{StaticResource IconSubtitles}" Width="18" Height="18"/>
                         </Button>
                         <Button x:Name="AudioButton" Style="{ThemeResource PlayerButton}" Click="OnMenuButtonClick" AllowFocusOnInteraction="True" IsEnabled="{x:Bind ViewModel.CanControl, Mode=OneWay}"
-                                AutomationProperties.Name="音轨" ToolTipService.ToolTip="音轨（V）">
+                                AutomationProperties.Name="音轨">
                             <themes:LineIcon Glyph="{StaticResource IconAudioTrack}" Width="18" Height="18"/>
                         </Button>
-                        <Border Width="1" Height="14" Margin="4,0" Background="{ThemeResource PlayerHairlineBrush}" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                        <Button x:Name="ShortcutsButton" Style="{ThemeResource PlayerButton}" Click="OnMenuButtonClick"
+                                IsEnabled="{x:Bind ViewModel.CanControl, Mode=OneWay}" AutomationProperties.Name="快捷键速查">
+                            <themes:LineIcon Glyph="{StaticResource IconKeyboard}" Width="19" Height="19"/>
+                        </Button>
+                        <Border x:Name="ActionDivider" Width="1" Height="14" Margin="4,0" Background="{ThemeResource PlayerHairlineBrush}" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                        <Button x:Name="PictureInPictureButton" Style="{ThemeResource PlayerButton}" Click="OnPictureInPictureClick" AllowFocusOnInteraction="False"
+                                AutomationProperties.Name="进入画中画" ToolTipService.ToolTip="进入画中画">
+                            <themes:LineIcon x:Name="PictureInPictureGlyph" Glyph="{StaticResource IconPictureInPicture}" Width="18" Height="18"/>
+                        </Button>
                         <!-- 固定按钮占位；竖向音量浮层在按钮上方 8 DIP 浮起，底部保留透明桥接区避免跨缝误收起。 -->
                         <Grid x:Name="VolumeHost" Width="36" Height="36" Background="Transparent" PointerEntered="OnVolumeEntered" PointerExited="OnVolumeExited" GotFocus="OnVolumeGotFocus" LostFocus="OnVolumeLostFocus">
                             <Button x:Name="MuteButton" Style="{ThemeResource PlayerButton}" Click="OnMuteClick" IsEnabled="{x:Bind ViewModel.CanControl, Mode=OneWay}"
-                                    AutomationProperties.Name="{x:Bind ViewModel.MuteAccessibleName, Mode=OneWay}" ToolTipService.ToolTip="静音（M）">
+                                    AutomationProperties.Name="{x:Bind ViewModel.MuteAccessibleName, Mode=OneWay}">
                                 <Grid Width="19" Height="19"><themes:LineIcon Glyph="{StaticResource IconVolumeBody}" Filled="True"/><themes:LineIcon Glyph="{x:Bind ViewModel.VolumeGlyph, Mode=OneWay}"/></Grid>
                             </Button>
                         </Grid>
-                        <Button x:Name="FullscreenButton" Style="{ThemeResource PlayerButton}" Click="OnFullscreenClick" AutomationProperties.Name="切换全屏" ToolTipService.ToolTip="全屏（F11）">
+                        <Button x:Name="FullscreenButton" Style="{ThemeResource PlayerButton}" Click="OnFullscreenClick" AutomationProperties.Name="切换全屏">
                             <themes:LineIcon x:Name="FullscreenGlyph" Glyph="{StaticResource IconFullscreen}" Width="18" Height="18"/>
                         </Button>
                     </StackPanel>
@@ -433,6 +444,28 @@
                             <views:BulletChatPanel x:Name="BulletChatPanel" Visibility="Collapsed"/>
                             <views:PlayerChoicePanel x:Name="SubtitlesPanel" Visibility="Collapsed"/>
                             <views:PlayerChoicePanel x:Name="AudioPanel" Visibility="Collapsed"/>
+                            <ScrollViewer x:Name="ShortcutsPanel" Width="300" Visibility="Collapsed" IsTabStop="True" AutomationProperties.Name="快捷键速查"
+                                          HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                                <StackPanel Margin="16,14,16,12" Spacing="8">
+                                    <TextBlock Text="快捷键速查" Style="{StaticResource PlayerPanelHeader}" AutomationProperties.HeadingLevel="Level2"/>
+                                    <Border Style="{StaticResource PlayerPanelDivider}"/>
+                                    <ItemsRepeater x:Name="ShortcutRows">
+                                        <ItemsRepeater.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:PlayerShortcut">
+                                                <Grid ColumnSpacing="10" MinHeight="28">
+                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                    <TextBlock Text="{x:Bind Label}" Style="{StaticResource PlayerPanelLabel}" TextWrapping="Wrap"/>
+                                                    <TextBlock Grid.Column="1" Text="{x:Bind RepeatText}" Style="{StaticResource PlayerPanelNote}"/>
+                                                    <Border Grid.Column="2" Background="{ThemeResource PlayerModePillBrush}" BorderBrush="{ThemeResource PlayerMenuStrokeBrush}"
+                                                            BorderThickness="1" CornerRadius="5" MinWidth="34" Padding="7,1" VerticalAlignment="Center">
+                                                        <TextBlock Text="{x:Bind KeyText}" Style="{StaticResource PlayerPanelLabel}" HorizontalAlignment="Center"/>
+                                                    </Border>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsRepeater.ItemTemplate>
+                                    </ItemsRepeater>
+                                </StackPanel>
+                            </ScrollViewer>
                         </Grid>
                     </Border>
                 </Grid>
@@ -477,6 +510,9 @@
             </Grid>
         </Grid>
 
+        <Button x:Name="SkipIntroButton" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,104"
+                Visibility="Collapsed" Style="{ThemeResource PlayerPillButton}" Height="40" Padding="18,0" CornerRadius="20"
+                Content="跳过片头" AutomationProperties.Name="跳过片头" Click="OnSkipIntroClick"/>
         <Grid x:Name="UpNext" Width="340" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,104" Visibility="Collapsed">
             <Border CornerRadius="16" themes:SoftShadow.Kind="Popup" IsHitTestVisible="False"/>
             <Border Padding="16,14" CornerRadius="16" Background="{ThemeResource PlayerPanelBrush}" BorderBrush="{ThemeResource PlayerMenuStrokeBrush}" BorderThickness="1">
@@ -488,7 +524,7 @@
                 <TextBlock FontFamily="{StaticResource MiSansSemiboldFontFamily}" Text="{x:Bind ViewModel.NextTitle, Mode=OneWay}" Foreground="{ThemeResource PlayerTextPrimaryBrush}" FontSize="14.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                 <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
                     <Button x:Name="UpNextPlayButton" Content="立即播放" AutomationProperties.Name="立即播放下一集" Style="{StaticResource PlayerSolidButton}" Height="34" Padding="16,0" CornerRadius="17" Click="OnNextClick"/>
-                    <Button x:Name="UpNextCancelButton" Content="取消" AutomationProperties.Name="取消即将播放提示" Style="{ThemeResource PlayerPillButton}" Height="34" Padding="16,0" CornerRadius="17" Click="OnDismissUpNextClick"/>
+                    <Button x:Name="UpNextCancelButton" Content="取消连播" AutomationProperties.Name="取消连播，本集播完后停止" Style="{ThemeResource PlayerPillButton}" Height="34" Padding="16,0" CornerRadius="17" Click="OnDismissUpNextClick"/>
                 </StackPanel>
             </StackPanel>
             </Border>

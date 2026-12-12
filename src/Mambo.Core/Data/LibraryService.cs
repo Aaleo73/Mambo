@@ -3,6 +3,7 @@ using System.Globalization;
 using CommunityToolkit.Mvvm.Messaging;
 using Mambo.Core.Contracts;
 using Mambo.Core.Networking;
+using Mambo.Core.Playback;
 using Mambo.Core.Reliability;
 using Mambo.Core.Session;
 
@@ -303,6 +304,8 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
             { /* 只在停播回读时允许缺少父剧图片，保留可信的单集状态。 */ }
         }
         var item = EmbyMapper.Item(dto, series: series) ?? throw InvalidResponse();
+        if (item.Kind is MediaKind.Movie or MediaKind.Episode or MediaKind.Video && dto.MediaSources is { Length: > 1 })
+            item = item with { Versions = PlaybackVersions.Describe(itemId, dto.MediaSources) };
         if (onProgress is null) return item;
         if (dto.UserData?.PlaybackPositionTicks is >= 0) onProgress(item.UserData);
         else if (cache.FindItem(account, itemId) is { } previous) item = item with { UserData = previous.UserData };

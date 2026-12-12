@@ -16,5 +16,6 @@
         <Compile Include="../../src/Mambo.App/BulletChat/BulletChatLanePlanner.cs" Link="Ui/BulletChatLanePlanner.cs" />
         <Compile Include="../../src/Mambo.App/Themes/MotionCurves.cs" Link="Ui/MotionCurves.cs" />
         <Compile Include="../../src/Mambo.App/Video/VideoFrameFit.cs" Link="Ui/VideoFrameFit.cs" />
+        <Compile Include="../../src/Mambo.App/Platform/SystemMediaControls.cs" Link="Ui/SystemMediaControls.cs" />
     </ItemGroup>
 </Project>

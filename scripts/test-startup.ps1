@@ -3,7 +3,8 @@
 param(
     [string]$AppDirectory,
     [ValidateRange(1, 20)][int]$Runs = 3,
-    [switch]$Aot
+    [switch]$Aot,
+    [switch]$MeasureContinueNetwork
 )
 
 $ErrorActionPreference = 'Stop'
@@ -33,6 +34,12 @@ $startupSummary = [ordered]@{
     cachedHomeTargetMilliseconds = 800
     results = @()
 }
+$startupArguments = @('--startup-smoke')
+if ($MeasureContinueNetwork) {
+    $startupArguments += '--startup-continue-network'
+    $startupSummary.schemaVersion = 4
+    $startupSummary.scope += ' 续播行主动联网或共享在途刷新，记录自进程创建到该行收到新数据的时间，空结果单列。'
+}
 
 function Assert-StartupRepositoryPath([string]$Path) {
     if ($Path -match '[\x00-\x1f"]') { throw '启动验收路径无效。' }
@@ -61,7 +68,8 @@ function Read-StartupNumber($Value) {
 function Read-StartupReport([string]$Path, $Record) {
     # Read only the explicit diagnostic report. Never read credentials, cache contents or logs.
     $report = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
-    if ($report.SchemaVersion -ne 4 -or $report.Status -notin @('Measured', 'Unsupported', 'Failed') -or
+    $expectedSchema = if ($MeasureContinueNetwork) { 5 } else { 4 }
+    if ($report.SchemaVersion -ne $expectedSchema -or $report.Status -notin @('Measured', 'Unsupported', 'Failed') -or
         $report.Reason -notmatch '^(?:[A-Za-z][A-Za-z0-9_.]{0,95})?$') {
         throw [FormatException]::new('启动报告状态字段无效。')
     }
@@ -70,6 +78,20 @@ function Read-StartupReport([string]$Path, $Record) {
     foreach ($key in 'WindowLoadedMilliseconds','HomeContentMilliseconds','HomePagesCreated',
             'VisibleHomeCardsAtFirstContent','RestoredHomeCardsVisibleAtFirstContent') {
         $Record[$key] = Read-StartupNumber $report.$key
+    }
+    if ($MeasureContinueNetwork) {
+        $network = $report.ContinueNetwork
+        $status = $network.Status
+        $time = Read-StartupNumber $network.Milliseconds
+        $count = Read-StartupNumber $network.ItemCount
+        if ($status -isnot [string] -or $status -cnotin @('Ready','Empty','Failed','TimedOut','Unavailable') -or
+            (($status -cin @('Ready','Empty')) -ne ($time -gt 0)) -or (($status -ceq 'Ready') -ne ($count -gt 0)) -or
+            $count -gt 16 -or $time -gt 45000) {
+            throw [FormatException]::new('续播联网状态、时间或结果数量不一致。')
+        }
+        $Record.ContinueNetworkStatus = $status
+        $Record.ContinueNetworkMilliseconds = $time
+        $Record.ContinueNetworkItemCount = $count
     }
     if ($Record.Status -ne 'Measured') { return }
     if ($Record.WindowLoadedMilliseconds -eq 0 -or $Record.WindowLoadedMilliseconds -gt $Record.HomeContentMilliseconds -or
@@ -80,6 +102,10 @@ function Read-StartupReport([string]$Path, $Record) {
     $Record.CachedHomeTargetMet = $Record.RestoredHomeCardsVisibleAtFirstContent -gt 0 -and
         $Record.HomeContentMilliseconds -le $startupSummary.cachedHomeTargetMilliseconds
     $Record.TargetResult = if ($Record.WindowTargetMet -and $Record.CachedHomeTargetMet) { 'Passed' } else { 'ResultsFailed' }
+    if ($MeasureContinueNetwork -and $Record.ContinueNetworkStatus -notin @('Ready','Empty')) {
+        $Record.Status = $Record.TargetResult = 'Failed'
+        $Record.Reason = 'ContinueNetwork.' + $Record.ContinueNetworkStatus
+    }
 }
 
 try {
@@ -119,7 +145,7 @@ try {
         $stage = 'ProcessStart'
         try {
             $env:MAMBO_STARTUP_REPORT = $reportPath
-            $process = Start-Process -FilePath $startupExecutable -ArgumentList '--startup-smoke' -WorkingDirectory $AppDirectory -WindowStyle Hidden -PassThru
+            $process = Start-Process -FilePath $startupExecutable -ArgumentList $startupArguments -WorkingDirectory $AppDirectory -WindowStyle Hidden -PassThru
             # Retain this launch's exact handle; no lookup, name scan or tree termination.
             $null = $process.Handle
             $record.ProcessId = $process.Id
@@ -174,10 +200,13 @@ try {
                 $startupRecords.Add($record)
             }
         }
-        if ($record.Status -eq 'Measured') {
+        if ($record.Status -eq 'Measured' -or ($MeasureContinueNetwork -and $record.Reason -like 'ContinueNetwork.*')) {
             Write-Host "启动采样 $run/$Runs：窗口 $($record.WindowLoadedMilliseconds)ms；首页 $($record.HomeContentMilliseconds)ms；可见缓存卡片 $($record.RestoredHomeCardsVisibleAtFirstContent)；目标结果 $($record.TargetResult)"
         }
         else { Write-Host "启动采样 $run/$Runs：$($record.Status) / $($record.Reason)；缓存首页目标未完成测量。" }
+        if ($MeasureContinueNetwork -and $record.Contains('ContinueNetworkStatus')) {
+            Write-Host "续播联网 $run/$Runs  $($record.ContinueNetworkStatus)  $($record.ContinueNetworkMilliseconds)ms  $($record.ContinueNetworkItemCount) 项"
+        }
     }
 
     $startupSummary.completedRuns = $startupRecords.Count

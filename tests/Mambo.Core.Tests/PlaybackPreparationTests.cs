@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Net;
 using System.Text.Json;
 using Mambo.Core.Contracts;
@@ -314,6 +315,66 @@ public sealed class PlaybackPreparationTests
         Assert.Same(required, result[0].MediaSource); Assert.Equal("Transcode", result[0].PlayMethod);
         var fallback = result.Where(candidate => ReferenceEquals(candidate.MediaSource, unknown)).ToArray();
         Assert.Equal(["DirectStream", "Transcode"], fallback.Select(candidate => candidate.PlayMethod));
+    }
+
+    [Fact]
+    public async Task ChosenVersionLimitsCandidatesBeforeDeduplicationAndDoesNotLeakToAnotherItem()
+    {
+        using var account = Account();
+        using var directory = new TemporaryDirectory();
+        var id = Id();
+        var direct = "Videos/" + id + "/stream";
+        var a = Source(Id()) with { DirectStreamUrl = direct, SupportsDirectPlay = true };
+        var b = Source(Id()) with
+        {
+            DirectStreamUrl = direct, SupportsDirectPlay = true, RunTimeTicks = TimeSpan.FromHours(2).Ticks,
+            MediaStreams = [new() { Type = "Video", Height = 1080, Codec = "hevc" }],
+        };
+        var options = PlaybackVersions.Describe(id, [b, a]);
+        Assert.Equal(2, options.Length);
+        Assert.Contains("1080p", options[0].Label, StringComparison.Ordinal);
+        Assert.DoesNotContain(b.Id!, options[0].Label, StringComparison.Ordinal);
+        Assert.Empty(PlaybackVersions.Describe(id, [a, a]));
+        Assert.Throws<AppException>(() => PlaybackVersions.Require(Id(), [a, b], options[0].Key));
+        var disappeared = false;
+        using var api = new EmbyApi(Guid.NewGuid(), new Stub(_ => Json(new EmbyPlaybackInfo
+            { PlaySessionId = Id(), MediaSources = disappeared ? [a] : [a, b] })));
+        using var client = new HttpClient(new Stub(_ => throw new InvalidOperationException()));
+        var preparer = new EntryPreparer(api, new(client), Guid.NewGuid(), new(directory.Path));
+        var entry = new PlaybackEntry(id, "片名") { VersionKey = options[0].Key };
+        var ready = await preparer.PrepareAsync(account, entry, 0, Token);
+        Assert.Equal(2, ready.PlaybackInfo.MediaSources!.Length);
+        Assert.Equal(b.RunTimeTicks, ready.Entry.DurationTicks);
+        Assert.NotEmpty(ready.Candidates);
+        Assert.All(ready.Candidates, candidate =>
+        {
+            Assert.Equal(b.Id, candidate.MediaSource.Id);
+            Assert.Contains("MediaSourceId=" + b.Id, candidate.Address.Query, StringComparison.Ordinal);
+        });
+        Assert.Contains(ready.Candidates, candidate => candidate.PlayMethod == "DirectStream");
+        var shorter = await preparer.PrepareAsync(account, entry, TimeSpan.FromHours(3).Ticks, Token);
+        Assert.Equal(0, shorter.StartTicks);
+        disappeared = true;
+        var error = await Assert.ThrowsAsync<AppException>(() => preparer.PrepareAsync(account, entry, 0, Token));
+        Assert.Equal(ErrorCodes.ItemNotPlayable, error.Error.Code);
+    }
+
+    [Fact]
+    public void ExplicitVersionRejectsConflictingAndSharedOpaqueUrlsAndLeavesUniqueExternalUrlIntact()
+    {
+        using var account = Account();
+        var item = Id();
+        var shared = "https://" + Id() + ".invalid/" + Id();
+        var a = Source(Id()) with { DirectStreamUrl = shared };
+        var b = Source(Id()) with
+        {
+            DirectStreamUrl = shared, TranscodingUrl = $"Videos/{item}/master.m3u8?mediasourceid={a.Id}"
+        };
+        ImmutableArray<StreamCandidate> Candidates(EmbyMediaSource target) =>
+            StreamCandidateBuilder.Build(account, item, Guid.NewGuid(), new() { MediaSources = [a, target], PlaySessionId = Id() }, target);
+        Assert.Empty(Candidates(b));
+        var unique = shared + "/" + Id();
+        Assert.Equal(unique, Assert.Single(Candidates(b with { DirectStreamUrl = unique })).Address.AbsoluteUri);
     }
 
     [Fact]

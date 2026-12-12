@@ -37,6 +37,10 @@ public sealed partial class SubtitleControlsViewModel : ObservableObject, IDispo
 
     public List<string> Fonts { get; private set; } = [];
     public bool CanChooseFont => CanEditStyle && Fonts.Count > 0;
+    [ObservableProperty] public partial bool HasSecondarySubtitle { get; private set; }
+    [ObservableProperty] public partial string SecondaryPosition { get; private set; } = "";
+    [ObservableProperty] public partial string SecondaryDelay { get; private set; } = "";
+    [ObservableProperty] public partial string SecondaryError { get; private set; } = "";
     [ObservableProperty] public partial bool CanAdjustDelay { get; private set; }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(CanChooseFont))]
     public partial bool CanEditStyle { get; private set; }
@@ -107,7 +111,7 @@ public sealed partial class SubtitleControlsViewModel : ObservableObject, IDispo
             snapshot.SelectedSubtitleTrackId == next.SelectedSubtitleTrackId && snapshot.Phase == next.Phase &&
             snapshot.EngineKind == next.EngineKind && snapshot.CanAdjustSubtitleDelay == next.CanAdjustSubtitleDelay &&
             snapshot.SubtitleStyleKind == next.SubtitleStyleKind && snapshot.SubtitleDelaySeconds == next.SubtitleDelaySeconds &&
-            snapshot.SubtitleStyle == next.SubtitleStyle) return;
+            snapshot.SubtitleStyle == next.SubtitleStyle && snapshot.SecondarySubtitle == next.SecondarySubtitle) return;
         var changedEntry = snapshot.EntryGeneration != next.EntryGeneration;
         var changedTrack = changedEntry || snapshot.SelectedSubtitleTrackId != next.SelectedSubtitleTrackId;
         if (changedTrack)
@@ -124,8 +128,15 @@ public sealed partial class SubtitleControlsViewModel : ObservableObject, IDispo
             styleTimer.Stop();
             StyleError = "";
         }
+        if (changedEntry || snapshot.SecondarySubtitle != next.SecondarySubtitle) SecondaryError = "";
         snapshot = next;
         var playable = next.Phase == PlayerPhase.Playing && next.EngineKind != EngineKind.External;
+        HasSecondarySubtitle = playable && next.SecondarySubtitle is not null;
+        if (next.SecondarySubtitle is { } secondary)
+        {
+            SecondaryPosition = secondary.TopPercent == 0 ? "顶部" : $"顶部 +{secondary.TopPercent}%";
+            SecondaryDelay = (secondary.DelayTenths / 10d).ToString("+0.0;-0.0;0.0", CultureInfo.InvariantCulture) + " 秒";
+        }
         CanAdjustDelay = playable && next.CanAdjustSubtitleDelay;
         CanResetStyle = playable && next.SubtitleStyleKind is SubtitleStyleKind.None or SubtitleStyleKind.Text or SubtitleStyleKind.Ass;
         CanOverrideAss = playable && next.SubtitleStyleKind == SubtitleStyleKind.Ass;
@@ -220,6 +231,20 @@ public sealed partial class SubtitleControlsViewModel : ObservableObject, IDispo
         var target = Math.Round(start + delta, 1);
         if (target is < -60 or > 60) { DelayError = "字幕时间范围为 -60.0 至 60.0 秒"; return; }
         DelayText = target.ToString("0.0", CultureInfo.InvariantCulture);
+    }
+
+    public async Task AdjustSecondaryAsync(SecondarySubtitleAdjustment adjustment)
+    {
+        if (disposed || session is null || !HasSecondarySubtitle || snapshot.SecondarySubtitle is not { } track) return;
+        var generation = snapshot.EntryGeneration;
+        SecondaryError = "";
+        try { await session.AdjustSecondarySubtitleAsync(adjustment, generation, track.TrackId, lifetime.Token); }
+        catch (OperationCanceledException) { }
+        catch (AppException error)
+        {
+            if (!disposed && generation == snapshot.EntryGeneration && snapshot.SecondarySubtitle?.TrackId == track.TrackId)
+                SecondaryError = error.Error.Message;
+        }
     }
 
     public void ResetDelay()

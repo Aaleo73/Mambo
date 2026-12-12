@@ -49,7 +49,7 @@ Mambo/
 │     ├─ Program.cs · App.xaml · MainWindow.xaml · app.manifest（PerMonitorV2）
 │     ├─ Composition/   BackendServices、UiServices、AppShutdownCoordinator、UiScheduler、UpdateBootstrap
 │     ├─ Shell/         ShellView、SidebarView、PageHost、Navigator、PageFactory、CardActions、DialogHost/Service、ToastHost/Service、
-│     │                 TitleBarService、ThemeService、PlaybackLauncher、PlayerFoldTransition、BrowseTransitionCoordinator、HeroBackdropPresenter
+│     │                 TitleBarService、ThemeService、PlaybackLauncher、PlayerModeTransition、BrowseTransitionCoordinator、HeroBackdropPresenter
 │     ├─ Windowing/     WindowChrome、NonClientHook、MamboBackdrop、WindowIcon、LabWindow
 │     ├─ Video/         VideoSurface、SwapChainPanelInterop、VideoFrameFit、HdrController、PlaybackVideoBridge
 │     ├─ BulletChat/    BulletChatLayer、BulletChatClock、BulletChatLanePlanner、文字栅格化
@@ -96,6 +96,8 @@ Mambo/
 
 ### 3.2 播放会话与外部播放器
 
+- 手选媒体源以条目和源的组合摘要随播放请求传递。每次开播重新验证，再生成该版本的候选。章节标记、预览和副字幕按当前条目隔离。详见[多版本与连播控制](decisions/episode-playback.md)和[双字幕](decisions/secondary-subtitles.md)。
+- Windows 媒体控制由主窗口绑定实际开播的内置会话。系统按钮和播放页切集命令均按条目代次核验。取消连播清除原生预载后由 `IPlaylistEntryReader` 回读保留条目，处理原生切集早于事件转发的情况。
 - 普通启动由 `BackendRuntime` 注入引擎工厂并使用 `PlaybackCoordinator`。首次打开设置页播放预览并完成必要的替换确认后才创建演示目录与预览服务。演示启动仍由 `--fake` 独立装配，查询与正式服务复用 `ObservableQuery` 和 `ObservablePagedQuery`。
 - 窗口关闭时，`AppShutdownCoordinator` 等待后端停止播放、保存偏好和查询快照。主窗口随后释放外壳，最后由依赖注入容器释放服务，避免首页渲染回调仍在请求已释放的图片或查询服务。启动诊断在清理完成后写报告，脚本另行确认进程正常退出。
 - 容器等待异步服务后可能在线程池继续清理。通知计时器、WinUI 异常订阅、窗口主题和动画设置均通过 `UiThreadDisposal` 回到所属窗口线程，等待释放完成后才能销毁窗口。
@@ -148,7 +150,8 @@ Mambo/
   - 浏览页与侧栏使用 `ScrollView`。`SmoothWheelScroller` 让一次连续滚轮共用一次合成器滚动，后续刻度叠加位移，反向从当前位置重新起步。列表虚拟化、滚动条与命中测试都跟随真实滚动位置；触控板、触摸、键盘保留原生行为。`ScrollHoverGuard` 在滚动期间和停下后 180ms 内抑制静止指针下卡片悬停抖动。
   - 最近播放移除卡片由 `ReflowAnimator` 执行 GPU FLIP 补位；侧栏由 `SidebarView` 驱动悬停磁吸与跨项液滴滑移。
   - 详细视觉令牌与 WinUI/AOT 避坑规则见 [decisions/visual-design-system.md](decisions/visual-design-system.md)。
-- **播放层覆盖架构**：`PlayerOverlay` 作为 `ShellView` 的覆盖层与底层浏览页共存，通过 `PlayerFoldTransition` 执行 480ms Y 轴翻折切换；关闭时先停焦点并解绑 `VideoSurface`，冻结静态 XAML 退场后释放全部资源。
+- **播放层覆盖架构** `PlayerOverlay` 作为 `ShellView` 的覆盖层与底层浏览页共存。`PlayerModeTransition` 用 280 ms 单一进度驱动景深与标题交接。画中画沿用主窗口、视频表面和播放会话，退出时还原窗口布局。关闭时先停焦点并解绑 `VideoSurface`，冻结静态 XAML 退场后释放全部资源。
+- **海报尺寸** 仅资料库自适应海报将目标物理宽度向上取整到 8 的倍数，避免连续缩放反复解码相邻宽度。固定尺寸海报和其他图片保持精确请求。
 - **设置兼容性**。在修复字段之前判断文档版本。主文件版本较新、被占用或不可读时禁止覆盖，优先使用可读备份，启动后提示本次修改只在内存生效。主文件正常时仍可保存，首次写入前检查备份，保留无法识别的新版备份。
 - **应用内组件更新**：`GitHubUpdateService` 校验公开稳定版 Releases 与双层 SHA-256，按 `app / runtime / mpv / assets / licenses` 五类组件复用本地未变文件；由独立 Native AOT 程序 `Mambo.Updater` 等待主进程退出后经 `UpdateTransaction` 执行备份、原子替换、清单核验与重启，详见 [decisions/component-updates.md](decisions/component-updates.md)。
 

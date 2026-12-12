@@ -613,6 +613,22 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
 
     private async void OnPlayClick(object sender, RoutedEventArgs e) => await ViewModel.PlayAsync();
     private async void OnReplayClick(object sender, RoutedEventArgs e) => await ViewModel.PlayAsync(fromBeginning: true);
+
+    private void OnVersionClick(object sender, RoutedEventArgs e)
+    {
+        var target = ViewModel.PlayItemId;
+        var menu = new MenuFlyout();
+        Add("自动选择", null);
+        foreach (var version in ViewModel.Versions) Add(version.Label, version.Key);
+        menu.ShowAt(VersionButton);
+
+        void Add(string label, string? key)
+        {
+            var option = new ToggleMenuFlyoutItem { Text = label, IsChecked = key == ViewModel.VersionKey };
+            option.Click += (_, _) => ViewModel.SelectVersion(target, key);
+            menu.Items.Add(option);
+        }
+    }
     private void OnRetryClick(object sender, RoutedEventArgs e) => _ = ViewModel.RefreshAsync();
     private void OnLoadMoreClick(object sender, RoutedEventArgs e) => _ = ViewModel.LoadMoreAsync();
 

@@ -28,6 +28,8 @@ public sealed class EntryPreparer : IEntryPreparer
     public async Task<PreparedPlan> ResolvePlanAsync(AccountSession account, PlayRequest request, CancellationToken cancellationToken)
     {
         var target = await targets.ResolveAsync(account, request, cancellationToken).ConfigureAwait(false);
+        if (request.VersionKey is not null && target.Item.Id != request.ItemId)
+            throw PlaybackTargetResolver.Invalid();
         return await plans.BuildAsync(account, target.Item, target.StartTicks, cancellationToken).ConfigureAwait(false);
     }
 
@@ -38,9 +40,21 @@ public sealed class EntryPreparer : IEntryPreparer
         // POST PlaybackInfo 每次登记服务器会话，禁止以缓存或本地 PlaySessionId 替代。
         var info = scheduler is null ? await api.PlaybackInfoAsync(account, entry.ItemId, startTicks, linked.Token).ConfigureAwait(false) :
             await scheduler.RunAsync(ct => api.PlaybackInfoAsync(account, entry.ItemId, startTicks, ct), idempotent: false, scopeToken: linked.Token).ConfigureAwait(false);
-        var candidates = StreamCandidateBuilder.Build(account, entry.ItemId, deviceId, info);
-        if (candidates.IsEmpty) throw PlaybackTargetResolver.NotPlayable();
-        return new(entry, info, candidates, BuildSubtitles(account, entry.ItemId, info.MediaSources), startTicks);
+        EmbyMediaSource? selected = null;
+        if (entry.VersionKey is { } version)
+        {
+            var source = PlaybackVersions.Require(entry.ItemId, info.MediaSources, version);
+            selected = source;
+            if (source.RunTimeTicks is > 0)
+            {
+                entry = entry with { DurationTicks = source.RunTimeTicks };
+                if (startTicks >= source.RunTimeTicks.Value) startTicks = 0;
+            }
+        }
+        // 必须先限定版本再对候选地址去重。保留原始多版本信息供时间轴判断章节与预览归属。
+        var candidates = StreamCandidateBuilder.Build(account, entry.ItemId, deviceId, info, selected);
+        if (candidates.IsEmpty) throw entry.VersionKey is null ? PlaybackTargetResolver.NotPlayable() : PlaybackVersions.Unavailable();
+        return new(entry, info, candidates, BuildSubtitles(account, entry.ItemId, selected is null ? info.MediaSources : [selected]), startTicks);
     }
 
     public async Task<ResolvedCandidate> ResolveCandidateAsync(AccountSession account, PreparedEntry entry, int candidateIndex, CancellationToken cancellationToken)

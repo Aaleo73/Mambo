@@ -10,6 +10,27 @@ namespace Mambo.Core.Tests;
 public sealed class FakePlaybackTests
 {
     [Fact]
+    public async Task ExplicitPauseDoesNotToggleAndOldEntryButtonsAreIgnored()
+    {
+        using var harness = new Harness();
+        var token = TestContext.Current.CancellationToken;
+        var session = await harness.Service.PreviewAsync(token);
+        await harness.OpenAsync(session);
+        var first = session.Snapshot.EntryGeneration;
+        await session.SetPausedAsync(true, first, token);
+        await session.SetPausedAsync(true, token);
+        Assert.True(session.Snapshot.IsPaused);
+        await session.SetPausedAsync(false, first, token);
+        Assert.False(session.Snapshot.IsPaused);
+        await session.NextAsync(first, token);
+        await harness.OpenAsync(session);
+        await Assert.ThrowsAsync<AppException>(() => session.PreviousAsync(first, token));
+        await Assert.ThrowsAsync<AppException>(() => session.SetPausedAsync(true, first, token));
+        Assert.False(session.Snapshot.IsPaused);
+        await session.CloseAsync(token);
+    }
+
+    [Fact]
     public async Task PreviewTimelineAndLocalImagesFollowTheCurrentEpisode()
     {
         using var harness = new Harness(options: new FakeOptions { Delay = TimeSpan.Zero });

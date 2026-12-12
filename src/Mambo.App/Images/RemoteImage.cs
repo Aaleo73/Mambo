@@ -93,14 +93,17 @@ public sealed partial class RemoteImage : Grid, IMotionParticipant
         QueueResolutionRefresh();
     }
 
-    private double DisplayWidth => Math.Max(DecodeWidth > 0 ? DecodeWidth : 0, ActualWidth);
+    internal bool IsAdaptivePoster { get; set; }
+
+    private int TargetPixelWidth(XamlRoot root) =>
+        ImageLoader.GetPixelWidth(Math.Max(DecodeWidth > 0 ? DecodeWidth : 0, ActualWidth), root.RasterizationScale, IsAdaptivePoster);
 
     private void QueueResolutionRefresh()
     {
         if (loadQueued || !IsLoaded || XamlRoot is not { } root) return;
-        var width = ImageLoader.GetPixelWidth(DisplayWidth, root.RasterizationScale);
+        var width = TargetPixelWidth(root);
         if (width <= Math.Max(displayedPixelWidth, requestedPixelWidth)) return;
-        // 已有成图且正在调整窗口尺寸时防抖 110ms，拖动期间靠 GPU 平滑缩放、停手后再补齐精确分辨率，避免整屏连续重解码。
+        // 已有成图且正在调整窗口尺寸时防抖 110ms，拖动期间靠 GPU 平滑缩放、停手后再补齐分辨率，避免整屏连续重解码。
         if (brush.ImageSource is not null)
         {
             if (resizeDebounce is null)
@@ -136,7 +139,7 @@ public sealed partial class RemoteImage : Grid, IMotionParticipant
     private void TryUpgradeResolution()
     {
         if (loadQueued || !IsLoaded || XamlRoot is null) return;
-        var width = ImageLoader.GetPixelWidth(DisplayWidth, XamlRoot.RasterizationScale);
+        var width = TargetPixelWidth(XamlRoot);
         if (width > Math.Max(displayedPixelWidth, requestedPixelWidth)) Reload(keepCurrent: true);
     }
 
@@ -172,9 +175,7 @@ public sealed partial class RemoteImage : Grid, IMotionParticipant
             Settled?.Invoke(this, false);
             return;
         }
-        var width = DisplayWidth;
-        var scale = root.RasterizationScale;
-        var pixelWidth = ImageLoader.GetPixelWidth(width, scale);
+        var pixelWidth = TargetPixelWidth(root);
         if (pixelWidth > 0 && loader.TryGetDecoded(image, pixelWidth) is { } cached)
         {
             // 复用容器时让缓存命中的新图直接替换旧图，角标无需先隐藏再显示。
@@ -195,7 +196,7 @@ public sealed partial class RemoteImage : Grid, IMotionParticipant
             loader.QueueCard(this, generation);
             return;
         }
-        LoadAsync(loader, image, width, scale, pixelWidth);
+        LoadAsync(loader, image, pixelWidth);
     }
 
     internal void CancelQueuedLoad(int version)
@@ -208,15 +209,13 @@ public sealed partial class RemoteImage : Grid, IMotionParticipant
         if (generation != version || !loadQueued) return false;
         loadQueued = false;
         if (!IsLoaded || XamlRoot is not { } root || Source is not ImageRef image) return false;
-        var width = DisplayWidth;
-        var scale = root.RasterizationScale;
-        var pixelWidth = ImageLoader.GetPixelWidth(width, scale);
+        var pixelWidth = TargetPixelWidth(root);
         if (pixelWidth == 0) return false;
-        LoadAsync(loader, image, width, scale, pixelWidth);
+        LoadAsync(loader, image, pixelWidth);
         return true;
     }
 
-    private async void LoadAsync(ImageLoader loader, ImageRef image, double width, double scale, int pixelWidth)
+    private async void LoadAsync(ImageLoader loader, ImageRef image, int pixelWidth)
     {
         var cts = new CancellationTokenSource();
         var version = generation;
@@ -227,7 +226,7 @@ public sealed partial class RemoteImage : Grid, IMotionParticipant
         var startedAt = Stopwatch.GetTimestamp();
         try
         {
-            var bitmap = await loader.LoadAsync(image, width, scale, Priority, token);
+            var bitmap = await loader.LoadPixelsAsync(image, pixelWidth, Priority, token);
             if (token.IsCancellationRequested || version != generation || !IsLoaded) return;
             if (bitmap is not null)
             {

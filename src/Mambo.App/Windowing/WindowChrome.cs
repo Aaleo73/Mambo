@@ -42,6 +42,7 @@ internal sealed class WindowChrome : IDisposable
 
     public void ToggleMaximize()
     {
+        if (shell.IsPictureInPicture) return;
         if (presenter.State == OverlappedPresenterState.Maximized) presenter.Restore();
         else presenter.Maximize();
     }
@@ -49,14 +50,18 @@ internal sealed class WindowChrome : IDisposable
     public void UpdateRegions()
     {
         if (this.root is not { } root || shell.ActualWidth <= 0) return;
-        if (window.AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen)
+        var scale = root.RasterizationScale;
+        if (window.AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen || shell.IsPictureInPicture)
         {
-            source.SetRegionRects(NonClientRegionKind.Caption, []);
+            // 画中画隐藏整个外壳标题栏。顶部保留系统拖动区，右侧留给关闭播放，四边仍可拖放调整大小。
+            var width = (int)Math.Round((shell.ActualWidth - 56) * scale);
+            source.SetRegionRects(NonClientRegionKind.Caption, shell.IsPictureInPicture && width > 0
+                ? [new RectInt32((int)Math.Round(6 * scale), (int)Math.Round(6 * scale), width, (int)Math.Round(34 * scale))]
+                : []);
             source.SetRegionRects(NonClientRegionKind.Passthrough, []);
             source.SetRegionRects(NonClientRegionKind.Maximize, []);
             return;
         }
-        var scale = root.RasterizationScale;
         var passthrough = shell.PassthroughElements.Where(e => e.ActualWidth > 0 && e.ActualHeight > 0).Select(e => ToRect(e, scale)).ToArray();
         source.SetRegionRects(NonClientRegionKind.Caption, [ToRect(shell.TitleBarElement, scale)]);
         source.SetRegionRects(NonClientRegionKind.Passthrough, passthrough);

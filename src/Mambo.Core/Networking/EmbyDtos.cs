@@ -5,7 +5,10 @@ namespace Mambo.Core.Networking;
 
 public sealed record EmbyItems { public EmbyItem[]? Items { get; init; } public int? TotalRecordCount { get; init; } }
 public sealed record EmbyItemChapters { public EmbyChapter?[]? Chapters { get; init; } }
-public sealed record EmbyChapter(long? StartPositionTicks, string? Name, string? ImageTag);
+public sealed record EmbyChapter(long? StartPositionTicks, string? Name, string? ImageTag)
+{
+    public string? MarkerType { get; init; }
+}
 public sealed record EmbyThumbnailSet { public EmbyThumbnail?[]? Thumbnails { get; init; } }
 public sealed record EmbyThumbnail(long? PositionTicks, string? ImageTag);
 public sealed record EmbyItem

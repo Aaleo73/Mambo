@@ -35,6 +35,10 @@ public enum FrameStepDirection
 /// <summary>界面使用的连播数据，不包含片源 URL、认证头或服务器播放会话令牌。</summary>
 public sealed record PlaybackEntry(string ItemId, string Title)
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? VersionKey { get; internal init; }
+    public bool Matches(string itemId, string? versionKey) =>
+        ItemId == itemId && (versionKey is null || versionKey == VersionKey);
     public string? SeriesId { get; init; }
     public string? SeriesName { get; init; }
     public string? EpisodeName { get; init; }
@@ -60,11 +64,19 @@ public sealed record TrackInfo(string Id, TrackKind Kind, string Label)
     public bool IsForced { get; init; }
     public TrackSource Source { get; init; }
     public SubtitleStyleKind SubtitleStyleKind { get; init; } = SubtitleStyleKind.Unknown;
+
+    public bool CanBeSecondarySubtitle => Kind == TrackKind.Subtitle &&
+        Codec?.ToLowerInvariant() is "srt" or "subrip" or "webvtt" or "vtt";
 }
+
+/// <summary>只属于当前打开的播放条目。副轨使用独立的顶部位置和十分之一秒偏移。</summary>
+public sealed record SecondarySubtitle(string TrackId, int TopPercent = 0, int DelayTenths = 0);
+public enum SecondarySubtitleAdjustment { MoveUp, MoveDown, ResetPosition, Earlier, Later, ResetDelay }
 
 public sealed record BufferedRange(long StartTicks, long EndTicks);
  
 public sealed record PlaybackChapter(long StartTicks, string Name, ImageRef? Image);
+public sealed record PlaybackIntro(long StartTicks, long EndTicks);
 public sealed record PlaybackThumbnail(long StartTicks, ImageRef Image);
 
 /// <summary>当前条目的时间轴。两组时间点均严格递增；相同位置保留第一项。</summary>
@@ -73,6 +85,20 @@ public sealed record PlaybackTimeline
     public static PlaybackTimeline Empty { get; } = new([], []);
     public ImmutableArray<PlaybackChapter> Chapters { get; private init; }
     public ImmutableArray<PlaybackThumbnail> Thumbnails { get; private init; }
+    public PlaybackIntro? Intro { get; init; }
+    public long? CreditsStartTicks { get; init; }
+
+    public long? IntroEndAt(long position, long duration) =>
+        Intro is { } intro && position >= intro.StartTicks && position < intro.EndTicks &&
+        intro.EndTicks < duration ? intro.EndTicks : null;
+
+    public bool ShouldOfferNext(long position, long duration)
+    {
+        if (position < 0 || position >= duration) return false;
+        // 片尾刚开始时短暂提示。保留最后 20 秒倒计时，不让卡片一直挡住演职员表。
+        return duration - position <= 20 * TimeSpan.TicksPerSecond ||
+            CreditsStartTicks is { } credits && credits > 0 && position >= credits && position - credits < 8 * TimeSpan.TicksPerSecond;
+    }
 
     public PlaybackTimeline(ImmutableArray<PlaybackChapter> chapters, ImmutableArray<PlaybackThumbnail> thumbnails)
     {
@@ -85,6 +111,8 @@ public sealed record PlaybackTimeline
     {
         Chapters = part.Chapters.IsEmpty ? Chapters : part.Chapters,
         Thumbnails = part.Thumbnails.IsEmpty ? Thumbnails : part.Thumbnails,
+        Intro = part.Intro ?? Intro,
+        CreditsStartTicks = part.CreditsStartTicks ?? CreditsStartTicks,
     };
 
     private static ImmutableArray<T> Ordered<T>(ImmutableArray<T> values, Func<T, long> position)
@@ -115,6 +143,7 @@ public sealed record SessionSnapshot
     public bool IsPaused { get; init; }
     public bool IsBuffering { get; init; }
     public bool IsSeeking { get; init; }
+    public bool StopAfterCurrent { get; init; }
     public bool IsSlowOpening { get; init; }
     public double Volume { get; init; } = 100;
     public bool IsMuted { get; init; }
@@ -128,6 +157,7 @@ public sealed record SessionSnapshot
     public ImmutableArray<TrackInfo> SubtitleTracks { get; init; } = [];
     public string? SelectedAudioTrackId { get; init; }
     public string? SelectedSubtitleTrackId { get; init; }
+    public SecondarySubtitle? SecondarySubtitle { get; init; }
     /// <summary>同一媒体重新打开也会改变；前端仅原样传回，不构造此值。</summary>
     public long EntryGeneration { get; init; }
     public double SubtitleDelaySeconds { get; init; }
@@ -163,4 +193,8 @@ public sealed record SessionSnapshot
 }
 
 /// <summary>仅当前端的替换确认通过后才设置 ReplaceCurrent。</summary>
-public sealed record PlayRequest(string ItemId, long? StartTicks = null, bool ReplaceCurrent = false);
+public sealed record PlayRequest(string ItemId, long? StartTicks = null, bool ReplaceCurrent = false)
+{
+    /// <summary>仅对 ItemId 对应的条目生效。留空时自动选源。</summary>
+    public string? VersionKey { get; init; }
+}

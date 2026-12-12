@@ -6,6 +6,11 @@ public interface IPlaybackSession
     SessionSnapshot Snapshot { get; }
     event EventHandler? SnapshotChanged;
     Task TogglePauseAsync(CancellationToken cancellationToken = default);
+    /// <summary>显式播放或暂停。重复命令不翻转状态，来自系统的命令必须绑定收到时的条目。</summary>
+    Task SetPausedAsync(bool paused, CancellationToken cancellationToken = default)
+        => SetPausedAsync(paused, Snapshot.EntryGeneration, cancellationToken);
+    Task SetPausedAsync(bool paused, long expectedEntryGeneration, CancellationToken cancellationToken = default)
+        => Task.FromException(TransportUnavailable());
     Task SeekAsync(TimeSpan position, CancellationToken cancellationToken = default);
     Task SeekAsync(TimeSpan position, long expectedEntryGeneration, CancellationToken cancellationToken = default)
         => Snapshot.EntryGeneration == expectedEntryGeneration ? SeekAsync(position, cancellationToken) :
@@ -21,6 +26,10 @@ public interface IPlaybackSession
         => Snapshot.EntryGeneration == expectedEntryGeneration ? SelectAudioTrackAsync(trackId, cancellationToken) : Task.FromException(SubtitleCommandUnavailable());
     Task SelectSubtitleTrackAsync(string? trackId, long expectedEntryGeneration, CancellationToken cancellationToken = default)
         => Snapshot.EntryGeneration == expectedEntryGeneration ? SelectSubtitleTrackAsync(trackId, cancellationToken) : Task.FromException(SubtitleCommandUnavailable());
+    Task SelectSecondarySubtitleAsync(string? trackId, long expectedEntryGeneration, CancellationToken cancellationToken = default)
+        => Task.FromException(SubtitleCommandUnavailable());
+    Task AdjustSecondarySubtitleAsync(SecondarySubtitleAdjustment adjustment, long expectedEntryGeneration, string expectedTrackId,
+        CancellationToken cancellationToken = default) => Task.FromException(SubtitleCommandUnavailable());
     Task SetSubtitleDelayAsync(double seconds, long expectedEntryGeneration, string? expectedSubtitleTrackId,
         CancellationToken cancellationToken = default) => Task.FromException(SubtitleCommandUnavailable());
     Task SetSubtitleStyleAsync(SubtitleStyleSettings style, long expectedEntryGeneration,
@@ -32,6 +41,15 @@ public interface IPlaybackSession
         "playback.subtitle_unavailable", "当前字幕控制不可用。", false));
     Task PreviousAsync(CancellationToken cancellationToken = default);
     Task NextAsync(CancellationToken cancellationToken = default);
+    Task PreviousAsync(long expectedEntryGeneration, CancellationToken cancellationToken = default)
+        => Task.FromException(TransportUnavailable());
+    Task NextAsync(long expectedEntryGeneration, CancellationToken cancellationToken = default)
+        => Task.FromException(TransportUnavailable());
+    private static AppException TransportUnavailable() => new(new(AppErrorKind.Player,
+        ErrorCodes.PlaybackBusy, "当前无法执行媒体控制操作。", false));
+    /// <summary>只取消当前条目结束时的自动连播，仍允许手动切集。</summary>
+    Task CancelAutoAdvanceAsync(long expectedEntryGeneration, CancellationToken cancellationToken = default)
+        => Task.FromException(new AppException(new(AppErrorKind.Player, ErrorCodes.PlaybackBusy, "当前无法取消连播。", false)));
     Task SelectEntryAsync(string itemId, CancellationToken cancellationToken = default);
     Task StepFrameAsync(FrameStepDirection direction, CancellationToken cancellationToken = default);
     Task RetryAsync(CancellationToken cancellationToken = default);

@@ -19,7 +19,6 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
     private long? seekPreview;
     private long seekHoldUntil;
     private string? entryKey;
-    private bool upNextDismissed;
     private bool authoritativePlanReceived;
     private long openingSince;
     private bool slowOpeningNotified;
@@ -77,7 +76,7 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
     public string MuteAccessibleName => snapshot.IsMuted ? "取消静音" : "静音";
     public string VolumeGlyph => (string)Application.Current.Resources[snapshot.IsMuted || snapshot.Volume == 0 ? "IconVolumeMuted" : "IconVolumeWaves"];
     public string RateAccessibleName => "播放速度：" + snapshot.PlaybackRate.ToString("0.##", CultureInfo.InvariantCulture) + "×";
-    public string RateToolTip => RateAccessibleName + "（[ / ]）";
+    public string RateToolTip => PlayerShortcuts.ToolTip(PlayerAction.Slower, RateAccessibleName, PlayerAction.Faster);
     public string DurationText => FormatTicks(snapshot.DurationTicks);
     public double DurationSeconds => Math.Max(1, TimeSpan.FromTicks(Math.Max(0, snapshot.DurationTicks)).TotalSeconds);
     public double Volume => Math.Clamp(snapshot.Volume, 0, 100);
@@ -103,6 +102,9 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     public partial bool ShowUpNext { get; private set; }
+
+    [ObservableProperty]
+    public partial bool ShowSkipIntro { get; private set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanChangeVideoQuality))]
@@ -135,8 +137,11 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
         if (before / second != DisplayPositionTicks / second) OnPropertyChanged(nameof(PositionText));
         if (Math.Max(0, previousDuration - before) / second != Math.Max(0, snapshot.DurationTicks - DisplayPositionTicks) / second)
             OnPropertyChanged(nameof(RemainingText));
-        ShowUpNext = CanControl && !upNextDismissed && snapshot.CanNext && snapshot.DurationTicks > 0
-            && snapshot.DurationTicks - DisplayPositionTicks is > 0 and <= 20 * TimeSpan.TicksPerSecond;
+        var ready = CanControl && !IsExternal && !snapshot.IsSeeking && seekPreview is null;
+        ShowUpNext = ready && !snapshot.StopAfterCurrent && snapshot.CanNext &&
+            snapshot.Timeline.ShouldOfferNext(DisplayPositionTicks, snapshot.DurationTicks);
+        ShowSkipIntro = ready && !ShowUpNext && snapshot.Timeline.IntroEndAt(snapshot.PositionTicks, snapshot.DurationTicks) is not null &&
+            snapshot.Timeline.IntroEndAt(DisplayPositionTicks, snapshot.DurationTicks) is not null;
     }
 
     public long ClampPosition(long ticks) => snapshot.DurationTicks > 0 ? Math.Clamp(ticks, 0, snapshot.DurationTicks) : Math.Max(0, ticks);
@@ -156,12 +161,6 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
         seekPreview = null;
         seekHoldUntil = 0;
         Tick();
-    }
-    public void DismissUpNext()
-    {
-        if (disposed) return;
-        upNextDismissed = true;
-        ShowUpNext = false;
     }
 
     public void Dispose()
@@ -192,7 +191,6 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
             entryKey = snapshot.Entry?.ItemId;
             seekPreview = null;
             seekHoldUntil = 0;
-            upNextDismissed = false;
         }
         if (seekHoldUntil > 0 && !snapshot.IsSeeking && seekPreview is { } position && Math.Abs(snapshot.PositionTicks - position) < TimeSpan.TicksPerSecond)
         {

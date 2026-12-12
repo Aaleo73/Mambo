@@ -93,15 +93,17 @@ public sealed class ImageLoader : IDisposable, IAsyncDisposable
         if (ReferenceEquals(Current, this)) Current = null;
     }
 
-    public async Task<BitmapImage?> LoadAsync(ImageRef image, double dipWidth, double scale, ImagePriority priority, CancellationToken cancellationToken)
+    public Task<BitmapImage?> LoadAsync(ImageRef image, double dipWidth, double scale, ImagePriority priority, CancellationToken cancellationToken) =>
+        LoadPixelsAsync(image, GetPixelWidth(dipWidth, scale), priority, cancellationToken);
+
+    internal async Task<BitmapImage?> LoadPixelsAsync(ImageRef image, int pixelWidth, ImagePriority priority, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(image);
         var generation = decoded.Generation;
         var cacheToken = decoded.Token;
         cancellationToken.ThrowIfCancellationRequested();
         cacheToken.ThrowIfCancellationRequested();
-        var pixelWidth = GetPixelWidth(dipWidth, scale);
-        if (pixelWidth == 0) return null;
+        if (pixelWidth <= 0) return null;
         if (TryGetDecoded(image, pixelWidth) is { } hit) return hit;
 
         var key = (image, pixelWidth);
@@ -169,9 +171,13 @@ public sealed class ImageLoader : IDisposable, IAsyncDisposable
         }
     }
 
-    internal static int GetPixelWidth(double dipWidth, double scale) =>
-        double.IsFinite(dipWidth) && dipWidth > 0 && double.IsFinite(scale) && scale > 0
-            ? (int)Math.Min(int.MaxValue, Math.Ceiling(dipWidth * scale)) : 0;
+    internal static int GetPixelWidth(double dipWidth, double scale, bool adaptivePoster = false)
+    {
+        if (!double.IsFinite(dipWidth) || dipWidth <= 0 || !double.IsFinite(scale) || scale <= 0) return 0;
+        // 只对自适应海报在 DPI 换算后向上对齐，最多多解码 7 个物理像素，避免相邻列宽各占一份位图。
+        var pixels = dipWidth * scale;
+        return (int)Math.Min(int.MaxValue, adaptivePoster ? Math.Ceiling(pixels / 8) * 8 : Math.Ceiling(pixels));
+    }
 
     /// <summary>取图失败（缺图、网络）返回 null，占位保持不变；主动取消照常抛出。</summary>
     public async Task<IRandomAccessStream?> FetchStreamAsync(ImageRef image, int pixelWidth, ImagePriority priority, CancellationToken cancellationToken)

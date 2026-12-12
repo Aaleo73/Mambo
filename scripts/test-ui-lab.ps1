@@ -5,7 +5,7 @@ param(
     [string]$AppDirectory,
     [string]$ReportPath,
     [ValidateRange(1, 5)][int]$MaxAttempts = 3,
-    [ValidateSet('All', 'InputCaret', 'LibraryFilters', 'PlaybackRefresh', 'Performance', 'HomeScroll', 'Shutdown')][string]$Focus = 'All',
+    [ValidateSet('All', 'InputCaret', 'ImageResolution', 'LibraryFilters', 'PlaybackRefresh', 'Performance', 'HomeScroll', 'Shutdown')][string]$Focus = 'All',
     [switch]$FromStartup,
     [switch]$InjectShutdownFailure,
     [switch]$NoBuild
@@ -30,6 +30,7 @@ $effectiveReportPath = Join-Path $repoRoot "artifacts/ui-$kind.json"
 if ($Focus -ne 'All') {
     $probe = switch ($Focus) {
         'InputCaret' { 'input-caret' }
+        'ImageResolution' { 'image-resolution' }
         'LibraryFilters' { 'library-filters' }
         'PlaybackRefresh' { 'playback-refresh' }
         'Performance' { 'perf-probe' }
@@ -42,7 +43,7 @@ if ($Focus -ne 'All') {
     $null = [IO.Directory]::CreateDirectory($launch.WorkingDirectory)
     $effectiveReportPath = Join-Path $launch.WorkingDirectory 'report.json'
     $timeout = if ($Focus -eq 'InputCaret') { 200000 } else { 90000 }
-    if ($Focus -in @('LibraryFilters','PlaybackRefresh','Shutdown')) { $launch.WindowStyle = 'Hidden' }
+    if ($Focus -in @('ImageResolution','LibraryFilters','PlaybackRefresh','Shutdown')) { $launch.WindowStyle = 'Hidden' }
 }
 if ($ReportPath) { $effectiveReportPath = [IO.Path]::GetFullPath($ReportPath) }
 $oldReport = $env:MAMBO_UI_LAB_REPORT

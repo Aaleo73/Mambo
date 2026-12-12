@@ -91,6 +91,14 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         ViewModel = new(session, launchHint);
         if (session is ILocalPlaybackImages local) localSeekImages = new(local.Images);
         InitializeComponent();
+        ToolTipService.SetToolTip(CloseButton, PlayerShortcuts.ToolTip(PlayerAction.Close));
+        ToolTipService.SetToolTip(PauseButton, PlayerShortcuts.ToolTip(PlayerAction.Pause));
+        ToolTipService.SetToolTip(BulletChatButton, PlayerShortcuts.ToolTip(PlayerAction.BulletChat));
+        ToolTipService.SetToolTip(SubtitlesButton, PlayerShortcuts.ToolTip(PlayerAction.CycleSubtitle));
+        ToolTipService.SetToolTip(AudioButton, PlayerShortcuts.ToolTip(PlayerAction.CycleAudio));
+        ToolTipService.SetToolTip(MuteButton, PlayerShortcuts.ToolTip(PlayerAction.Mute));
+        ToolTipService.SetToolTip(FullscreenButton, PlayerShortcuts.ToolTip(PlayerAction.Fullscreen));
+        ToolTipService.SetToolTip(ShortcutsButton, PlayerShortcuts.ToolTip(PlayerAction.Shortcuts));
         Surface.EffectiveCornerRadiusChanged += OnEffectiveCornerRadiusChanged;
         BulletChatPanel.Initialize(bulletChat, settings, () => ViewModel.Snapshot.Entry is { } entry ? entry.SeriesName ?? entry.Title : null);
         BulletChatView.Apply(settings.Current.BulletChat);
@@ -380,14 +388,17 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         BulletChatButton.Click -= OnMenuButtonClick;
         SubtitlesButton.Click -= OnMenuButtonClick;
         AudioButton.Click -= OnMenuButtonClick;
+        ShortcutsButton.Click -= OnMenuButtonClick;
         MuteButton.Click -= OnMuteClick;
         FullscreenButton.Click -= OnFullscreenClick;
+        PictureInPictureButton.Click -= OnPictureInPictureClick;
         SlowOpeningCloseButton.Click -= OnCloseClick;
         BigPlay.Click -= OnPauseClick;
         RetryButton.Click -= OnRetryClick;
         ErrorCloseButton.Click -= OnCloseClick;
         UpNextPlayButton.Click -= OnNextClick;
         UpNextCancelButton.Click -= OnDismissUpNextClick;
+        SkipIntroButton.Click -= OnSkipIntroClick;
         EpisodeListButton.Checked -= OnEpisodeLayoutChecked;
         EpisodeGridButton.Checked -= OnEpisodeLayoutChecked;
         EpisodeListScroll.SizeChanged -= OnEpisodeScrollSizeChanged;
@@ -463,6 +474,8 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         else AttachSurface();
         if (phase)
         {
+            PictureInPictureButton.Visibility = ViewModel.IsExternal || ViewModel.IsFailed ? Visibility.Collapsed : Visibility.Visible;
+            if ((ViewModel.IsExternal || ViewModel.IsFailed) && window.IsPictureInPicture) window.ExitPictureInPicture();
             Surface.Visibility = !transitionActive && !closing && !ViewModel.IsExternal ? Visibility.Visible : Visibility.Collapsed;
             if (ViewModel.IsFailed) SetChrome(true);
         }
@@ -481,10 +494,11 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
             UpdateBulletChat();
             TitleChanged?.Invoke(this, EventArgs.Empty);
         }
-        else BulletChatView.Sync(next, attached && !transitionActive && !closing);
+        else BulletChatView.Sync(next, CanShowBulletChat);
         if (ReferenceEquals(openMenuContent, RatePanel) && old?.PlaybackRate != next.PlaybackRate) RefreshRateMenu();
         if (ReferenceEquals(openMenuContent, SubtitlesPanel) && (entry || old is null ||
-            old.SubtitleTracks != next.SubtitleTracks || old.SelectedSubtitleTrackId != next.SelectedSubtitleTrackId))
+            old.SubtitleTracks != next.SubtitleTracks || old.SelectedSubtitleTrackId != next.SelectedSubtitleTrackId ||
+            old.SecondarySubtitle?.TrackId != next.SecondarySubtitle?.TrackId))
             RefreshSubtitlesMenu();
         if (ReferenceEquals(openMenuContent, AudioPanel) && (entry || old is null ||
             old.AudioTracks != next.AudioTracks || old.SelectedAudioTrackId != next.SelectedAudioTrackId))
@@ -509,7 +523,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     {
         if (disposed || presentationFrozen) return;
         if (e.PropertyName == nameof(PlayerViewModel.DisplayPositionTicks)) UpdateControls(positionOnly: true);
-        else if (e.PropertyName == nameof(PlayerViewModel.ShowUpNext)) UpdateStatus();
+        else if (e.PropertyName is nameof(PlayerViewModel.ShowUpNext) or nameof(PlayerViewModel.ShowSkipIntro)) UpdateStatus();
     }
 
     private void OnClock(DispatcherQueueTimer sender, object args)
@@ -632,8 +646,12 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     private void UpdateStatus()
     {
         if (disposed || presentationFrozen) return;
-        var paused = ViewModel.IsPaused && !ViewModel.IsExternal;
-        var upNext = ViewModel.ShowUpNext && !SeekTipVisible;
+        var paused = ViewModel.IsPaused && !ViewModel.IsExternal && !window.IsPictureInPicture;
+        var canShowPrompt = !SeekTipVisible && !window.IsPictureInPicture;
+        var upNext = ViewModel.ShowUpNext && canShowPrompt;
+        var showIntro = ViewModel.ShowSkipIntro && canShowPrompt;
+        if (!showIntro && SkipIntroButton.FocusState != FocusState.Unfocused) Focus(FocusState.Programmatic);
+        SkipIntroButton.Visibility = showIntro ? Visibility.Visible : Visibility.Collapsed;
         // 逻辑关闭立即禁输入并交还焦点；退场结束才折叠。
         if (!upNext && upNextTransition.TargetVisible && XamlRoot is not null
             && IsWithin(FocusManager.GetFocusedElement(XamlRoot) as DependencyObject, UpNext))
@@ -730,11 +748,13 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     {
         if (disposed || presentationFrozen) return;
         CloseVolume();
-        HideMenus(restoreFocus: false);
-        TopBar.Visibility = window.IsFullscreen ? Visibility.Visible : Visibility.Collapsed;
+        HideMenus(restoreFocus: false, animate: false);
+        if (window.IsPictureInPicture != (CompactTitle.Visibility == Visibility.Visible))
+            ApplyPictureInPictureLayout(window.IsPictureInPicture);
+        TopBar.Visibility = window.IsImmersive ? Visibility.Visible : Visibility.Collapsed;
         FullscreenGlyph.Glyph = (string)Application.Current.Resources[window.IsFullscreen ? "IconFullscreenExit" : "IconFullscreen"];
         // 窗口模式的右侧留白由选集列承担，全屏不保留空列。
-        var framed = !window.IsFullscreen;
+        var framed = !window.IsImmersive;
         VideoViewport.Margin = framed ? new Thickness(ViewportInset, 4, 0, ViewportInset) : new Thickness(0);
         Surface.SetMaxCornerRadius(framed ? 12 : 0);
         UpdateEpisodePanel();
@@ -745,10 +765,34 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         LayoutChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    private void ApplyPictureInPictureLayout(bool compact)
+    {
+        CancelSurfaceInput();
+        ResetSeekInteraction();
+        if (IsLoaded && window.IsActive) Focus(FocusState.Programmatic);
+        var regular = compact ? Visibility.Collapsed : Visibility.Visible;
+        FullscreenTitles.Visibility = TransportTime.Visibility = ActionDivider.Visibility = regular;
+        // 小窗内按原字号渲染的弹幕会遮住标题、画面与按钮。仅暂停显示，不修改用户偏好。
+        BulletChatView.Visibility = regular;
+        UpdateBulletChat();
+        VideoQualityButton.Visibility = RateButton.Visibility = BulletChatButton.Visibility =
+            SubtitlesButton.Visibility = AudioButton.Visibility = ShortcutsButton.Visibility = regular;
+        CompactTitle.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
+        TopBar.Padding = compact ? new Thickness(14, 4, 8, 12) : new Thickness(24, 18, 24, 44);
+        BottomBar.Padding = compact ? new Thickness(10, 12, 10, 0) : new Thickness(24, 48, 24, 12);
+        PictureInPictureGlyph.Glyph = (string)Application.Current.Resources[compact ? "IconPictureInPictureExit" : "IconPictureInPicture"];
+        var name = compact ? "退出画中画" : "进入画中画";
+        AutomationProperties.SetName(PictureInPictureButton, name);
+        ToolTipService.SetToolTip(PictureInPictureButton, compact ? "退出画中画（Esc）" : name);
+        Activity();
+        UpdateStatus();
+        SettleOverlays();
+    }
+
     private void UpdateEpisodeViewportWidths()
     {
         if (disposed || presentationFrozen) return;
-        if (window.IsFullscreen || !ViewModel.ShowEpisodePanelSlot)
+        if (window.IsImmersive || !ViewModel.ShowEpisodePanelSlot)
         {
             Surface.SetEpisodeViewportWidths(0, 0);
             return;
@@ -764,7 +808,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     private void UpdateViewportClip()
     {
         if (disposed) return;
-        var radius = presentationFrozen ? (window.IsFullscreen ? 0 : 12) : Surface.EffectiveCornerRadius;
+        var radius = presentationFrozen ? (window.IsImmersive ? 0 : 12) : Surface.EffectiveCornerRadius;
         VideoViewport.CornerRadius = new CornerRadius(radius);
         var visual = ElementCompositionPreview.GetElementVisual(VideoViewport);
         if (viewportClipGeometry is null)

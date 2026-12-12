@@ -32,6 +32,7 @@ public sealed partial class PosterCard : CardBase
     {
         var width = CardArtSize.Poster.Width;
         Width = IsAdaptive ? double.NaN : width;
+        Picture.IsAdaptivePoster = IsAdaptive;
         Picture.DecodeWidth = IsAdaptive ? 0 : width;
         UpdateArtHeight(IsAdaptive ? double.NaN : width);
         InvalidateMeasure();

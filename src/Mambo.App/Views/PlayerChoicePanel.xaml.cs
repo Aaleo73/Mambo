@@ -50,9 +50,10 @@ public sealed partial class PlayerChoicePanel : UserControl
 
 #if MAMBO_DIAGNOSTICS
     /// <summary>诊断入口：与点击该行走同一个回调。</summary>
-    internal bool ChooseForSmoke(string label)
+    internal bool ChooseForSmoke(string label, string? groupTitle = null)
     {
-        if (groups.SelectMany(group => group.Choices).FirstOrDefault(choice => choice.Label == label) is not { } choice) return false;
+        if (groups.Where(group => groupTitle is null || group.Title == groupTitle)
+            .SelectMany(group => group.Choices).FirstOrDefault(choice => choice.Label == label) is not { } choice) return false;
         choice.Choose();
         return true;
     }
@@ -88,6 +89,12 @@ public sealed partial class PlayerChoicePanel : UserControl
     private void OnDelayEarlier(object sender, RoutedEventArgs args) => SubtitleControls.AdjustDelay(-.1);
     private void OnDelayLater(object sender, RoutedEventArgs args) => SubtitleControls.AdjustDelay(.1);
     private void OnDelayReset(object sender, RoutedEventArgs args) => SubtitleControls.ResetDelay();
+    private async void OnSecondaryUp(object sender, RoutedEventArgs args) => await SubtitleControls.AdjustSecondaryAsync(SecondarySubtitleAdjustment.MoveUp);
+    private async void OnSecondaryDown(object sender, RoutedEventArgs args) => await SubtitleControls.AdjustSecondaryAsync(SecondarySubtitleAdjustment.MoveDown);
+    private async void OnSecondaryTop(object sender, RoutedEventArgs args) => await SubtitleControls.AdjustSecondaryAsync(SecondarySubtitleAdjustment.ResetPosition);
+    private async void OnSecondaryEarlier(object sender, RoutedEventArgs args) => await SubtitleControls.AdjustSecondaryAsync(SecondarySubtitleAdjustment.Earlier);
+    private async void OnSecondaryLater(object sender, RoutedEventArgs args) => await SubtitleControls.AdjustSecondaryAsync(SecondarySubtitleAdjustment.Later);
+    private async void OnSecondaryReset(object sender, RoutedEventArgs args) => await SubtitleControls.AdjustSecondaryAsync(SecondarySubtitleAdjustment.ResetDelay);
     private void OnStyleReset(object sender, RoutedEventArgs args) => SubtitleControls.ResetStyle();
     private void OnEditorKeyDown(object sender, KeyRoutedEventArgs args)
     {

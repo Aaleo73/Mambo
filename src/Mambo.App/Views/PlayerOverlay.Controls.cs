@@ -117,7 +117,7 @@ public sealed partial class PlayerOverlay
         if (!SeekTipVisible)
         {
             SeekTip.Visibility = Visibility.Visible;
-            if (ViewModel.ShowUpNext) UpdateStatus();
+            if (ViewModel.ShowUpNext || ViewModel.ShowSkipIntro) UpdateStatus();
         }
         seekTipSeconds = draggingSeek ? SeekSlider.Value : seekHoverFraction * SeekSlider.Maximum;
         var ticks = ViewModel.ClampPosition((long)(seekTipSeconds * TimeSpan.TicksPerSecond));
@@ -126,7 +126,8 @@ public sealed partial class PlayerOverlay
             seekTipSecond = ticks / TimeSpan.TicksPerSecond;
             SeekTipText.Text = PlayerViewModel.FormatTicks(ticks);
         }
-        SelectSeekFrame(ticks);
+        if (window.IsPictureInPicture) SeekChapterText.Visibility = Visibility.Collapsed;
+        else SelectSeekFrame(ticks);
         PositionSeekTip();
     }
 
@@ -211,7 +212,7 @@ public sealed partial class PlayerOverlay
 
     private void SetVolumeOpen(bool open)
     {
-        if (open && HasOpenMenu) return;
+        if (open && (HasOpenMenu || window.IsPictureInPicture)) return;
         var wasOpen = VolumePopup.Visibility == Visibility.Visible;
         VolumePopup.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
         if (open)
@@ -306,7 +307,8 @@ public sealed partial class PlayerOverlay
     private void NavigateEpisode(bool next)
     {
         if (disposed || presentationFrozen || closing || transitionActive || !(next ? ViewModel.CanNext : ViewModel.CanPrevious)) return;
-        Run(() => next ? session.NextAsync(lifetime.Token) : session.PreviousAsync(lifetime.Token));
+        var generation = ViewModel.Snapshot.EntryGeneration;
+        Run(() => next ? session.NextAsync(generation, lifetime.Token) : session.PreviousAsync(generation, lifetime.Token));
     }
 
     private void OnRetryClick(object sender, RoutedEventArgs e) => Retry();
@@ -322,9 +324,28 @@ public sealed partial class PlayerOverlay
         if (!disposed && !presentationFrozen && !closing && !transitionActive) window.ToggleFullscreen();
     }
 
+    internal bool CanEnterPictureInPicture => !disposed && !presentationFrozen && !closing && !transitionActive &&
+        !ViewModel.IsExternal && !ViewModel.IsFailed;
+
+    private void OnPictureInPictureClick(object sender, RoutedEventArgs e)
+    {
+        if (CanEnterPictureInPicture) window.TogglePictureInPicture();
+    }
+
     private void OnDismissUpNextClick(object sender, RoutedEventArgs e)
     {
-        if (!disposed && !presentationFrozen && !closing && !transitionActive) ViewModel.DismissUpNext();
+        if (disposed || presentationFrozen || closing || transitionActive || !ViewModel.ShowUpNext) return;
+        var generation = ViewModel.Snapshot.EntryGeneration;
+        Run(() => session.CancelAutoAdvanceAsync(generation, lifetime.Token));
+    }
+
+    private void OnSkipIntroClick(object sender, RoutedEventArgs e)
+    {
+        if (disposed || presentationFrozen || closing || transitionActive || !ViewModel.ShowSkipIntro) return;
+        var current = session.Snapshot;
+        if (current.EntryGeneration != ViewModel.Snapshot.EntryGeneration || current.IsSeeking ||
+            current.Timeline.IntroEndAt(current.PositionTicks, current.DurationTicks) is not { } end) return;
+        Run(() => session.SeekAsync(TimeSpan.FromTicks(end), current.EntryGeneration, lifetime.Token));
     }
 
     private void OnBulletChatChanged(object? sender, EventArgs e) => UpdateBulletChat();
@@ -347,6 +368,8 @@ public sealed partial class PlayerOverlay
         if (ReferenceEquals(openMenuContent, BulletChatPanel)) HideMenus();
     }
 
+    private bool CanShowBulletChat => attached && !transitionActive && !closing && !window.IsPictureInPicture;
+
     private void UpdateBulletChat()
     {
         if (disposed || presentationFrozen) return;
@@ -355,7 +378,7 @@ public sealed partial class PlayerOverlay
         // 只显示属于当前条目的弹幕：切集后，上一集的结果在新结果到达前不上屏。
         var current = state.Status == BulletChatStatus.Loaded && state.ItemId == snapshot.Entry?.ItemId;
         BulletChatView.SetComments(current ? state.Comments : []);
-        BulletChatView.Sync(snapshot, attached && !transitionActive && !closing);
+        BulletChatView.Sync(snapshot, CanShowBulletChat);
         BulletChatGlyph.Opacity = settings.Current.BulletChat.Enabled ? 1 : .45;
     }
 
@@ -378,11 +401,26 @@ public sealed partial class PlayerOverlay
     {
         if (disposed || presentationFrozen || closing || transitionActive) return;
         var snapshot = ViewModel.Snapshot;
-        SubtitlesPanel.SetGroups(
+        var embedded = snapshot.EngineKind == EngineKind.Embedded;
+        List<PlayerChoiceGroup> groups =
         [
-            new("字幕", [new("关闭字幕", snapshot.SelectedSubtitleTrackId is null, () => SelectTrack(null, subtitle: true, snapshot.EntryGeneration)),
+            new(embedded ? "主字幕" : "字幕", [new(embedded ? "关闭主字幕" : "关闭字幕", snapshot.SelectedSubtitleTrackId is null,
+                () => SelectTrack(null, subtitle: true, snapshot.EntryGeneration)),
                 .. snapshot.SubtitleTracks.Take(32).Select(track => TrackChoice(track, subtitle: true, snapshot))]),
-        ]);
+        ];
+        if (embedded)
+        {
+            var generation = snapshot.EntryGeneration;
+            void Choose(string? id) => Run(() => session.SelectSecondarySubtitleAsync(id, generation, lifetime.Token));
+            var selected = snapshot.SecondarySubtitle?.TrackId;
+            var choices = snapshot.SubtitleTracks
+                .Where(track => track.CanBeSecondarySubtitle && track.Id != snapshot.SelectedSubtitleTrackId)
+                .Select(track => new PlayerChoice(track.Label, track.Id == selected, () => Choose(track.Id))).ToList();
+            if (choices.Count > 0 || selected is not null)
+                choices.Insert(0, new("关闭副字幕", selected is null, () => Choose(null)));
+            groups.Add(new("副字幕 · 仅本集", choices, "没有其他可用的 SRT 或 VTT 文本字幕"));
+        }
+        SubtitlesPanel.SetGroups(groups);
     }
 
     private void RefreshAudioMenu()

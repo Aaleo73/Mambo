@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using Mambo.App.Shell;
 using Mambo.App.Themes;
+using Mambo.App.ViewModels;
 using Mambo.App.Views;
 using Mambo.App.Views.Controls;
 using Mambo.Core.Contracts;
@@ -24,7 +25,7 @@ namespace Mambo.App.Debug;
 internal static partial class PlayerControlsSmoke
 {
     internal const string Argument = "--player-controls-smoke";
-    private static readonly string[] IconActionNames = ["RateButton", "BulletChatButton", "SubtitlesButton", "AudioButton", "FullscreenButton"];
+    private static readonly string[] IconActionNames = ["RateButton", "BulletChatButton", "SubtitlesButton", "AudioButton", "ShortcutsButton", "FullscreenButton"];
 
     /// <summary>只运行播放控件，不启动完整 UiLab 的导航、性能或外观旧阶段。</summary>
     internal static async Task RunStandaloneAsync(MainWindow window, string reportPath)
@@ -102,6 +103,7 @@ internal static partial class PlayerControlsSmoke
             Mark(report, "FakeTrackChoices", subtitles.Length == 2 && audio.Length == 2);
             player.ShowControlsForSmoke();
             await ProbeToolbarAsync(player, report, token);
+            await ProbeShortcutsAsync(player, report, token);
             var savedStyle = session.Snapshot.SubtitleStyle with { FontSize = 44, TextColor = "#DDAA33" };
             await session.SetSubtitleStyleAsync(savedStyle, session.Snapshot.EntryGeneration, token);
             var panel = await ProbeSeparateTrackMenusAsync(player, report, token);
@@ -126,6 +128,11 @@ internal static partial class PlayerControlsSmoke
             await CheckAsync(report, "FullscreenEscapeLeavesVideoPlaying", () => !presentation.IsFullscreen && playback.Current is not null, token);
             await ProbeSeekTimelineAsync(window, player, session, report, shotDirectory, token);
             await ProbeEpisodeMotionAsync(window, player, report, shotDirectory, token);
+            await session.SetPausedAsync(true, token);
+            await WaitAsync(() => player.ViewModel.Snapshot.IsPaused, token);
+            await ProbeEpisodePromptsAsync(player, session, report, token);
+            await player.DispatchSmokeSeekAsync(60);
+            await ProbePictureInPictureAsync(window, player, presentation, report, shotDirectory, token);
             report.Passed = true;
             report.Status = "Passed";
             report.Stage = "Complete";
@@ -216,6 +223,24 @@ internal static partial class PlayerControlsSmoke
         // 全屏标志先更新，等窗口尺寸恢复后再测量工具栏和音量浮层。
         await CheckAsync(report, "SurfaceReturnsToWindowedSize", () => !presentation.IsFullscreen && surface.ActualSize == windowedSize, token);
         await session.SetRateAsync(1, token);
+    }
+
+    private static async Task ProbeEpisodePromptsAsync(PlayerOverlay player, IPlaybackSession session,
+        PlayerControlsReport report, CancellationToken token)
+    {
+        report.Stage = "EpisodePrompts";
+        await player.DispatchSmokeSeekAsync(5);
+        await CheckAsync(report, "IntroPrompt", () => player.ViewModel.ShowSkipIntro &&
+            player.FindName("SkipIntroButton").As<Button>().Visibility == Visibility.Visible, token);
+        var introEnd = session.Snapshot.Timeline.Intro!.EndTicks;
+        await InvokeButtonAsync(player, "跳过片头", token, byContent: true);
+        await CheckAsync(report, "IntroUsesMarkedEnd", () => session.Snapshot.PositionTicks == introEnd &&
+            !player.ViewModel.ShowSkipIntro && session.Snapshot.IsPaused, token);
+        var nearEnd = TimeSpan.FromTicks(session.Snapshot.DurationTicks).TotalSeconds - 10;
+        await player.DispatchSmokeSeekAsync(nearEnd);
+        await CheckAsync(report, "UpNextAppears", () => player.ViewModel.ShowUpNext, token);
+        await InvokeButtonAsync((DependencyObject)player.FindName("UpNext"), "取消连播", token, byContent: true);
+        await CheckAsync(report, "UpNextCancelButton", () => !player.ViewModel.ShowUpNext && session.Snapshot.StopAfterCurrent, token);
     }
 
     private static async Task ProbeEpisodeMotionAsync(MainWindow window, PlayerOverlay player, PlayerControlsReport report,
@@ -568,15 +593,11 @@ internal static partial class PlayerControlsSmoke
             await InvokeButtonAsync(player, "上一集", token);
             await CheckAsync(report, "PreviousEpisodeButton", () => player.ViewModel.CanControl && player.ViewModel.Snapshot.CurrentEntryIndex == 0, token);
             await PauseAsync(true);
-            var nearEnd = TimeSpan.FromTicks(session.Snapshot.DurationTicks).TotalSeconds - 10;
-            await player.DispatchSmokeSeekAsync(nearEnd);
-            await CheckAsync(report, "UpNextAppears", () => player.ViewModel.ShowUpNext, token);
-            await InvokeButtonAsync((DependencyObject)player.FindName("UpNext"), "取消", token, byContent: true);
-            await CheckAsync(report, "UpNextCancelButton", () => !player.ViewModel.ShowUpNext, token);
+            await ProbeEpisodePromptsAsync(player, session, report, token);
             await player.DispatchSmokeNavigationAsync(next: true);
             await WaitAsync(() => player.ViewModel.CanControl && session.Snapshot.CurrentEntryIndex == 1 && player.ViewModel.Snapshot.CurrentEntryIndex == 1, token);
             await PauseAsync(true);
-            nearEnd = TimeSpan.FromTicks(session.Snapshot.DurationTicks).TotalSeconds - 10;
+            var nearEnd = TimeSpan.FromTicks(session.Snapshot.DurationTicks).TotalSeconds - 10;
             await player.DispatchSmokeSeekAsync(nearEnd);
             await WaitAsync(() => player.ViewModel.ShowUpNext, token);
             await InvokeButtonAsync((DependencyObject)player.FindName("UpNext"), "立即播放", token, byContent: true);
@@ -944,6 +965,44 @@ internal static partial class PlayerControlsSmoke
         }
     }
 
+    private static async Task ProbeShortcutsAsync(PlayerOverlay player, PlayerControlsReport report, CancellationToken token)
+    {
+        var entries = PlayerShortcuts.All;
+        Mark(report, "EachActionHasUniqueShortcut", entries.Count == Enum.GetValues<PlayerAction>().Length &&
+            entries.Select(item => item.Action).Distinct().Count() == entries.Count &&
+            entries.All(item => PlayerShortcuts.Find(item.Key, item.Alt, control: false) == item &&
+                !string.IsNullOrWhiteSpace(item.Label) && !string.IsNullOrWhiteSpace(item.KeyText)));
+        Mark(report, "ModifiersPreservePlaybackAndNavigation", PlayerShortcuts.Find(VirtualKey.Left, true, false)?.Action == PlayerAction.Close &&
+            PlayerShortcuts.Find(VirtualKey.F11, false, true)?.Action == PlayerAction.Fullscreen &&
+            !await player.DispatchSmokeKeyAsync(VirtualKey.Space, control: true) &&
+            !await player.DispatchSmokeKeyAsync(VirtualKey.C, alt: true) &&
+            await player.DispatchSmokeKeyAsync(VirtualKey.Right, alt: true));
+        var button = player.FindName("ShortcutsButton").As<Button>();
+        var panel = player.FindName("ShortcutsPanel").As<ScrollViewer>();
+        var rows = player.FindName("ShortcutRows").As<ItemsRepeater>();
+        var slider = player.FindName("SeekSlider").As<Slider>();
+        Mark(report, "ShortcutButtonAdvertisesF1", ToolTipService.GetToolTip(button) as string == "快捷键速查（F1）");
+        Mark(report, "HelpOpensFromTimeline", slider.Focus(FocusState.Keyboard) && await player.DispatchSmokeKeyAsync(VirtualKey.F1));
+        await CheckAsync(report, "HelpRendersShortcutCatalog", () => player.HasOpenMenu && IsFocusedWithin(panel) &&
+            rows.ItemsSourceView.Count == entries.Count && rows.TryGetElement(0) is FrameworkElement { ActualHeight: > 0 }, token);
+        Mark(report, "HoldingF1DoesNotToggleHelp", await player.DispatchSmokeKeyAsync(VirtualKey.F1, wasKeyDown: true) && player.HasOpenMenu);
+        Mark(report, "HelpKeepsScrollKeys", !await player.DispatchSmokeKeyAsync(VirtualKey.Down));
+        await player.DispatchSmokeKeyAsync(VirtualKey.Escape);
+        Mark(report, "EscapeRestoresTimelineFocus", !player.HasOpenMenu && IsFocusedWithin(slider) &&
+            await player.DispatchSmokeKeyAsync(VirtualKey.Escape, wasKeyDown: true) && player.ViewModel.CanControl);
+        button.Focus(FocusState.Keyboard);
+        new ButtonAutomationPeer(button).Invoke();
+        await CheckAsync(report, "HelpButtonOpensSamePanel", () => player.HasOpenMenu && IsFocusedWithin(panel), token);
+        await player.DispatchSmokeKeyAsync(VirtualKey.F1);
+        Mark(report, "F1RestoresHelpButtonFocus", !player.HasOpenMenu && IsFocusedWithin(button));
+        player.Focus(FocusState.Programmatic);
+        Mark(report, "HoldingSpaceDoesNotTogglePause", await player.DispatchSmokeKeyAsync(VirtualKey.Space, wasKeyDown: true) && player.Session.Snapshot.IsPaused);
+        await player.DispatchSmokeSeekAsync(40);
+        await WaitAsync(() => At(player.Session, 40), token);
+        await player.DispatchSmokeKeyAsync(VirtualKey.Right, wasKeyDown: true);
+        await CheckAsync(report, "HoldingRightStillSeeksFiveSeconds", () => At(player.Session, 45), token);
+    }
+
     private static async Task<PlayerChoicePanel> ProbeSeparateTrackMenusAsync(PlayerOverlay player, PlayerControlsReport report, CancellationToken token)
     {
         var subtitles = player.ViewModel.Snapshot.SubtitleTracks;
@@ -1019,6 +1078,7 @@ internal static partial class PlayerControlsSmoke
         delay.Focus(FocusState.Programmatic);
         Mark(report, "SubtitleTextOwnsPlaybackKeys", !await player.DispatchSmokeKeyAsync(VirtualKey.C) &&
             !await player.DispatchSmokeKeyAsync(VirtualKey.V) && !await player.DispatchSmokeKeyAsync(VirtualKey.Space) &&
+            !await player.DispatchSmokeKeyAsync(VirtualKey.F1) && !await player.DispatchSmokeKeyAsync(VirtualKey.Space, wasKeyDown: true) &&
             !await player.DispatchSmokeKeyAsync(VirtualKey.Left) && !await player.DispatchSmokeKeyAsync(VirtualKey.Right));
         Mark(report, "SubtitleTextDoesNotSeekOrSelect", player.ViewModel.Snapshot.PositionTicks == originalPosition &&
             player.ViewModel.Snapshot.SelectedSubtitleTrackId == originalTrack);

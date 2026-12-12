@@ -130,7 +130,7 @@ public sealed partial class PlayerOverlay
         seekImages.Cancel();
         seekVideo.Cancel();
         ShowSeekFrame(null, false, "");
-        if (ViewModel.ShowUpNext) UpdateStatus();
+        if (ViewModel.ShowUpNext || ViewModel.ShowSkipIntro) UpdateStatus();
     }
 
     private void SelectSeekFrame(long ticks)

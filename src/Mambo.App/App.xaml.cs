@@ -35,6 +35,8 @@ public sealed partial class App : Application
         var bulletChatSmoke = Program.Arguments.Contains(Debug.BulletChatSmoke.Argument, StringComparer.Ordinal);
         var startupSmoke = Program.Arguments.Contains("--startup-smoke", StringComparer.Ordinal);
         var fake = videoQualityUiSmoke || playerControlsSmoke || uiSmoke || bulletChatSmoke || BackendServices.IsFakeMode(Program.Arguments, Environment.GetEnvironmentVariable("MAMBO_FAKE"));
+        if (startupSmoke && !fake && Program.Arguments.Contains("--startup-continue-network", StringComparer.Ordinal))
+            Debug.StartupTimeline.MeasureContinueNetwork();
         if (videoQualityUiSmoke || playerControlsSmoke)
         {
             Environment.SetEnvironmentVariable("MAMBO_FAKE_DELAY_MS", "10");

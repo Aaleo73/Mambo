@@ -52,9 +52,12 @@ public sealed class WindowContext : IDisposable, IAsyncDisposable
     public WindowId WindowId { get; internal set; }
     public nint Handle { get; internal set; }
     public bool IsFullscreen { get; private set; }
+    public bool IsPictureInPicture { get; private set; }
+    public bool IsImmersive => IsFullscreen || IsPictureInPicture;
     public bool IsMaximized { get; private set; }
     public event EventHandler? PresentationChanged;
     internal Action<bool>? FullscreenRequested { get; set; }
+    internal Action<bool>? PictureInPictureRequested { get; set; }
     internal Action? MaximizeRequested { get; set; }
     internal Action<bool>? PlaybackActiveRequested { get; set; }
     internal Func<Task>? UpdateCloseRequested { get; set; }
@@ -63,13 +66,16 @@ public sealed class WindowContext : IDisposable, IAsyncDisposable
 
     public void ToggleFullscreen() => FullscreenRequested?.Invoke(!IsFullscreen);
     public void ExitFullscreen() => FullscreenRequested?.Invoke(false);
+    public void TogglePictureInPicture() => PictureInPictureRequested?.Invoke(!IsPictureInPicture);
+    public void ExitPictureInPicture() => PictureInPictureRequested?.Invoke(false);
     public void ToggleMaximize() => MaximizeRequested?.Invoke();
     public void SetPlaybackActive(bool active) => PlaybackActiveRequested?.Invoke(active);
 
-    internal void SetPresentation(bool fullscreen, bool maximized)
+    internal void SetPresentation(bool fullscreen, bool maximized, bool pictureInPicture)
     {
-        if (IsFullscreen == fullscreen && IsMaximized == maximized) return;
+        if (IsFullscreen == fullscreen && IsMaximized == maximized && IsPictureInPicture == pictureInPicture) return;
         IsFullscreen = fullscreen;
+        IsPictureInPicture = pictureInPicture;
         IsMaximized = maximized;
         PresentationChanged?.Invoke(this, EventArgs.Empty);
     }

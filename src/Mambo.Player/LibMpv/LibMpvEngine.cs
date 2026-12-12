@@ -7,7 +7,7 @@ using Mambo.Core.Playback;
 namespace Mambo.Player.LibMpv;
 
 /// <summary>每个会话一个实例；调用 DisposeAsync 前，App 必须先在 UI 线程解绑交换链。</summary>
-public sealed class LibMpvEngine : IPlayerEngine, IVideoQualityEngine, IPlaybackPreviewEngine
+public sealed class LibMpvEngine : IPlayerEngine, IVideoQualityEngine, IPlaybackPreviewEngine, IPlaylistEntryReader
 {
     // 事件转发循环之外，画质失效通知也会从后台线程写入。
     private readonly Channel<EngineEvent> events = Channel.CreateUnbounded<EngineEvent>(
@@ -23,6 +23,8 @@ public sealed class LibMpvEngine : IPlayerEngine, IVideoQualityEngine, IPlayback
 
     public EngineKind Kind => EngineKind.Embedded;
     public ChannelReader<EngineEvent> Events => events.Reader;
+    long? IPlaylistEntryReader.FirstPlaylistEntryId =>
+        (Core.GetProperty("playlist/0/id") as MpvValue.WholeNumber)?.Value ?? Core.CurrentEntryId;
 
     // 只供 App 的视频平台桥接使用；前端不能依赖此类。
     public MpvCore Core { get; }
@@ -91,9 +93,24 @@ public sealed class LibMpvEngine : IPlayerEngine, IVideoQualityEngine, IPlayback
     public async ValueTask CommandAsync(ReadOnlyMemory<string> arguments, CancellationToken cancellationToken) =>
         await Core.CommandAsync(arguments, cancellationToken).ConfigureAwait(false);
 
-    public async ValueTask SetAsync(string propertyName, MpvValue value, CancellationToken cancellationToken) =>
+    public async ValueTask SetAsync(string propertyName, MpvValue value, CancellationToken cancellationToken)
+    {
         await (propertyName == "sid" ? subtitleRecovery.SetSubtitleAsync(value, cancellationToken)
             : Core.SetPropertyAsync(propertyName, value, cancellationToken)).ConfigureAwait(false);
+        // mpv 在目标轨已被主字幕占用时也可能返回成功，须核对实际选择。
+        if (propertyName == "secondary-sid" && value is MpvValue.Text target)
+        {
+            var actual = Core.GetProperty(propertyName) switch
+            {
+                MpvValue.WholeNumber id => id.Value.ToString(CultureInfo.InvariantCulture),
+                MpvValue.Text text => text.Value,
+                MpvValue.Flag { Value: false } => "no",
+                _ => null,
+            };
+            if (actual != target.Value) throw new AppException(new(AppErrorKind.Player,
+                "playback.secondary_subtitle_unavailable", "副字幕切换失败，请重新选择。", true));
+        }
+    }
 
     public IPlaybackPreviewDecoder CreatePreviewDecoder(ResolvedPlaybackUrl source) =>
         source.Address.IsAbsoluteUri && source.Address.Scheme is "http" or "https" && source.Address.UserInfo.Length == 0

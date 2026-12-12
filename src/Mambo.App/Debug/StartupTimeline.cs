@@ -1,10 +1,12 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
+using Mambo.App.ViewModels;
 using Mambo.App.Views;
 using Mambo.App.Views.Controls;
 using Mambo.Core;
 using Mambo.Core.Contracts;
 using Microsoft.Extensions.DependencyInjection;
+using System.Collections.Immutable;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -13,6 +15,42 @@ namespace Mambo.App.Debug;
 /// <summary>从进程创建时刻量起；不记录服务器或用户数据。</summary>
 internal static class StartupTimeline
 {
+    private static Task<StartupContinueResult>? continueNetwork;
+
+    internal static void MeasureContinueNetwork()
+    {
+        // 注册早于主窗口创建。只使用首页正在观察的查询，不另建订阅、另取一份列表。
+        RailViewModel.ContinueActivatedForStartup = query =>
+        {
+            RailViewModel.ContinueActivatedForStartup = null;
+            continueNetwork = ReadContinueAsync(query);
+        };
+    }
+
+    private static async Task<StartupContinueResult> ReadContinueAsync(IQuery<ImmutableArray<MediaItem>> query)
+    {
+        // 行的 OnUpdated 已先订阅。记录本次刷新结束后数据抵达 UI 的时刻，包含映射和行对账。
+        var applied = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnUpdated(object? sender, EventArgs args)
+        {
+            if (!query.IsRefreshing) applied.TrySetResult(Program.UptimeMilliseconds);
+        }
+        query.Updated += OnUpdated;
+        try
+        {
+            // 加入已在途的刷新。即使磁盘快照仍在有效期内，也必须等到真实读取完成。
+            await query.RefreshAsync();
+            if (query.Error is not null || !query.IsInitialized) return new("Failed");
+            var milliseconds = await applied.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            var items = query.Current;
+            if (query.Error is not null || items.IsDefault) return new("Failed");
+            return new(items.IsEmpty ? "Empty" : "Ready", milliseconds, items.Length);
+        }
+        catch (TimeoutException) { return new("TimedOut"); }
+        catch (Exception) { return new("Failed"); }
+        finally { query.Updated -= OnUpdated; }
+    }
+
     internal static async Task RunProbeAsync(MainWindow window, string reportPath)
     {
         var report = new StartupReport();
@@ -107,6 +145,19 @@ internal static class StartupTimeline
             window.Closed -= OnClosed;
             CompositionTarget.Rendering -= OnRendering;
         }
+
+        // 冻结原有首屏样本后才延迟退出，两项共用同一轮 30 秒预算。
+        if (continueNetwork is not null || RailViewModel.ContinueActivatedForStartup is not null)
+        {
+            RailViewModel.ContinueActivatedForStartup = null;
+            report.SchemaVersion = 5;
+            if (continueNetwork is null) report.ContinueNetwork = new("Unavailable");
+            else
+            {
+                try { report.ContinueNetwork = await continueNetwork.WaitAsync(timeout.Token); }
+                catch (OperationCanceledException) { report.ContinueNetwork = new("TimedOut"); }
+            }
+        }
     }
 
     // 排除虚拟化预取区：必须与首页及每层滚动容器的实际视口相交。
@@ -150,7 +201,11 @@ internal sealed class StartupReport
     public int HomePagesCreated { get; set; }
     public int VisibleHomeCardsAtFirstContent { get; set; }
     public int RestoredHomeCardsVisibleAtFirstContent { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StartupContinueResult? ContinueNetwork { get; set; }
 }
+
+internal sealed record StartupContinueResult(string Status, long Milliseconds = 0, int ItemCount = 0);
 
 [JsonSourceGenerationOptions(WriteIndented = true)]
 [JsonSerializable(typeof(StartupReport))]

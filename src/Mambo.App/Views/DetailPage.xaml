@@ -278,6 +278,14 @@
                                     <TextBlock Style="{StaticResource ButtonLabelTextStyle}" FontSize="13.5" VerticalAlignment="Center" Text="从头播放"/>
                                 </StackPanel>
                             </Button>
+                            <Button x:Name="VersionButton" Style="{StaticResource DetailSecondaryButtonStyle}" VerticalAlignment="Center"
+                                    Visibility="{x:Bind ViewModel.HasVersions, Mode=OneWay}" IsEnabled="{x:Bind ViewModel.CanPlay, Mode=OneWay}"
+                                    AutomationProperties.Name="选择播放版本" ToolTipService.ToolTip="选择播放版本" Click="OnVersionClick">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <TextBlock Style="{StaticResource ButtonLabelTextStyle}" FontSize="13.5" Text="{x:Bind ViewModel.VersionLabel, Mode=OneWay}"/>
+                                    <themes:LineIcon Glyph="{StaticResource IconChevronDown}" Width="14" Height="14" StrokeWidth="2" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
                         </StackPanel>
                     </StackPanel>
                 </Grid>

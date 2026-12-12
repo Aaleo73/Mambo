@@ -133,6 +133,7 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDialogPr
     public FrameworkElement TitleBarElement => TitleBar;
     public FrameworkElement MaximizeElement => MaximizeButton;
     internal PlayerOverlay? ActivePlayer => player;
+    internal bool IsPictureInPicture => window.IsPictureInPicture;
     internal Button BackNavButton => BackButton;
     internal Button ForwardNavButton => ForwardButton;
     internal Button EpisodesToggle => EpisodesButton;
@@ -383,7 +384,7 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDialogPr
             var retry = snapshot.Entry;
             toasts.ShowPlaybackError(playbackAccountGeneration, snapshot.Error?.Message ?? "外置 MPV 播放中断，请重试。",
                 retry is null ? null :
-                    () => _ = new PlaybackLauncher(playback, dialogs, toasts).PlayAsync(retry.ItemId, snapshot.PositionTicks));
+                    () => _ = new PlaybackLauncher(playback, dialogs, toasts).PlayAsync(retry.ItemId, snapshot.PositionTicks, versionKey: retry.VersionKey));
         }
         else if (e.EndReason == PlaybackEndReason.Failed)
             toasts.Show(ToastKind.Warning, "播放意外中断，请重试。", duration: TimeSpan.FromSeconds(8));
@@ -525,11 +526,11 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDialogPr
 
     private void UpdatePresentationLayout()
     {
-        var fullscreen = player is not null && window.IsFullscreen;
-        TitleBar.Visibility = fullscreen ? Visibility.Collapsed : Visibility.Visible;
-        Root.RowDefinitions[0].Height = fullscreen ? new GridLength(0) : (GridLength)Application.Current.Resources["TitleBarHeightGridLength"];
-        Grid.SetRow(PlayerSlot, fullscreen ? 0 : 1);
-        Grid.SetRowSpan(PlayerSlot, fullscreen ? 2 : 1);
+        var immersive = player is not null && window.IsImmersive;
+        TitleBar.Visibility = immersive ? Visibility.Collapsed : Visibility.Visible;
+        Root.RowDefinitions[0].Height = immersive ? new GridLength(0) : (GridLength)Application.Current.Resources["TitleBarHeightGridLength"];
+        Grid.SetRow(PlayerSlot, immersive ? 0 : 1);
+        Grid.SetRowSpan(PlayerSlot, immersive ? 2 : 1);
         UpdateTitleAlignment();
     }
 
@@ -563,7 +564,7 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDialogPr
 
     private void UpdateNavigationButtons()
     {
-        ToolTipService.SetToolTip(BackButton, playerFacing ? "退出播放（Esc）" : "后退（Alt+←）");
+        ToolTipService.SetToolTip(BackButton, playerFacing ? PlayerShortcuts.ToolTip(PlayerAction.Dismiss, "退出播放") : "后退（Alt+←）");
         AutomationProperties.SetName(BackButton, playerFacing ? "退出播放" : "后退");
         var showForward = !playerFacing;
         ForwardButton.IsHitTestVisible = showForward;
@@ -584,7 +585,7 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDialogPr
         if (visible)
         {
             var label = collapsed == true ? "展开选集" : "收起选集";
-            ToolTipService.SetToolTip(EpisodesButton, label + "（E）");
+            ToolTipService.SetToolTip(EpisodesButton, PlayerShortcuts.ToolTip(PlayerAction.Episodes, label));
             AutomationProperties.SetName(EpisodesButton, label);
         }
         EpisodesButton.IsHitTestVisible = visible;
@@ -720,7 +721,7 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDialogPr
         {
             // 标题栏等播放层之外的控件也可能持有焦点；只转交尚未处理的按键，避免重复跳转。
             var control = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control) & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
-            e.Handled = player.HandleKey(e.Key, alt, control);
+            e.Handled = player.HandleKey(e.Key, alt, control, e.KeyStatus.WasKeyDown);
             return;
         }
         if (startingSession is not null && e.Key == VirtualKey.Escape)

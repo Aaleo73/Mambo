@@ -4,15 +4,17 @@
 
 ## 当前版本
 
+- **开发版（未发布）** 内置播放支持 [Windows 系统媒体键](decisions/system-media-controls.md)、[画中画](decisions/picture-in-picture.md)、[F1 快捷键速查](decisions/player-shortcuts.md)、[手动跳过片头、片尾提示与取消连播](decisions/episode-playback.md)和[双字幕](decisions/secondary-subtitles.md)。详情页可为当前待播条目选择媒体版本。资料库自适应海报按 8 个物理像素向上取整，减少相邻尺寸重复解码。
 - **开发版（未发布）** 跳转后按播放器实际位置上报。清除续播前先确认同一条目的旧停止记录。停播或清除后，资料库、筛选和搜索结果保留已加载的分页。首页和最近播放页按需补查剧名与图片。详见[进度同步与停止记录恢复](decisions/stop-recovery.md)。
   - 其他改进包括账号隔离、设置恢复、连播、字幕和关窗清理。启动时后台读取账号快照，首页按需加载。设置文件过新或不可读时保留原件，停止记录超限时仍可补发已保存的记录。详见[设置恢复](decisions/settings-recovery.md)。
 - **最新发布**：[v0.2.1](releases/v0.2.1.md)（2026-12-12）——全库搜索与滚动自动分页、播放时间轴预览、移除最近播放记录，以及大库浏览、侧栏切换和更新可靠性改进。
 
 ## 自动验证的限制
 
-- 缓存启动目标为窗口 600 ms、首页 800 ms。此前同机诊断 AOT 在构建结束后连续 10 轮达标，并行发布时 4 轮均超标。未清系统文件缓存，冷机表现未知。
+- 缓存启动目标为窗口 600 ms、首页 800 ms。[本轮诊断 AOT 采样](research/2026-12-12-desktop-playback.md)共 15 次，窗口 7 次达标、首页 13 次达标，10 次续播联网均返回有效结果。未清系统文件缓存，冷机表现未知。
 - 并行编译期间曾分别出现一次 720p 清晰模式回退和一次字幕切换测试失败。独立复测通过，原因未确认。
 - 本地连播和自动化控件检查不能代替真实服务器的进度核对、物理输入和画面验收。
+- 跳过片头需要服务器返回可归属当前版本的成对标记。无标记时保留最后 20 秒的连播提示。副字幕暂限 SRT、SubRip、VTT、WebVTT 文本轨，仅在本集有效。
 
 ## 尚未完成的人工验收【需用户】
 
@@ -20,6 +22,8 @@
 
 | 项 | 待人工确认内容 | 记录 |
 |---|---|---|
+| 系统媒体键与小窗【需用户】 | 窗口最小化或失焦后用实体媒体键、耳机按键测试播放和切集。跨不同 DPI 的显示器拖动、缩放画中画，核对恢复后的窗口、字幕和焦点 | [系统控制](decisions/system-media-controls.md) · [画中画](decisions/picture-in-picture.md) |
+| 版本、片头、连播与字幕【需用户】 | 核对真实多版本节目的画面、音轨、字幕与预览归属。在带标记的片源上确认跳过片头、取消连播和进度。检查双字幕与弹幕、特效字幕、黑边的遮挡 | [连播](decisions/episode-playback.md) · [副字幕](decisions/secondary-subtitles.md) |
 | v0.2.0 全站视觉与动效手感【需用户】 | 在真实窗口核对浅色/深色/高对比度主题下的首页、资料库、搜索、详情、播放页与设置页观感及动效手感（含新增的侧栏液滴滑移与最近播放移除补位） | [视觉规范与动效](decisions/visual-design-system.md) |
 | 播放页圆角黑框与控制体验【需用户】 | 真实 Emby 与不同 DPI/HDR 显示器下核对选集展开/收起的共同圆角、黑边内字幕、音量向上悬浮滑块跨区拖动，以及进度条/标题栏焦点后的左右键 5 秒跳转与长按连发 | [player-card-frame](decisions/player-card-frame.md)、[playback-tracks](decisions/playback-tracks.md) |
 | 字幕、音轨与异常 ASS 兼容【需用户】 | 真实片库复验单字幕/批量字幕拖入、重启采用、晚到服务器外挂、手选保护、暂停时 SRT/ASS 样式效果，以及异常内封 ASS 快速选轨/连播观感 | [playback-tracks](decisions/playback-tracks.md)、[ass-subtitle-compatibility](decisions/ass-subtitle-compatibility.md) |
@@ -50,10 +54,13 @@ dotnet run --project src/Mambo.App -p:Platform=x64 -- --fake
 
 # 真实账号的缓存首页，按启动、首页、进程退出三项检查
 pwsh scripts/test-startup.ps1 -AppDirectory <诊断版目录> -Runs 5  # 使用同版本诊断包，可加 -Aot 要求 Native AOT
+pwsh scripts/test-startup.ps1 -Aot -Runs 3 -MeasureContinueNetwork  # 单独测量续播行联网刷新，不将缓存命中计为网络结果
 
 # 本机定向验收（需保持窗口在前台；加 -Aot 或 -AppDirectory 验带诊断开关构建的 Native AOT 产物）
 pwsh scripts/test-player-controls.ps1     # 加 -PointerInput 验证短按、长按倍速和双击全屏；-KeyboardInput 验证快捷键
-pwsh scripts/test-ui-lab.ps1               # 支持 -Focus All|InputCaret|LibraryFilters|HomeScroll|Performance|Shutdown
+pwsh scripts/test-ui-lab.ps1 -Focus ImageResolution  # 固定尺寸精度和自适应海报解码次数对照
+pwsh scripts/test-ui-lab.ps1 -Focus PlaybackRefresh  # 停播同步和详情版本选择
+pwsh scripts/test-native-overlay.ps1       # 本地样片的交换链、画中画与主副字幕
 pwsh scripts/test-ui-lab.ps1 -Focus Shutdown  # 无账号启动、假账号刷新、注销与播放中退出
 pwsh scripts/test-ui-lab.ps1 -Focus Shutdown -InjectShutdownFailure  # 要求捕获指定释放故障并正常退出
 pwsh scripts/test-video-lab.ps1 -NoAudio -Cycles 1  # 本地样片和画面解绑

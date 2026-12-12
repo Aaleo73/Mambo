@@ -31,6 +31,7 @@ public sealed partial class MainWindow : Window
     private readonly WindowResizeHook resizeHook;
     private readonly MamboBackdrop backdrop;
     private readonly PowerRequest power = new();
+    private readonly SystemMediaControls mediaControls;
     private readonly nint hwnd;
     private RectInt32 normalBounds;
     private bool closing;
@@ -50,6 +51,7 @@ public sealed partial class MainWindow : Window
         context.WindowId = AppWindow.Id;
         context.Handle = hwnd;
         context.FullscreenRequested = SetFullscreen;
+        context.PictureInPictureRequested = SetPictureInPicture;
         context.MaximizeRequested = ToggleMaximize;
         context.PlaybackActiveRequested = power.SetPlaying;
         context.UpdateCloseRequested = () => RequestCloseAsync(forUpdate: true);
@@ -68,9 +70,12 @@ public sealed partial class MainWindow : Window
         presenter.SetBorderAndTitleBar(true, false);
 
         var pages = services.GetRequiredService<PageFactory>();
+        var playback = services.GetRequiredService<IPlaybackService>();
+        mediaControls = new(playback, services.GetRequiredService<IUiScheduler>(),
+            onButton => new WindowsMediaSession(hwnd, onButton));
         shell = new ShellView(shellViewModel, services.GetRequiredService<Navigator>(),
             services.GetRequiredService<ToastService>(), services.GetRequiredService<DialogService>(), pages.Create,
-            services.GetRequiredService<IPlaybackService>(), context, services.GetRequiredService<BrowseTransitionCoordinator>(), services.GetRequiredService<ISettingsService>(),
+            playback, context, services.GetRequiredService<BrowseTransitionCoordinator>(), services.GetRequiredService<ISettingsService>(),
             services.GetRequiredService<IBulletChatService>(), services.GetRequiredService<AppShutdownCoordinator>().ReportPageFailure);
         Content = shell;
         services.GetRequiredService<TitleBarService>().Attach(shell.SetCenterContent);
@@ -107,9 +112,31 @@ public sealed partial class MainWindow : Window
 
     private void SetFullscreen(bool enabled)
     {
+        if (changingPresentation || isClosed) return;
+        // F11 / 双击从小窗直接进全屏。停播时外壳显式请求普通窗口，不重入此前的全屏。
+        if (pictureInPicture is not null)
+        {
+            LeavePictureInPicture(enabled);
+            return;
+        }
         if (context.IsFullscreen == enabled) return;
-        if (enabled) AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
-        else AppWindow.SetPresenter(presenter);
+        changingPresentation = true;
+        try
+        {
+            // 切换 presenter 可能同步触发多次 Changed。过渡尺寸不可覆盖最终应还原的普通窗口。
+            if (enabled)
+            {
+                if (presenter.State == OverlappedPresenterState.Restored) normalBounds = CurrentBounds;
+                AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
+            }
+            else
+            {
+                AppWindow.SetPresenter(presenter);
+                if (presenter.State == OverlappedPresenterState.Restored && CurrentBounds != normalBounds)
+                    AppWindow.MoveAndResize(KeepVisible(normalBounds));
+            }
+        }
+        finally { changingPresentation = false; }
         UpdatePresentation();
         chrome.UpdateRegions();
     }
@@ -122,12 +149,14 @@ public sealed partial class MainWindow : Window
 
     private void UpdatePresentation() => context.SetPresentation(
         AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen,
-        presenter.State == OverlappedPresenterState.Maximized);
+        presenter.State == OverlappedPresenterState.Maximized,
+        pictureInPicture is not null);
 
     private void ApplyMinimumSize()
     {
-        presenter.PreferredMinimumWidth = (int)Math.Round(MinimumWidth * Scale);
-        presenter.PreferredMinimumHeight = (int)Math.Round(MinimumHeight * Scale);
+        var scale = Scale;
+        presenter.PreferredMinimumWidth = (int)Math.Round((pictureInPicture is null ? MinimumWidth : 320) * scale);
+        presenter.PreferredMinimumHeight = (int)Math.Round((pictureInPicture is null ? MinimumHeight : 180) * scale);
     }
 
     private void RestorePlacement()
@@ -154,7 +183,9 @@ public sealed partial class MainWindow : Window
 
     private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
-        if ((args.DidPositionChange || args.DidSizeChange) && AppWindow.Presenter.Kind == AppWindowPresenterKind.Overlapped && presenter.State == OverlappedPresenterState.Restored)
+        if (changingPresentation) return;
+        if (pictureInPicture is null && (args.DidPositionChange || args.DidSizeChange) &&
+            AppWindow.Presenter.Kind == AppWindowPresenterKind.Overlapped && presenter.State == OverlappedPresenterState.Restored)
             normalBounds = new RectInt32(sender.Position.X, sender.Position.Y, sender.Size.Width, sender.Size.Height);
         if (args.DidPresenterChange || args.DidSizeChange) UpdatePresentation();
     }
@@ -184,11 +215,17 @@ public sealed partial class MainWindow : Window
         // 系统 Closing 与自绘按钮共用确认/清理；先返回原生回调，最终 Close 仍须排队。
         await Task.Yield();
         var playback = services.GetRequiredService<IPlaybackService>();
+        // 还原外壳后承载退出确认框、保存布局。取消时仅恢复原会话的小窗。
+        var compactSession = pictureInPicture is null ? null : playback.Current;
+        var compactBounds = CurrentBounds;
+        if (pictureInPicture is { } compact) LeavePictureInPicture(compact.Fullscreen);
         if (!forUpdate && playback.Current is not null &&
             !await services.GetRequiredService<DialogService>().ConfirmAsync(new ConfirmRequest("退出应用？", "正在播放。关闭应用会结束播放并保存进度，是否退出？", "退出", danger: true)))
         {
             closing = false;
             closeRequest = null;
+            if (compactSession is not null && ReferenceEquals(compactSession, playback.Current))
+                EnterPictureInPicture(compactBounds);
             return;
         }
         try
@@ -217,6 +254,7 @@ public sealed partial class MainWindow : Window
     private async Task ShutdownResourcesAsync(bool savePlacement)
     {
         MarkLifetime("ShutdownStarted");
+        mediaControls.Dispose();
         var lifecycle = services.GetRequiredService<AppShutdownCoordinator>();
         if (savePlacement)
         {
@@ -246,12 +284,14 @@ public sealed partial class MainWindow : Window
     {
         MarkLifetime("WindowClosed");
         isClosed = true;
+        mediaControls.Dispose();
         backdrop.AvailabilityChanged -= OnBackdropAvailabilityChanged;
         shell.CloseRequested -= OnShellCloseRequested;
         theme.Changed -= OnThemeChanged;
         AppWindow.Changed -= OnAppWindowChanged;
         AppWindow.Closing -= OnClosing;
         context.FullscreenRequested = null;
+        context.PictureInPictureRequested = null;
         context.MaximizeRequested = null;
         context.PlaybackActiveRequested = null;
         context.UpdateCloseRequested = null;

@@ -178,8 +178,8 @@ public sealed class FakePlaybackSession : IPlaybackSession, ILocalPlaybackImages
             if (position >= snapshot.DurationTicks)
             {
                 snapshot = snapshot with { PositionTicks = snapshot.DurationTicks, CapturedAtUtc = clock.GetUtcNow() };
-                if (snapshot.CanNext) SwitchEntry(snapshot.CurrentEntryIndex + 1, PlayerPhase.Interstitial);
-                else _ = CloseAsync(PlaybackEndReason.SeasonEnded);
+                if (snapshot.CanNext && !snapshot.StopAfterCurrent) SwitchEntry(snapshot.CurrentEntryIndex + 1, PlayerPhase.Interstitial);
+                else _ = CloseAsync(Snapshot.StopAfterCurrent ? PlaybackEndReason.UserClosed : PlaybackEndReason.SeasonEnded);
                 return;
             }
             var buffering = options.BufferEvery > TimeSpan.Zero && options.BufferDuration > TimeSpan.Zero && playSinceBuffer >= options.BufferEvery;
@@ -192,6 +192,26 @@ public sealed class FakePlaybackSession : IPlaybackSession, ILocalPlaybackImages
 
     public Task TogglePauseAsync(CancellationToken cancellationToken = default) => ChangePlaying(current =>
         current with { IsPaused = !current.IsPaused }, cancellationToken);
+
+    public Task CancelAutoAdvanceAsync(long expectedEntryGeneration, CancellationToken cancellationToken = default) =>
+        ChangePlaying(current => current.EntryGeneration == expectedEntryGeneration && current.CanNext
+            ? current with { StopAfterCurrent = true } : throw Error("demo.playback.next", "当前无法取消连播。"), cancellationToken);
+
+    public Task SetPausedAsync(bool paused, CancellationToken cancellationToken = default) =>
+        SetPausedAsync(paused, Snapshot.EntryGeneration, cancellationToken);
+
+    public Task SetPausedAsync(bool paused, long expectedEntryGeneration, CancellationToken cancellationToken = default) =>
+        ChangePlaying(current =>
+        {
+            EnsureTransportEntry(current, expectedEntryGeneration);
+            return current with { IsPaused = paused };
+        }, cancellationToken);
+
+    private static void EnsureTransportEntry(SessionSnapshot current, long expected)
+    {
+        if (current.EntryGeneration != expected || current.Phase != PlayerPhase.Playing)
+            throw Error(ErrorCodes.PlaybackBusy, "播放条目已变化，请稍后重试。");
+    }
 
     public Task SeekAsync(TimeSpan position, CancellationToken cancellationToken = default)
     {
@@ -283,13 +303,18 @@ public sealed class FakePlaybackSession : IPlaybackSession, ILocalPlaybackImages
 
     public Task PreviousAsync(CancellationToken cancellationToken = default) => Move(-1, cancellationToken);
     public Task NextAsync(CancellationToken cancellationToken = default) => Move(1, cancellationToken);
+    public Task PreviousAsync(long expectedEntryGeneration, CancellationToken cancellationToken = default) =>
+        Move(-1, cancellationToken, expectedEntryGeneration);
+    public Task NextAsync(long expectedEntryGeneration, CancellationToken cancellationToken = default) =>
+        Move(1, cancellationToken, expectedEntryGeneration);
 
-    private Task Move(int delta, CancellationToken cancellationToken)
+    private Task Move(int delta, CancellationToken cancellationToken, long? expectedEntryGeneration = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         lock (gate)
         {
             EnsureActive();
+            if (expectedEntryGeneration is { } expected) EnsureTransportEntry(snapshot, expected);
             var index = snapshot.CurrentEntryIndex + delta;
             if (index < 0 || index >= snapshot.Entries.Length)
                 throw Error("demo.playback.end", delta < 0 ? "已经是第一集。" : "已经是最后一集。");
@@ -325,7 +350,7 @@ public sealed class FakePlaybackSession : IPlaybackSession, ILocalPlaybackImages
         openingStartedUtc = clock.GetUtcNow();
         var duration = Math.Max(1, entry.DurationTicks ?? TimeSpan.FromMinutes(24).Ticks);
         snapshot = snapshot with { Phase = phase, Entry = entry, CurrentEntryIndex = index, PositionTicks = 0,
-            EntryGeneration = snapshot.EntryGeneration + 1, SubtitleDelaySeconds = 0,
+            EntryGeneration = snapshot.EntryGeneration + 1, SubtitleDelaySeconds = 0, StopAfterCurrent = false,
             DurationTicks = duration, Timeline = DemoTimeline(entry.ItemId, duration), IsPaused = false,
             IsBuffering = false, IsSeeking = false, IsSlowOpening = false, Error = null, BufferedRanges = [],
             CapturedAtUtc = clock.GetUtcNow(), DemoColorArgb = ColorFor(entry.ItemId) };
@@ -344,7 +369,10 @@ public sealed class FakePlaybackSession : IPlaybackSession, ILocalPlaybackImages
             var ticks = duration / frameCount * index;
             thumbnails.Add(new(ticks, new(itemId, ImageKind.Thumbnail, "demo-frames") { PositionTicks = ticks, MediaSourceId = itemId }));
         }
-        return new([Chapter(0, "片头", 0), Chapter(duration / 10, "正片", 1), Chapter(duration - duration / 10, "片尾", 2)], thumbnails.MoveToImmutable());
+        return new([Chapter(0, "片头", 0), Chapter(duration / 10, "正片", 1), Chapter(duration - duration / 10, "片尾", 2)], thumbnails.MoveToImmutable())
+        {
+            Intro = new(0, duration / 10), CreditsStartTicks = duration - duration / 10,
+        };
     }
     public Task StepFrameAsync(FrameStepDirection direction, CancellationToken cancellationToken = default)
     {

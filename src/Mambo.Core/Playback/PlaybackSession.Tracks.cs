@@ -69,6 +69,12 @@ public sealed partial class PlaybackSession
         if (property.Property == EngineProperty.TrackList && property.Value is MpvValue.Array tracks)
         {
             var foreignTracks = Tracks(tracks);
+            if (snapshot.SecondarySubtitle is { } secondary && active is { } loaded &&
+                !loaded.SubtitleTracks.Any(track => track.Id == secondary.TrackId && track.CanBeSecondarySubtitle))
+            {
+                try { await SetSecondarySubtitleAsync(null, loaded.Generation).ConfigureAwait(false); }
+                catch (Exception) { LogSubtitleFailure("playback.secondary_subtitle_reset_failed"); }
+            }
             foreach (var id in active is { } current && IsNativeEntryCurrent(current) ? foreignTracks : [])
                 try { await EngineRequired.CommandAsync(new[] { "sub-remove", id }, lifetime.Token).ConfigureAwait(false); }
                 catch (Exception) { LogSubtitleFailure("playback.stale_subtitle_remove_failed"); }
@@ -94,6 +100,11 @@ public sealed partial class PlaybackSession
                 try { await SetAsync(audio ? "aid" : "sid", new MpvValue.Text(desired ?? "no")).ConfigureAwait(false); }
                 catch (Exception) { LogSubtitleFailure("playback.track_restore_failed"); }
                 return;
+            }
+            if (!audio && id is not null && id == snapshot.SecondarySubtitle?.TrackId)
+            {
+                try { await SetSecondarySubtitleAsync(null, entry.Generation).ConfigureAwait(false); }
+                catch (Exception) { LogSubtitleFailure("playback.secondary_subtitle_reset_failed"); return; }
             }
             if (!audio && snapshot.SelectedSubtitleTrackId != id)
                 try { await ResetSubtitleDelayAsync().ConfigureAwait(false); }
@@ -330,6 +341,9 @@ public sealed partial class PlaybackSession
         var expected = engine?.Kind == EngineKind.Embedded ? RequireSubtitleEntry(snapshot.EntryGeneration) : null;
         var audio = kind == TrackKind.Audio;
         var changed = id != (audio ? snapshot.SelectedAudioTrackId : snapshot.SelectedSubtitleTrackId);
+        // mpv 对同一轨道的第二次选择会静默忽略。显式让主轨优先，解除副轨后再设置 sid。
+        if (!audio && id is not null && id == snapshot.SecondarySubtitle?.TrackId)
+            await SetSecondarySubtitleAsync(null, snapshot.EntryGeneration).ConfigureAwait(false);
         if (force || changed) await SetAsync(audio ? "aid" : "sid", new MpvValue.Text(id ?? "no")).ConfigureAwait(false);
         if (expected is not null) RequireSubtitleEntry(expected.Generation);
         if (!audio && changed) await ResetSubtitleDelayAsync().ConfigureAwait(false);

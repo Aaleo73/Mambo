@@ -17,6 +17,9 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
     private readonly CancellationTokenSource scope = new();
     private readonly IQuery<MediaItem> detail = null!;
     private IQuery<MediaItem>? seriesDetail;
+    private IQuery<MediaItem>? versionDetail;
+    private string? versionTarget;
+    private string? versionKey;
     private IQuery<MediaItem>? nextUp;
     private IQuery<ImmutableArray<SeasonInfo>>? seasons;
     private IPagedQuery<MediaItem>? episodes;
@@ -107,6 +110,18 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
     public bool HasProgress => ProgressFraction > 0;
     public bool CanPlay => !IsStarting && PlayItemId.Length > 0;
     public bool CanReplay => CanPlay && ProgressFraction > 0;
+    public ImmutableArray<PlaybackVersion> Versions { get; private set; } = [];
+    public bool HasVersions => Versions.Length > 1 || versionKey is not null;
+    public string? VersionKey => versionKey;
+    public string VersionLabel
+    {
+        get
+        {
+            for (var index = 0; index < Versions.Length; index++)
+                if (Versions[index].Key == versionKey) return $"版本 {index + 1}";
+            return versionKey is null ? "版本" : "版本待确认";
+        }
+    }
     public string? SelectedEpisodeId => selectedEpisode?.Id;
     public string? SelectedSeasonId => selectedSeasonId;
     public bool HasMoreEpisodes => episodes?.HasMore ?? false;
@@ -114,12 +129,55 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
     public async Task PlayAsync(bool fromBeginning = false)
     {
         if (disposed || !CanPlay) return;
-        await launcher.PlayAsync(PlayItemId, fromBeginning ? 0 : null, BuildLaunchHint(PlayItemId));
+        await launcher.PlayAsync(PlayItemId, fromBeginning ? 0 : null, BuildLaunchHint(PlayItemId), versionKey);
     }
 
     public Task PlayEpisodeAsync(string itemId) => !disposed && Episodes.Any(episode => episode.Id == itemId)
-        ? launcher.PlayAsync(itemId, null, BuildLaunchHint(itemId))
+        ? launcher.PlayAsync(itemId, null, BuildLaunchHint(itemId), itemId == versionTarget ? versionKey : null)
         : Task.CompletedTask;
+
+    public void SelectVersion(string target, string? key)
+    {
+        if (disposed || target != versionTarget || (key is not null && !Versions.Any(v => v.Key == key))) return;
+        versionKey = key;
+        OnPropertyChanged(nameof(HasVersions));
+        OnPropertyChanged(nameof(VersionLabel));
+    }
+
+    private void ObserveVersions(string target)
+    {
+        if (target != versionTarget)
+        {
+            ReleaseVersions();
+            versionTarget = target;
+            versionKey = null;
+            // 分集列表保持精简，只观察详情主按钮指向的单集。选源资料不阻塞默认播放。
+            if (target.Length > 0 && target != item?.Id)
+            {
+                versionDetail = library.ObserveDetail(target, scope.Token);
+                versionDetail.Updated += OnVersionsUpdated;
+            }
+        }
+        OnVersionsUpdated(null, EventArgs.Empty);
+    }
+
+    private void OnVersionsUpdated(object? sender, EventArgs args)
+    {
+        if (disposed || sender is not null && sender != versionDetail) return;
+        var source = versionTarget == item?.Id ? item : versionDetail?.Current;
+        Versions = source is not null && source.Id == versionTarget ? source.Versions : [];
+        // 同一目标的增量刷新可能不含媒体源。保留明确选择，开播时以 PlaybackInfo 为准。
+        OnPropertyChanged(nameof(HasVersions));
+        OnPropertyChanged(nameof(VersionLabel));
+    }
+
+    private void ReleaseVersions()
+    {
+        if (versionDetail is null) return;
+        versionDetail.Updated -= OnVersionsUpdated;
+        versionDetail.Dispose();
+        versionDetail = null;
+    }
 
     private PlaybackLaunchHint BuildLaunchHint(string targetId)
     {
@@ -173,6 +231,7 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
     public async Task RefreshAsync()
     {
         var work = new List<Task> { detail.RefreshAsync(scope.Token) };
+        if (versionDetail is not null) work.Add(versionDetail.RefreshAsync(scope.Token));
         if (seriesDetail is not null) work.Add(seriesDetail.RefreshAsync(scope.Token));
         if (nextUp is not null) work.Add(nextUp.RefreshAsync(scope.Token));
         if (seasons is not null) work.Add(seasons.RefreshAsync(scope.Token));
@@ -197,6 +256,7 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
         playback.Changed -= OnStartingChanged;
         detail.Updated -= OnDetailUpdated;
         detail.Dispose();
+        ReleaseVersions();
         DisposeSeries();
         scope.Dispose();
     }
@@ -415,6 +475,7 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
             ? MediaCardViewModel.JoinParts(target.ParentIndexNumber is { } season ? $"第 {season} 季" : "",
                 target.IndexNumber is { } episode ? $"第 {episode} 集" : "", MediaCardViewModel.DistinctEpisodeName(target)) : "";
         PlayItemId = target?.Id ?? "";
+        ObserveVersions(PlayItemId);
         ProgressFraction = target is null ? 0 : MediaCardViewModel.Progress(target);
         PlayLabel = (ProgressFraction > 0 ? "继续播放" : target?.UserData.Played == true ? "重新播放" : "播放") +
             (target?.Kind == MediaKind.Episode && target.IndexNumber is { } number ? $" 第 {number} 集" : "");

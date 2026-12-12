@@ -28,7 +28,27 @@ internal sealed class PlaybackTimelineReader(EmbyApi api, RequestScheduler? sche
             var tag = itemImages ? EmbyMapper.Identity(chapter.ImageTag) : null;
             result.Add(new(start, name, tag is null ? null : new(itemId, ImageKind.Chapter, tag, index)));
         }
-        return new(result.DrainToImmutable(), []);
+        // 普通章节名、默认版本的图片和单独的结束点均不构成可安全跳过的片头。
+        long? Marker(string type)
+        {
+            long? ticks = null;
+            foreach (var chapter in chapters)
+            {
+                if (!string.Equals(chapter?.MarkerType, type, StringComparison.OrdinalIgnoreCase)) continue;
+                if (ticks is not null || chapter?.StartPositionTicks is not (>= 0)) return null;
+                ticks = chapter.StartPositionTicks;
+            }
+            return ticks;
+        }
+        var startTicks = Marker("IntroStart");
+        var endTicks = Marker("IntroEnd");
+        var credits = Marker("CreditsStart");
+        return new(result.DrainToImmutable(), [])
+        {
+            Intro = startTicks is { } begin && endTicks is { } end && begin < end &&
+                (credits is null || end <= credits) ? new(begin, end) : null,
+            CreditsStartTicks = credits is > 0 ? credits : null,
+        };
     }
 
     public async Task<PlaybackTimeline> ThumbnailsAsync(AccountSession account, string itemId, string? sourceId, CancellationToken token)

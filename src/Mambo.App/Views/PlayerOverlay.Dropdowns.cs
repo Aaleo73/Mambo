@@ -1,4 +1,5 @@
 using Mambo.App.Themes;
+using Mambo.App.ViewModels;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -16,6 +17,7 @@ public sealed partial class PlayerOverlay
     private FrameworkElement? openMenuContent;
     private FrameworkElement? retiringMenuContent;
     private bool restoreMenuButtonFocus;
+    private Control? shortcutsReturnFocus;
     private UIElement? menuEventRoot;
     private PointerEventHandler? menuOutsidePress;
     private MenuTransition? menuTransition;
@@ -37,7 +39,7 @@ public sealed partial class PlayerOverlay
     }
 
     private bool IsMenuButton(DependencyObject source) => IsWithin(source, VideoQualityButton) || IsWithin(source, RateButton) ||
-        IsWithin(source, BulletChatButton) || IsWithin(source, SubtitlesButton) || IsWithin(source, AudioButton);
+        IsWithin(source, BulletChatButton) || IsWithin(source, SubtitlesButton) || IsWithin(source, AudioButton) || IsWithin(source, ShortcutsButton);
 
     private void ShowMenu(Button button)
     {
@@ -57,6 +59,12 @@ public sealed partial class PlayerOverlay
             content = SubtitlesPanel;
         }
         else if (ReferenceEquals(button, AudioButton)) { RefreshAudioMenu(); content = AudioPanel; }
+        else if (ReferenceEquals(button, ShortcutsButton))
+        {
+            ShortcutRows.ItemsSource ??= PlayerShortcuts.All;
+            shortcutsReturnFocus = FocusManager.GetFocusedElement(XamlRoot) as Control;
+            content = ShortcutsPanel;
+        }
         else
         {
             BulletChatPanel.ViewModel?.Refresh();
@@ -83,6 +91,12 @@ public sealed partial class PlayerOverlay
         {
             if (!ReferenceEquals(openMenuContent, content)) return;
             MenuHost.UpdateLayout();
+            if (ReferenceEquals(content, ShortcutsPanel))
+            {
+                ShortcutsPanel.ChangeView(null, 0, null, disableAnimation: true);
+                ShortcutsPanel.Focus(FocusState.Programmatic);
+                return;
+            }
             if (content is PlayerChoicePanel choices) choices.ResetScroll();
             var focusRoot = content.FindName("GroupList") as DependencyObject ?? content;
             if (restoreMenuButtonFocus && button.FocusState != FocusState.Unfocused && FocusManager.FindFirstFocusableElement(focusRoot) is Control first)
@@ -98,6 +112,8 @@ public sealed partial class PlayerOverlay
             return;
         }
         var button = openMenuButton;
+        var previousFocus = shortcutsReturnFocus;
+        shortcutsReturnFocus = null;
         var hadFocus = XamlRoot is { } root && IsWithin(FocusManager.GetFocusedElement(root) as DependencyObject, content);
         openMenuButton = null;
         openMenuContent = null;
@@ -112,7 +128,8 @@ public sealed partial class PlayerOverlay
         if (hadFocus && IsLoaded && !closing && !presentationFrozen && !disposed && !transitionActive)
         {
             if (restoreFocus && restoreMenuButtonFocus && button is { IsEnabled: true }) button.Focus(FocusState.Keyboard);
-            else Focus(FocusState.Programmatic);
+            else if (!restoreFocus || previousFocus is null || previousFocus.XamlRoot != XamlRoot || !previousFocus.Focus(FocusState.Programmatic))
+                Focus(FocusState.Programmatic);
         }
 
         retiringMenuContent = content;

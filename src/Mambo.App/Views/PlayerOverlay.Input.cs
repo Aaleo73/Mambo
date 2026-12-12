@@ -1,5 +1,6 @@
 using System.Globalization;
 using Mambo.App.Themes;
+using Mambo.App.ViewModels;
 using Mambo.Core.Contracts;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Dispatching;
@@ -159,52 +160,60 @@ public sealed partial class PlayerOverlay
         }
         var alt = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu) & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
         var control = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control) & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
-        if (HandleKey(e.Key, alt, control)) e.Handled = true;
+        if (HandleKey(e.Key, alt, control, e.KeyStatus.WasKeyDown)) e.Handled = true;
     }
 
-    internal bool HandleKey(VirtualKey key, bool alt, bool control)
+    internal bool HandleKey(VirtualKey key, bool alt, bool control, bool wasKeyDown)
     {
         if (disposed || presentationFrozen || closing || transitionActive) return false;
         TrackCommand(Task.CompletedTask);
-        if (key == VirtualKey.F11) { HideMenus(restoreFocus: false, animate: false); window.ToggleFullscreen(); return true; }
-        if (key == VirtualKey.Escape)
+        if (alt && key == VirtualKey.Right) return true; // 播放中屏蔽外壳的前进导航。
+        if (PlayerShortcuts.Find(key, alt, control) is not { } shortcut) return false;
+        var action = shortcut.Action;
+        var closingShortcuts = action == PlayerAction.Shortcuts && ReferenceEquals(openMenuContent, ShortcutsPanel);
+        // 编辑控件保留输入。只有窗口操作和速查表自身的关闭键可优先处理。
+        if (action is not (PlayerAction.Fullscreen or PlayerAction.Dismiss or PlayerAction.Close) &&
+            !closingShortcuts && (IsEditingControlFocused() || !ViewModel.CanControl)) return false;
+        if (wasKeyDown && !shortcut.CanRepeat) return true;
+        if (action == PlayerAction.Fullscreen) { HideMenus(restoreFocus: false, animate: false); window.ToggleFullscreen(); return true; }
+        if (action == PlayerAction.Dismiss)
         {
             if (HasOpenMenu)
             {
                 if (!ReferenceEquals(openMenuContent, SubtitlesPanel) || !SubtitlesPanel.CloseFontDropdown()) HideMenus();
             }
             else if (VolumePopup.Visibility == Visibility.Visible) CloseVolume();
+            else if (window.IsPictureInPicture) window.ExitPictureInPicture();
             else if (window.IsFullscreen) window.ExitFullscreen();
             else TrackCommand(CloseAsync());
             return true;
         }
-        if (alt && key == VirtualKey.Left) { TrackCommand(CloseAsync()); return true; }
-        if (alt && key == VirtualKey.Right) return true;
-        // 文本、下拉选择与编辑滑块使用自己的按键；播放进度条仍使用播放快捷键。
-        if (IsEditingControlFocused()) return false;
-        if (alt || control) return false;
-        if (!ViewModel.CanControl) return false;
-        switch (key)
+        switch (action)
         {
-            case VirtualKey.Space: Activity(); Run(() => session.TogglePauseAsync(lifetime.Token)); break;
-            case VirtualKey.M:
+            case PlayerAction.Close: TrackCommand(CloseAsync()); break;
+            case PlayerAction.Shortcuts when ShortcutsButton.Visibility == Visibility.Visible:
+                if (closingShortcuts) HideMenus();
+                else ShowMenu(ShortcutsButton);
+                break;
+            case PlayerAction.Pause: Activity(); Run(() => session.TogglePauseAsync(lifetime.Token)); break;
+            case PlayerAction.Mute:
                 var muted = !ViewModel.Snapshot.IsMuted;
                 ShowKeyHint(muted ? "已静音" : "已取消静音");
                 Run(() => session.SetMutedAsync(muted, lifetime.Token));
                 break;
-            case VirtualKey.Left: ShowKeyHint("−5 秒"); SeekRelative(-5); break;
-            case VirtualKey.Right: ShowKeyHint("+5 秒"); SeekRelative(5); break;
-            case VirtualKey.Up: ChangeVolume(5); break;
-            case VirtualKey.Down: ChangeVolume(-5); break;
-            case VirtualKey.C: CycleTrack(TrackKind.Subtitle); break;
-            case VirtualKey.V: CycleTrack(TrackKind.Audio); break;
-            case VirtualKey.D: ToggleBulletChat(); break;
+            case PlayerAction.SeekBackward: ShowKeyHint("−5 秒"); SeekRelative(-5); break;
+            case PlayerAction.SeekForward: ShowKeyHint("+5 秒"); SeekRelative(5); break;
+            case PlayerAction.VolumeUp: ChangeVolume(5); break;
+            case PlayerAction.VolumeDown: ChangeVolume(-5); break;
+            case PlayerAction.CycleSubtitle: CycleTrack(TrackKind.Subtitle); break;
+            case PlayerAction.CycleAudio: CycleTrack(TrackKind.Audio); break;
+            case PlayerAction.BulletChat when !window.IsPictureInPicture: ToggleBulletChat(); break;
             // 选集开关在标题栏，播放器的 Tab 循环到不了；键盘靠这个键。全屏时选集栏本来就不显示，不改偏好。
-            case VirtualKey.E when ViewModel.ShowEpisodePanelSlot && !window.IsFullscreen: ToggleEpisodePanel(animate: true); break;
-            case (VirtualKey)188: Run(() => session.StepFrameAsync(FrameStepDirection.Backward, lifetime.Token)); break;
-            case (VirtualKey)190: Run(() => session.StepFrameAsync(FrameStepDirection.Forward, lifetime.Token)); break;
-            case (VirtualKey)219: ChangeRate(-1); break;
-            case (VirtualKey)221: ChangeRate(1); break;
+            case PlayerAction.Episodes when ViewModel.ShowEpisodePanelSlot && !window.IsImmersive: ToggleEpisodePanel(animate: true); break;
+            case PlayerAction.FrameBackward: Run(() => session.StepFrameAsync(FrameStepDirection.Backward, lifetime.Token)); break;
+            case PlayerAction.FrameForward: Run(() => session.StepFrameAsync(FrameStepDirection.Forward, lifetime.Token)); break;
+            case PlayerAction.Slower: ChangeRate(-1); break;
+            case PlayerAction.Faster: ChangeRate(1); break;
             default: return false;
         }
         return true;
@@ -226,6 +235,7 @@ public sealed partial class PlayerOverlay
     // 覆盖层不在按钮组的视觉顺序内，显式连接静音、滑块和全屏的双向 Tab 顺序。
     internal bool HandleVolumeTab(bool reverse)
     {
+        if (window.IsPictureInPicture) return false;
         if (disposed || presentationFrozen || closing || transitionActive || !ViewModel.CanControl || XamlRoot is null) return false;
         var focused = FocusManager.GetFocusedElement(XamlRoot) as DependencyObject;
         if (IsWithin(focused, VolumeSlider))

@@ -32,7 +32,7 @@ using WinRT;
 namespace Mambo.App.Debug;
 
 /// <summary>隔离账户的本地真实播放：使用正常 Shell/Overlay，绝不调用 Demo/Preview。</summary>
-internal static class NativeOverlaySmoke
+internal static partial class NativeOverlaySmoke
 {
     internal const string Argument = "--native-overlay-smoke";
 
@@ -205,6 +205,25 @@ internal static class NativeOverlaySmoke
                 ViewportMatched(player) && player.VideoSurface.BufferSize == (report.BufferWidth, report.BufferHeight), token);
             report.RestoredViewportMatched = true;
 
+            report.Stage = "画中画和还原时保持真实播放与渲染";
+            var presentation = services.GetRequiredService<WindowContext>();
+            var generation = session.Snapshot.EntryGeneration;
+            var video = player.VideoSurface;
+            bool SamePlayback() => ReferenceEquals(fixture.Playback.Current, session) && ReferenceEquals(real.Engine, engine) &&
+                session.Snapshot.EntryGeneration == generation && ReferenceEquals(player.VideoSurface, video) &&
+                player.HasAttachedSurface && session.Snapshot.Phase == PlayerPhase.Playing;
+            InvokeButton(player, "进入画中画");
+            await WaitAsync(() => presentation.IsPictureInPicture && SamePlayback() && video.BufferSize.Width < report.BufferWidth &&
+                video.EffectiveCornerRadius == 0 && ViewportMatched(player), token);
+            InvokeButton(player, "退出画中画");
+            await WaitAsync(() => !presentation.IsImmersive && SamePlayback() && ViewportMatched(player) &&
+                video.BufferSize == (report.BufferWidth, report.BufferHeight), token);
+            report.PictureInPictureViewportMatched = true;
+
+            report.Stage = "内存双字幕选轨、独立校时与位置";
+            await VerifySecondarySubtitlesAsync(player, session, engine, token);
+            report.SecondarySubtitlesVerified = true;
+
             report.Stage = "真实关闭按钮和交换链解绑";
             var surface = player.VideoSurface;
             void OnEnded(object? sender, PlaybackSessionEventArgs args)
@@ -265,7 +284,8 @@ internal static class NativeOverlaySmoke
             report.Passed = report.ErrorKind.Length == 0 && report.CleanupErrorKind.Length == 0
                 && report.IsolatedServicesVerified && report.FormalOverlayLoaded && report.RealEmbeddedEngine
                 && report.ProductionEngineParameters && report.TitleBound && report.Playing && report.Bound && report.SizeMatched && report.ViewportMatched && report.FullscreenViewportMatched
-                && report.RestoredViewportMatched && report.NativeReleaseBeforeShellAwait &&
+                && report.RestoredViewportMatched && report.PictureInPictureViewportMatched && report.SecondarySubtitlesVerified &&
+                    report.NativeReleaseBeforeShellAwait &&
                     (!report.AnimationsEnabled || report.FrozenFaceRenderingObserved)
                 && report.EpisodeCollapseViewportMatched && report.EpisodeExpandViewportMatched && report.ResizeViewportMatched
                 && report.EpisodeCornerRadiusConsistent && report.NearFillEpisodeCornerRadiusConsistent
@@ -839,6 +859,8 @@ internal sealed class NativeOverlayReport
     public bool FullscreenSquareCorners { get; set; }
     public bool FullscreenViewportMatched { get; set; }
     public bool RestoredViewportMatched { get; set; }
+    public bool PictureInPictureViewportMatched { get; set; }
+    public bool SecondarySubtitlesVerified { get; set; }
     public bool EpisodeCollapseViewportMatched { get; set; }
     public bool EpisodeExpandViewportMatched { get; set; }
     public int EpisodeMotionFrames { get; set; }

@@ -35,8 +35,24 @@
                 <ItemsRepeater.Layout><StackLayout Spacing="6"/></ItemsRepeater.Layout>
             </ItemsRepeater>
             <StackPanel x:Name="SubtitleEditor" Spacing="8" Margin="16,4,16,16" x:Load="False">
+                <StackPanel Spacing="8" Visibility="{x:Bind Editor.HasSecondarySubtitle, Mode=OneWay}">
+                    <TextBlock Text="副字幕位置与时间" Style="{StaticResource PlayerPanelHeader}" AutomationProperties.HeadingLevel="Level2"/>
+                    <Grid ColumnSpacing="6" RowSpacing="6">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="{x:Bind Editor.SecondaryPosition, Mode=OneWay}" Style="{StaticResource PlayerPanelLabel}" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+                        <Button Grid.Column="1" Content="上移" AutomationProperties.Name="副字幕上移" Style="{StaticResource PlayerPanelButton}" Click="OnSecondaryUp"/>
+                        <Button Grid.Column="2" Content="下移" AutomationProperties.Name="副字幕下移" Style="{StaticResource PlayerPanelButton}" Click="OnSecondaryDown"/>
+                        <Button Grid.Column="3" Content="还原" AutomationProperties.Name="副字幕移至顶部" Style="{StaticResource PlayerPanelButton}" Click="OnSecondaryTop"/>
+                        <TextBlock Grid.Row="1" Text="{x:Bind Editor.SecondaryDelay, Mode=OneWay}" Style="{StaticResource PlayerPanelLabel}" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+                        <Button Grid.Row="1" Grid.Column="1" Content="提前" AutomationProperties.Name="副字幕提前 0.1 秒" Style="{StaticResource PlayerPanelButton}" Click="OnSecondaryEarlier"/>
+                        <Button Grid.Row="1" Grid.Column="2" Content="延后" AutomationProperties.Name="副字幕延后 0.1 秒" Style="{StaticResource PlayerPanelButton}" Click="OnSecondaryLater"/>
+                        <Button Grid.Row="1" Grid.Column="3" Content="归零" AutomationProperties.Name="副字幕时间归零" Style="{StaticResource PlayerPanelButton}" Click="OnSecondaryReset"/>
+                    </Grid>
+                    <TextBlock Text="{x:Bind Editor.SecondaryError, Mode=OneWay}" Style="{StaticResource PlayerPanelNote}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                </StackPanel>
                 <Border Style="{StaticResource PlayerPanelDivider}" Margin="0,0,0,4"/>
-                <TextBlock Text="字幕时间" Style="{StaticResource PlayerPanelHeader}" AutomationProperties.HeadingLevel="Level2"/>
+                <TextBlock Text="主字幕时间" Style="{StaticResource PlayerPanelHeader}" AutomationProperties.HeadingLevel="Level2"/>
                 <TextBlock Text="正数延后，负数提前 · 单位：秒" Style="{StaticResource PlayerPanelNote}"/>
                 <Grid ColumnSpacing="6">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>

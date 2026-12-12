@@ -20,6 +20,9 @@ public sealed partial class RailViewModel : ObservableObject, IDisposable
     private ImmutableArray<MediaItem> lastItems;
     private HashSet<string>? initialIds;
     private int initialCursor;
+#if MAMBO_DIAGNOSTICS
+    internal static Action<IQuery<ImmutableArray<MediaItem>>>? ContinueActivatedForStartup { get; set; }
+#endif
 
     public RailViewModel(string title, Func<IQuery<ImmutableArray<MediaItem>>> observe, CardContext context, bool landscape, string? linkText = null, Action? openLink = null)
     {
@@ -54,6 +57,9 @@ public sealed partial class RailViewModel : ObservableObject, IDisposable
         query = observe();
         query.Updated += OnUpdated;
         Apply();
+#if MAMBO_DIAGNOSTICS
+        if (context == CardContext.ContinueWatching) ContinueActivatedForStartup?.Invoke(query);
+#endif
         if (refreshOnActivate && query.IsInitialized && !query.IsRefreshing) Retry();
         refreshOnActivate = false;
     }

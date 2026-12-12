@@ -23,7 +23,7 @@ internal static partial class UiLabSmoke
         try
         {
             await WaitAsync(() => window.Shell.IsLoaded && window.Shell.ActualWidth > 0, token);
-            await RunImageResolutionAsync(window, report, token);
+            await RunImageResolutionAsync(window, report, token, comparePosterWidths: true);
             report.Passed = true;
             report.Stage = "Completed";
         }
@@ -38,7 +38,7 @@ internal static partial class UiLabSmoke
         }
     }
 
-    private static async Task RunImageResolutionAsync(MainWindow window, MotionReport report, CancellationToken token)
+    private static async Task RunImageResolutionAsync(MainWindow window, MotionReport report, CancellationToken token, bool comparePosterWidths = false)
     {
         report.Stage = "ImageResolution";
         var services = window.Services;
@@ -93,6 +93,11 @@ internal static partial class UiLabSmoke
             var picture = poster.FindName("Picture").As<RemoteImage>();
             await MotionUntilAsync(() => picture.CurrentImage is not null && !picture.IsLoading, token);
             var original = picture.CurrentImage;
+            var displayPixels = Math.Ceiling(picture.ActualWidth * picture.XamlRoot.RasterizationScale);
+            var posterPixels = original.As<BitmapImage>().DecodePixelWidth;
+            MotionCheck(report, "AdaptivePosterRoundsUpAfterScaling", posterPixels % 8 == 0 &&
+                posterPixels >= displayPixels && posterPixels < displayPixels + 8 &&
+                ReferenceEquals(original, images.Loader.TryGetDecoded(adaptiveImage, posterPixels)));
             var pending = 0;
             picture.Pending += (_, _) => pending++;
             images.Source.Hold(adaptiveImage);
@@ -141,6 +146,75 @@ internal static partial class UiLabSmoke
             Motion.SetActive(mount, false);
             well.Children.Remove(mount);
         }
+        if (comparePosterWidths)
+        {
+            report.Stage = "PosterSource";
+            var bytes = await services.GetRequiredService<IImageService>().FetchAsync(image, 480, ImagePriority.Visible, token);
+            await ComparePosterWidthsAsync(new PosterProbeSource(bytes), report, token);
+        }
+    }
+
+    // 固定图源，隔离网络、压缩缓存和造图成本。两组各自创建空缓存，实际走 WinUI 解码。
+    private sealed class PosterProbeSource(ReadOnlyMemory<byte> bytes) : IImageService
+    {
+        public Task<ReadOnlyMemory<byte>> FetchAsync(ImageRef image, int pixelWidth, ImagePriority priority = ImagePriority.Visible,
+            CancellationToken cancellationToken = default) => Task.FromResult(bytes);
+    }
+
+    private static async Task ComparePosterWidthsAsync(IImageService source, MotionReport report, CancellationToken token)
+    {
+        // 六列海报在 125% 缩放下反复换绑。12 个宽度从小到大再折返，每组 144 次，未超过强引用缓存上限。
+        var posters = Enumerable.Range(0, 6).Select(i => new ImageRef($"probe-{i}", ImageKind.Primary)).ToArray();
+        var sizes = Enumerable.Range(159, 12).ToArray();
+        var exact = await MeasureAsync("Exact", false);
+        var rounded = await MeasureAsync("Rounded", true);
+        MotionCheck(report, "AdaptivePosterReducesDecodesAndPixelStorage",
+            rounded.Count < exact.Count && rounded.Bytes < exact.Bytes);
+
+        async Task<(int Count, long Bytes)> MeasureAsync(string mode, bool adaptive)
+        {
+            using var loader = new ImageLoader(source);
+            report.Stage = $"Poster{mode}Decode";
+            var decoded = new HashSet<BitmapImage>(ReferenceEqualityComparer.Instance);
+            var widths = new HashSet<int>();
+            var maxExtra = 0;
+            long allBytes = 0;
+            foreach (var dip in sizes.Concat(sizes.Reverse()))
+            {
+                var width = ImageLoader.GetPixelWidth(dip, 1.25, adaptive);
+                var required = (int)Math.Ceiling(dip * 1.25);
+                if (width < required || width > required + (adaptive ? 7 : 0)) throw new InvalidOperationException();
+                maxExtra = Math.Max(maxExtra, width - required);
+                foreach (var image in posters)
+                {
+                    var bitmap = await loader.LoadPixelsAsync(image, width, ImagePriority.Visible, token);
+                    if (bitmap is null || bitmap.DecodePixelWidth != width) throw new InvalidOperationException();
+                    if (decoded.Count == 0)
+                    {
+                        report.Measurements[$"Poster{mode}FirstPixelWidth"] = bitmap.PixelWidth;
+                        report.Measurements[$"Poster{mode}FirstDecodeWidth"] = bitmap.DecodePixelWidth;
+                    }
+                    decoded.Add(bitmap);
+                    widths.Add(bitmap.DecodePixelWidth);
+                    allBytes += EstimatedBytes(bitmap);
+                }
+            }
+            var requests = posters.Length * sizes.Length * 2;
+            var bytes = decoded.Sum(EstimatedBytes);
+            report.Measurements[$"Poster{mode}Requests"] = requests;
+            report.Measurements[$"Poster{mode}Decodes"] = decoded.Count;
+            report.Measurements[$"Poster{mode}DistinctWidths"] = widths.Count;
+            report.Measurements[$"Poster{mode}MaxExtraPixels"] = maxExtra;
+            report.Measurements[$"Poster{mode}EstimatedBgraBytes"] = bytes;
+            // 只浏览一次、没有跨尺寸复用时，取所有尺寸的平均单张开销。
+            report.Measurements[$"Poster{mode}MeanImageBytes"] = (double)allBytes / requests;
+            MotionCheck(report, $"Poster{mode}CacheReuse", loader.FetchStartedCount == decoded.Count &&
+                decoded.Count == widths.Count * posters.Length && loader.DecodedHitCount + decoded.Count == requests);
+            return (decoded.Count, bytes);
+        }
+
+        // FakeImageService 的海报是 2:3。按解码目标宽度和向上取整的高度估算 BGRA，不含对象、压缩数据和显存。
+        static long EstimatedBytes(BitmapImage bitmap) => 4L * bitmap.DecodePixelWidth * ((bitmap.DecodePixelWidth * 3 + 1) / 2);
     }
 
     private static async Task<double> MeasureImageContrastAsync(Grid parent, BitmapImage source, CancellationToken token)

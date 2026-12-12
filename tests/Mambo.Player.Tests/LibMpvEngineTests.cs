@@ -6,6 +6,8 @@ namespace Mambo.Player.Tests;
 
 public sealed class LibMpvEngineTests
 {
+    private static readonly string[] ClearUpcomingCommand = ["playlist-clear"];
+
     [Fact]
     public async Task NativeCloseTimeoutReleasesForwarderWithOpenMessageChannel()
     {
@@ -159,6 +161,23 @@ public sealed class LibMpvEngineTests
         var trackList = engine.Core.GetProperty("track-list");
         Assert.IsType<MpvValue.Map>(Assert.IsType<MpvValue.Array>(trackList).Values[0]);
         Assert.Null(engine.CurrentSwapChain);
+    }
+
+    [Fact]
+    public async Task ClearUpcomingPreservesPlayingIdAndRemovesOnlyTheAppendedFile()
+    {
+        RequireLibrary();
+        var token = TestContext.Current.CancellationToken;
+        await using var engine = await LibMpvEngine.CreateAsync(headless: true,
+            optionOverrides: new Dictionary<string, string> { ["pause"] = "yes" }, cancellationToken: token);
+        var first = await engine.LoadAsync(TestSource, LoadMode.Replace, [], token);
+        await ReadUntil(engine, e => e is EngineEvent.PlaybackRestart);
+        var second = await engine.LoadAsync(TestSource, LoadMode.Append, [], token);
+        Assert.NotEqual(first, second);
+        Assert.Equal(2, Assert.IsType<MpvValue.WholeNumber>(engine.Core.GetProperty("playlist-count")).Value);
+        await engine.CommandAsync(ClearUpcomingCommand, token);
+        Assert.Equal(first, ((IPlaylistEntryReader)engine).FirstPlaylistEntryId);
+        Assert.Equal(1, Assert.IsType<MpvValue.WholeNumber>(engine.Core.GetProperty("playlist-count")).Value);
     }
 
     [Fact]

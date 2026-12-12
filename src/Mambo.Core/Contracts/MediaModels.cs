@@ -64,9 +64,14 @@ public sealed record PersonInfo(string Id, string Name, PersonKind Kind)
     public ImageRef? Image { get; init; }
 }
 
+/// <summary>仅供本次详情页选源的标识和技术规格，不包含文件名或播放地址。</summary>
+public sealed record PlaybackVersion(string Key, string Label);
+
 /// <summary>卡片与详情使用的不可变元数据；播放地址与媒体源 DTO 仅保留在后端。</summary>
 public sealed record MediaItem(string Id, string Name, MediaKind Kind)
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ImmutableArray<PlaybackVersion> Versions { get; init; } = [];
     public string? LibraryId { get; init; }
     public string? SortName { get; init; }
     public string? SeriesId { get; init; }
