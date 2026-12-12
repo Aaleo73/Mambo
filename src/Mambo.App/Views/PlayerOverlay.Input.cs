@@ -17,6 +17,13 @@ namespace Mambo.App.Views;
 
 public sealed partial class PlayerOverlay
 {
+    private readonly DispatcherQueueTimer surfaceHold;
+    private Pointer? surfacePointer;
+    private Windows.Foundation.Point surfaceOrigin;
+    private long surfaceGeneration;
+    private double? rateBeforeHold;
+    private bool suppressSurfaceTap;
+
     private void OnSingleClick(DispatcherQueueTimer sender, object args)
     {
         if (disposed || presentationFrozen || closing || transitionActive || !IsLoaded) return;
@@ -30,24 +37,78 @@ public sealed partial class PlayerOverlay
         UpdateCursor();
     }
 
-    private void OnSurfacePointerMoved(object sender, PointerRoutedEventArgs e) { pointerInside = true; Activity(); }
+    private void OnSurfacePointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        pointerInside = true;
+        Activity();
+        if (surfacePointer is null || !surfaceHold.IsRunning || surfacePointer.PointerId != e.Pointer.PointerId) return;
+        var position = e.GetCurrentPoint(InputSurface).Position;
+        if (Math.Abs(position.X - surfaceOrigin.X) > 8 || Math.Abs(position.Y - surfaceOrigin.Y) > 8)
+            CancelSurfaceInput();
+    }
+
     private void OnSurfacePointerEntered(object sender, PointerRoutedEventArgs e) => pointerInside = true;
     private void OnSurfacePointerExited(object sender, PointerRoutedEventArgs e) => pointerInside = false;
 
     private void OnSurfacePointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (disposed || presentationFrozen || closing || transitionActive) return;
-        if (!e.GetCurrentPoint(InputSurface).Properties.IsLeftButtonPressed) return;
+        if (disposed || presentationFrozen || closing || transitionActive || surfacePointer is not null) return;
+        var point = e.GetCurrentPoint(InputSurface);
+        if (!point.Properties.IsPrimary || !point.Properties.IsLeftButtonPressed) return;
+        singleClick.Stop();
+        suppressSurfaceTap = HasOpenMenu || !ViewModel.CanControl;
         pointerPressed = true;
         Activity();
         Focus(FocusState.Programmatic);
+        if (suppressSurfaceTap || ViewModel.IsExternal || !InputSurface.CapturePointer(e.Pointer)) return;
+        surfacePointer = e.Pointer;
+        surfaceOrigin = point.Position;
+        surfaceGeneration = ViewModel.Snapshot.EntryGeneration;
+        surfaceHold.Start();
     }
 
-    private void OnSurfacePointerReleased(object sender, PointerRoutedEventArgs e) => pointerPressed = false;
+    private void OnSurfaceHold(DispatcherQueueTimer sender, object args)
+    {
+        if (surfacePointer is null) return;
+        // WinUI 在松手时仍可能派发 Tapped；只吞掉本次按压，不屏蔽随后的新点击。
+        suppressSurfaceTap = true;
+        var snapshot = session.Snapshot;
+        if (!window.IsActive || snapshot.Phase != PlayerPhase.Playing || snapshot.IsPaused ||
+            snapshot.EntryGeneration != surfaceGeneration || snapshot.PlaybackRate >= 2) return;
+
+        // 会话串行接收命令。先记下原速，松手时即使加速尚未回报也能按顺序恢复。
+        rateBeforeHold = snapshot.PlaybackRate;
+        Run(async () =>
+        {
+            await session.SetRateAsync(2, lifetime.Token);
+            if (rateBeforeHold is not null) ShowKeyHint("2× 快进中", untilRelease: true);
+        });
+    }
+
+    private void EndSurfacePress(bool restoreRate = true)
+    {
+        surfaceHold.Stop();
+        surfacePointer = null;
+        pointerPressed = false;
+        if (rateBeforeHold is not { } rate) return;
+        rateBeforeHold = null;
+        if (hintUntil is null) KeyHint.Visibility = Visibility.Collapsed;
+        if (restoreRate && session.Snapshot.Phase is not (PlayerPhase.Closing or PlayerPhase.Closed))
+            Run(() => session.SetRateAsync(rate, lifetime.Token));
+    }
+
+    private void CancelSurfaceInput(bool restoreRate = true)
+    {
+        singleClick.Stop();
+        if (surfacePointer is not { } pointer) return;
+        suppressSurfaceTap = true;
+        EndSurfacePress(restoreRate);
+        InputSurface.ReleasePointerCapture(pointer);
+    }
 
     private void OnSurfaceTapped(object sender, TappedRoutedEventArgs e)
     {
-        e.Handled = HandleSurfaceTap();
+        e.Handled = suppressSurfaceTap || HandleSurfaceTap();
     }
 
     private bool HandleSurfaceTap()
@@ -61,7 +122,7 @@ public sealed partial class PlayerOverlay
 
     private void OnSurfaceDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
-        if (Environment.TickCount64 < ignoreTapUntil) { e.Handled = true; return; }
+        if (suppressSurfaceTap || Environment.TickCount64 < ignoreTapUntil) { e.Handled = true; return; }
         HandleSurfaceDoubleTap();
         e.Handled = true;
     }
@@ -69,7 +130,7 @@ public sealed partial class PlayerOverlay
     private void HandleSurfaceDoubleTap()
     {
         if (disposed || presentationFrozen || closing || transitionActive) return;
-        singleClick.Stop();
+        CancelSurfaceInput();
         ignoreTapUntil = Environment.TickCount64 + 300;
         if (ViewModel.CanControl) window.ToggleFullscreen();
     }
@@ -135,11 +196,11 @@ public sealed partial class PlayerOverlay
             case VirtualKey.Right: ShowKeyHint("+5 秒"); SeekRelative(5); break;
             case VirtualKey.Up: ChangeVolume(5); break;
             case VirtualKey.Down: ChangeVolume(-5); break;
-            case VirtualKey.C: CycleSubtitles(); break;
-            case VirtualKey.V: CycleAudio(); break;
+            case VirtualKey.C: CycleTrack(TrackKind.Subtitle); break;
+            case VirtualKey.V: CycleTrack(TrackKind.Audio); break;
             case VirtualKey.D: ToggleBulletChat(); break;
             // 选集开关在标题栏，播放器的 Tab 循环到不了；键盘靠这个键。全屏时选集栏本来就不显示，不改偏好。
-            case VirtualKey.E when ViewModel.HasEpisodes && !window.IsFullscreen: ToggleEpisodePanel(animate: true); break;
+            case VirtualKey.E when ViewModel.ShowEpisodePanelSlot && !window.IsFullscreen: ToggleEpisodePanel(animate: true); break;
             case (VirtualKey)188: Run(() => session.StepFrameAsync(FrameStepDirection.Backward, lifetime.Token)); break;
             case (VirtualKey)190: Run(() => session.StepFrameAsync(FrameStepDirection.Forward, lifetime.Token)); break;
             case (VirtualKey)219: ChangeRate(-1); break;
@@ -190,7 +251,7 @@ public sealed partial class PlayerOverlay
         Run(() => session.SetVolumeAsync(volume, lifetime.Token));
     }
 
-    private void ShowKeyHint(string text)
+    private void ShowKeyHint(string text, bool untilRelease = false)
     {
         if (disposed || presentationFrozen || closing || transitionActive) return;
         StopHintAnimation();
@@ -198,14 +259,14 @@ public sealed partial class PlayerOverlay
         KeyHint.Opacity = 1;
         ElementCompositionPreview.GetElementVisual(KeyHint).Opacity = 1;
         KeyHint.Visibility = Visibility.Visible;
-        hintUntil = Environment.TickCount64 + 1200;
+        hintUntil = untilRelease ? null : Environment.TickCount64 + 1200;
         hintFading = false;
     }
 
     private void UpdateKeyHint()
     {
-        if (disposed || presentationFrozen || !KeyHintVisible || hintFading) return;
-        var remaining = hintUntil - Environment.TickCount64;
+        if (disposed || presentationFrozen || !KeyHintVisible || hintFading || hintUntil is not { } until) return;
+        var remaining = until - Environment.TickCount64;
         if (remaining > Motion.Exit.TotalMilliseconds) return;
         if (!motionObserver.AnimationsEnabled || !window.IsActive)
         {
@@ -259,38 +320,26 @@ public sealed partial class PlayerOverlay
         var position = ViewModel.ClampPosition(ViewModel.DisplayPositionTicks + (long)(seconds * TimeSpan.TicksPerSecond));
         ViewModel.PreviewSeek(TimeSpan.FromTicks(position).TotalSeconds);
         ViewModel.CommitSeekPreview();
-        Run(() => session.SeekAsync(TimeSpan.FromTicks(position), lifetime.Token), cancelSeekOnError: true);
+        Run(() => session.SeekAsync(TimeSpan.FromTicks(position), ViewModel.Snapshot.EntryGeneration, lifetime.Token), cancelSeekOnError: true);
     }
 
     private void ChangeRate(int direction)
     {
-        var rate = ViewModel.Snapshot.PlaybackRate;
+        var rate = rateBeforeHold ?? ViewModel.Snapshot.PlaybackRate;
+        CancelSurfaceInput(restoreRate: false);
         var selected = direction > 0 ? Rates.FirstOrDefault(r => r > rate + .001, Rates[^1]) : Rates.LastOrDefault(r => r < rate - .001, Rates[0]);
         Run(() => session.SetRateAsync(selected, lifetime.Token));
         ShowKeyHint(selected.ToString("0.##", CultureInfo.InvariantCulture) + "×");
     }
 
-    private void CycleSubtitles()
+    private void CycleTrack(TrackKind kind)
     {
-        var tracks = ViewModel.Snapshot.SubtitleTracks;
-        var index = -1;
-        for (var i = 0; i < tracks.Length; i++) if (tracks[i].Id == ViewModel.Snapshot.SelectedSubtitleTrackId) index = i;
-        var next = index + 1 < tracks.Length ? tracks[index + 1] : null;
-        var generation = ViewModel.Snapshot.EntryGeneration;
-        Run(() => session.SelectSubtitleTrackAsync(next?.Id, generation, lifetime.Token));
-        ShowKeyHint("字幕：" + (next?.Label ?? "关闭"));
-    }
-
-    private void CycleAudio()
-    {
-        var tracks = ViewModel.Snapshot.AudioTracks;
-        if (tracks.IsEmpty) { ShowKeyHint("这个文件没有可选音轨"); return; }
-        var index = -1;
-        for (var i = 0; i < tracks.Length; i++) if (tracks[i].Id == ViewModel.Snapshot.SelectedAudioTrackId) index = i;
-        var next = tracks[(index + 1) % tracks.Length];
-        var generation = ViewModel.Snapshot.EntryGeneration;
-        Run(() => session.SelectAudioTrackAsync(next.Id, generation, lifetime.Token));
-        ShowKeyHint("音轨：" + next.Label);
+        var snapshot = ViewModel.Snapshot;
+        var next = snapshot.NextTrack(kind);
+        var subtitle = kind == TrackKind.Subtitle;
+        if (!subtitle && next is null) { ShowKeyHint("这个文件没有可选音轨"); return; }
+        SelectTrack(next?.Id, subtitle, snapshot.EntryGeneration);
+        ShowKeyHint((subtitle ? "字幕：" : "音轨：") + (next?.Label ?? "关闭"));
     }
 
     private bool CanReceiveSubtitleFiles => !disposed && !presentationFrozen && !closing && !transitionActive &&

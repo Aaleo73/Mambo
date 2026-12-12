@@ -62,6 +62,29 @@ internal static partial class UiLabSmoke
             await RunLibraryFiltersOnlyAsync(window, reportPath, token);
             return;
         }
+        if (Program.Arguments.Contains("--playback-refresh-only", StringComparer.Ordinal))
+        {
+            var directory = Path.GetDirectoryName(Path.GetFullPath(reportPath))!;
+            var refresh = new PlaybackRefreshReport { Stage = "LoadShell" };
+            try
+            {
+                await WaitAsync(() => window.Shell.IsLoaded && window.Shell.ActualWidth > 0 &&
+                    window.Shell.PageHost.CurrentPage is not null, token);
+                await window.Shell.PageHost.PendingTransition.WaitAsync(token);
+                refresh = await PlaybackRefreshSmoke.RunAsync(window,
+                    Path.Combine(directory, "playback-refresh-" + Guid.NewGuid().ToString("N")), token);
+            }
+            catch (Exception error) { refresh.FailureKind = error.GetType().Name; }
+            finally
+            {
+                Directory.CreateDirectory(directory);
+                await File.WriteAllTextAsync(reportPath, JsonSerializer.Serialize(refresh,
+                    UiLabJsonContext.Default.PlaybackRefreshReport), CancellationToken.None);
+                await window.CloseForSmokeAsync();
+                window.Close();
+            }
+            return;
+        }
         if (Program.Arguments.Contains("--library-sort-only", StringComparer.Ordinal))
         {
             await RunLibrarySortOnlyAsync(window, reportPath, token);
@@ -129,6 +152,13 @@ internal static partial class UiLabSmoke
         window.Shell.PageHost.DiagnosticFailure += OnPageFailure;
         try
         {
+            if (Program.Arguments.Contains("--shutdown-only", StringComparer.Ordinal))
+            {
+                using var shutdownDeadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+                shutdownDeadline.CancelAfter(TimeSpan.FromSeconds(20));
+                await ProbeShutdownAsync(window, report, shutdownDeadline.Token);
+                return; // finally 仍通过标题栏完成播放中退出、取消和确认。
+            }
             var skeletonStyle = Application.Current.Resources["SkeletonBlockStyle"];
             report.SkeletonResourceRuntimeType = skeletonStyle.GetType().FullName ?? "";
             report.SkeletonResourceIsStyle = skeletonStyle is Style;
@@ -154,8 +184,6 @@ internal static partial class UiLabSmoke
             await ShotAsync(window, shotRoot, "home", report, token);
             report.Accessibility.Add(await AccessibilityProbe.RunAsync(window));
             report.Home = window.Shell.PageHost.CurrentPage is HomePage;
-            report.WindowLoadedMilliseconds = StartupTimeline.WindowLoadedMilliseconds;
-            report.HomeContentMilliseconds = StartupTimeline.HomeContentMilliseconds;
 
             report.Stage = "资料库和最近播放";
             await SaveReportAsync(report, reportPath);
@@ -359,20 +387,101 @@ internal static partial class UiLabSmoke
         {
             foreground?.Dispose();
             report.InputInterference = input.LastInterference;
-            window.Shell.PageHost.DiagnosticFailure -= OnPageFailure;
+            // 让 PageHost.Dispose 在释放最后一页后退订，覆盖关窗时的页面释放错误。
             try { await CloseFromCaptionAsync(window, report, reportPath); }
             catch (Exception error)
             {
                 window.BeforeFinalCloseForSmoke = null;
                 report.Passed = false;
-                report.ErrorKind = error.GetType().Name;
-                try { await window.CloseForSmokeAsync(); }
-                catch (Exception cleanupError) { report.ErrorKind = cleanupError.GetType().Name; }
+                report.ShutdownErrorKind = error.GetType().Name;
+                if (!window.HasCompletedShutdownForSmoke && !window.IsCloseRequestPendingForSmoke)
+                {
+                    try { await window.CloseForSmokeAsync(); }
+                    catch (Exception cleanupError) { report.ShutdownErrorKind += "." + cleanupError.GetType().Name; }
+                }
                 report.CompletedAtUtc = DateTimeOffset.UtcNow;
                 await SaveReportAsync(report, reportPath);
-                window.Close();
+                if (window.HasCompletedShutdownForSmoke) window.Close();
+                else Application.Current.Exit();
             }
         }
+    }
+
+    private static async Task ProbeShutdownAsync(MainWindow window, UiLabReport report, CancellationToken token)
+    {
+        report.Stage = "通知计时器跨线程释放";
+        var queue = window.DispatcherQueue;
+        var provider = new ServiceCollection().AddSingleton(_ => new ToastService()).BuildServiceProvider();
+        var toasts = provider.GetRequiredService<ToastService>();
+        toasts.Attach(queue);
+        toasts.Show(ToastKind.Info, "检查通知释放", duration: TimeSpan.FromMinutes(1));
+        var toast = toasts.Items.Single();
+        var releasedOnUi = false;
+        toasts.Items.CollectionChanged += (_, _) => releasedOnUi = queue.HasThreadAccess;
+        // 容器等待异步图片服务后，后续清理可能在线程池继续。
+        await Task.Run(async () => await provider.DisposeAsync(), token);
+        report.ToastReleasedOnUi = releasedOnUi && toast.IsDismissed && toast.Timer is null;
+        if (!report.ToastReleasedOnUi) throw new InvalidOperationException("通知未在界面线程释放。");
+
+        report.Stage = "清缓存与调用方取消";
+        var controlled = new ControlledMotionImages(window.Services.GetRequiredService<IImageService>());
+        using (var loader = new ImageLoader(controlled))
+        using (var caller = new CancellationTokenSource())
+        {
+            var image = new ImageRef("pending", ImageKind.Backdrop);
+            controlled.Hold(image);
+            var shared = loader.LoadAsync(image, 320, 1, ImagePriority.Hero, token);
+            var cancelled = loader.LoadAsync(image, 320, 1, ImagePriority.Hero, caller.Token);
+            var stream = loader.FetchStreamAsync(image, 320, ImagePriority.Hero, token);
+            caller.Cancel();
+            try { await cancelled; throw new InvalidOperationException("调用方取消未生效。"); }
+            catch (OperationCanceledException) when (caller.IsCancellationRequested) { }
+            if (shared.IsCompleted || stream.IsCompleted) throw new InvalidOperationException("其他请求被提前取消。");
+            loader.ClearDecodedCache();
+            using var stale = await stream.WaitAsync(token);
+            if (stale is not null || await shared.WaitAsync(token) is not null || loader.HasPendingDecodes)
+                throw new InvalidOperationException("缓存清理后仍返回旧图片。");
+        }
+
+        report.Stage = "关窗后迟到的图片";
+        var delayed = new LateImageResponse();
+        var closingLoader = new ImageLoader(delayed);
+        var late = closingLoader.LoadAsync(new("late", ImageKind.Primary), 160, 1, ImagePriority.Visible, token);
+        await Task.Run(async () => await closingLoader.DisposeAsync(), token);
+        delayed.Bytes.SetResult(new byte[] { 1 });
+        if (await late.WaitAsync(token) is not null) throw new InvalidOperationException("退出后仍解码旧图片。");
+
+        report.Stage = "无账号启动";
+        var session = (FakeSessionService)window.Services.GetRequiredService<ISessionService>();
+        var images = window.Services.GetRequiredService<ImageLoader>();
+        var shell = window.Shell;
+        await WaitAsync(() => shell.ViewModel.State == SessionState.LoggedOut &&
+            shell.PageHost.CurrentPage is HomePage { IsLoaded: true } home &&
+            home.FindName("Onboarding").As<FrameworkElement>().Visibility == Visibility.Visible, token);
+        report.OnboardingShown = window.Services.GetRequiredService<PageFactory>().HomePagesCreated == 1;
+        if (!report.OnboardingShown) throw new InvalidOperationException("登录引导重复构造。");
+        await session.LoginAsync(new(Guid.NewGuid().ToString("N"), "演示登录", ""), token);
+        report.Stage = "首页加载期间注销";
+        await WaitAsync(() => shell.ViewModel.State == SessionState.LoggedIn &&
+            shell.PageHost.CurrentPage is HomePage { HasFirstContent: true } && images.HasPendingDecodes, token);
+        ((HomePage)shell.PageHost.CurrentPage!).Refresh();
+        await session.LogoutAsync(token);
+        await WaitAsync(() => shell.ViewModel.State == SessionState.LoggedOut, token);
+        report.Stage = "重新进入首页";
+        await session.LoginAsync(new(Guid.NewGuid().ToString("N"), "演示切换", ""), token);
+        await WaitAsync(() => shell.ViewModel.State == SessionState.LoggedIn &&
+            shell.PageHost.CurrentPage is HomePage { HasFirstContent: true }, token);
+        report.HomeRestoredAfterLogout = session.Current?.UserName == "演示切换";
+        if (report.PageFailures.Count != 0) throw new InvalidOperationException("切换演示会话时出现页面错误。");
+        report.Passed = report.HomeRestoredAfterLogout;
+    }
+
+    // 网络层已完成的结果可能在取消后才回到界面线程。
+    private sealed class LateImageResponse : IImageService
+    {
+        internal TaskCompletionSource<ReadOnlyMemory<byte>> Bytes { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task<ReadOnlyMemory<byte>> FetchAsync(ImageRef image, int pixelWidth, ImagePriority priority,
+            CancellationToken cancellationToken) => Bytes.Task;
     }
 
     private static async Task CloseFromCaptionAsync(MainWindow window, UiLabReport report, string reportPath)
@@ -387,9 +496,12 @@ internal static partial class UiLabSmoke
         var session = await playback.PreviewAsync(token);
         await WaitAsync(() => session.Snapshot.Phase == PlayerPhase.Playing && window.Shell.ActivePlayer is { IsLoaded: true }, token);
         var caption = window.Shell.FindName("CloseButton").As<Button>();
-        var dialog = window.Shell.FindName("Dialogs").As<DialogHost>();
+        if (Program.Arguments.Contains("--shutdown-only", StringComparer.Ordinal) && window.Shell.CreatedDialog is not null)
+            throw new InvalidOperationException("确认框在首次请求前已创建。");
         Invoke(caption);
-        await WaitAsync(() => dialogs.IsOpen && dialog.Visibility == Visibility.Visible, token);
+        await WaitAsync(() => dialogs.IsOpen && window.Shell.CreatedDialog is
+            { IsLoaded: true, FocusFenceActive: true, Visibility: Visibility.Visible }, token);
+        var dialog = window.Shell.CreatedDialog!;
         var pendingCount = window.CloseRequestCountForSmoke;
         Invoke(caption);
         await Task.Yield();
@@ -398,14 +510,31 @@ internal static partial class UiLabSmoke
         Invoke(dialog.FindName("CancelButton").As<Button>());
         await WaitAsync(() => !dialogs.IsOpen && !window.IsCloseRequestPendingForSmoke, token);
         report.CaptionCloseCancelled = !window.HasCompletedShutdownForSmoke && ReferenceEquals(playback.Current, session) &&
-            session.Snapshot.Phase == PlayerPhase.Playing && window.Shell.IsLoaded;
+            session.Snapshot.Phase == PlayerPhase.Playing && window.Shell.IsLoaded && !dialog.FocusFenceActive;
 
         var shutdownRecorded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Exception? injected = null;
+        if (Program.Arguments.Contains("--shutdown-only", StringComparer.Ordinal) &&
+            Program.Arguments.Contains("--fail-dispose", StringComparer.Ordinal))
+        {
+            // 通知栏已卸载后，容器释放残留通知时模拟回调异常。
+            var toasts = window.Services.GetRequiredService<ToastService>();
+            toasts.Show(ToastKind.Error, "模拟释放失败");
+            var pending = toasts.Items.Last();
+            injected = new InvalidOperationException("模拟通知释放失败。");
+            toasts.Items.CollectionChanged += (_, args) =>
+            {
+                if (args.OldItems?.Contains(pending) == true) throw injected;
+            };
+        }
         window.BeforeFinalCloseForSmoke = async () =>
         {
             report.CaptionCloseConfirmed = session.Snapshot.Phase == PlayerPhase.Closed && playback.Current is null;
             report.CaptionCloseCleanupCompleted = window.HasCompletedShutdownForSmoke && window.Shell.ActivePlayer is null;
-            report.Passed = report.Passed && report.CaptionCloseCancelled && report.CaptionCloseReentryIgnored &&
+            report.ShutdownErrorKind = window.ShutdownFailureForSmoke?.GetType().Name ?? "";
+            report.InjectedFailureObserved = injected is not null && ReferenceEquals(window.ShutdownFailureForSmoke, injected);
+            report.Passed = report.Passed && report.ShutdownErrorKind.Length == 0 && report.PageFailures.Count == 0 &&
+                report.CaptionCloseCancelled && report.CaptionCloseReentryIgnored &&
                 report.CaptionCloseConfirmed && report.CaptionCloseCleanupCompleted;
             report.Stage = report.Passed ? "完成" : "界面检查未通过";
             report.CompletedAtUtc = DateTimeOffset.UtcNow;
@@ -542,6 +671,9 @@ internal sealed class UiLabReport
     public string Stage { get; set; } = "等待外壳";
     public string FailureStage { get; set; } = "";
     public string ErrorKind { get; set; } = "";
+    public string ShutdownErrorKind { get; set; } = "";
+    public bool OnboardingShown { get; set; }
+    public bool InjectedFailureObserved { get; set; }
     public string HResult { get; set; } = "";
     public string ReportWriteErrorKind { get; set; } = "";
     public string ReportWriteHResult { get; set; } = "";
@@ -561,6 +693,8 @@ internal sealed class UiLabReport
     public bool Controls { get; set; }
     public bool Fullscreen { get; set; }
     public bool Closed { get; set; }
+    public bool ToastReleasedOnUi { get; set; }
+    public bool HomeRestoredAfterLogout { get; set; }
     public bool CaptionCloseCancelled { get; set; }
     public bool CaptionCloseReentryIgnored { get; set; }
     public bool CaptionCloseConfirmed { get; set; }
@@ -580,8 +714,6 @@ internal sealed class UiLabReport
     public int RetainedSurfaces { get; set; }
     public int[] RetainedPlayerIndices { get; set; } = [];
     public List<UiCollectionSample> CollectionSamples { get; set; } = [];
-    public long WindowLoadedMilliseconds { get; set; }
-    public long HomeContentMilliseconds { get; set; }
     public UiPerformanceReport? Performance { get; set; }
     public UiScrollMeasurement? HomeScroll { get; set; }
     public double WheelSingleDistance { get; set; }

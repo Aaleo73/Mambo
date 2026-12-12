@@ -77,6 +77,34 @@ public sealed class VideoFrameFitTests
         }
     }
 
+    [Theory]
+    [InlineData(1898, 2192, 1183, 16.0 / 9)] // 开合途中黑边换向
+    [InlineData(1404, 1600, 912, 16.0 / 9)]  // 收起时仅剩薄黑边
+    [InlineData(1404, 1600, 900, 16.0 / 9)]  // 收起时恰好铺满
+    [InlineData(1476, 1854, 1200, 2.39)]     // 宽银幕，全程上下留黑
+    [InlineData(1476, 1854, 1200, 9.0 / 16)] // 竖屏，全程左右留黑
+    public void OneBufferFitsEveryEpisodeSlideFrameWithoutWarpOrCrop(int narrow, int wide, int height, double aspect)
+    {
+        var radius = VideoFrameFit.ComputeSharedRadius(narrow, wide, height, 18, aspect);
+        var buffer = VideoFrameFit.ComputeSharedBuffer(narrow, wide, height, radius, aspect);
+        var imageWidth = Math.Min(buffer.Width, buffer.Height * aspect);
+        var imageHeight = Math.Min(buffer.Height, buffer.Width / aspect);
+        double previousWidth = 0;
+        for (var width = narrow; width <= wide; width++)
+        {
+            var frame = VideoFrameFit.Compute(width, height, radius, aspect);
+            var fit = VideoFrameFit.FitBuffer(frame, buffer);
+            Assert.Equal(width, 2 * fit.X + buffer.Width * fit.Scale, precision: 6);
+            Assert.Equal(height, 2 * fit.Y + buffer.Height * fit.Scale, precision: 6);
+            Assert.True(fit.X >= frame.X - 1e-6 && fit.Y >= frame.Y - 1e-6);
+            var displayed = imageWidth * fit.Scale;
+            Assert.InRange(Math.Abs(displayed - Math.Min(width, height * aspect)), 0, 1);
+            Assert.InRange(Math.Abs(imageHeight * fit.Scale - Math.Min(height, width / aspect)), 0, 1);
+            if (width != narrow) Assert.InRange(displayed - previousWidth, -1e-6, 1.000001);
+            previousWidth = displayed;
+        }
+    }
+
     [Fact]
     public void BothLayoutsKeepMaximumRadiusWhenBarsAreSufficient()
     {

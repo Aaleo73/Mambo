@@ -17,8 +17,8 @@ public sealed partial class VideoSurface : SwapChainPanel, IDisposable
     private nint swapChain;
     private FrameworkElement? host;
     private XamlRoot? root;
-    private Size committed;
-    private Size target;
+    private (int Width, int Height) outputSize;
+    private (int Width, int Height) committed;
     private (int Width, int Height) wanted;
     private bool liveResize;
     private readonly CompositeTransform stretch = new();
@@ -34,14 +34,15 @@ public sealed partial class VideoSurface : SwapChainPanel, IDisposable
     private CompositionColorBrush? demoBrush;
     private readonly InputSystemCursor arrow = InputSystemCursor.Create(InputSystemCursorShape.Arrow);
     private double maxCornerRadius;
-    private (double First, double Second) cornerRadiusReferenceWidths;
+    private (double First, double Second) episodeViewportWidths;
     private double videoAspect = 16.0 / 9;
     private VideoFrameFit.Frame frame;
     private bool disposed;
     internal event Action<int, int>? PixelSizeRequested;
     internal event Action<string>? DiagnosticError;
     internal double DpiScale => XamlRoot?.RasterizationScale ?? 1;
-    internal (int Width, int Height) PixelSize => (Math.Max(1, frame.Width), Math.Max(1, frame.Height));
+    internal (int Width, int Height) PixelSize => (Math.Max(1, outputSize.Width), Math.Max(1, outputSize.Height));
+    internal uint LastPresentCount => SwapChainPanelInterop.LastPresentCount(swapChain);
     internal VideoFrameFit.Frame VideoFrame => frame;
     internal (int Width, int Height) BufferSize => SwapChainPanelInterop.BufferSize(swapChain);
     internal bool IsDemoAttached => demoSession is not null;
@@ -77,16 +78,16 @@ public sealed partial class VideoSurface : SwapChainPanel, IDisposable
         UpdateFrame();
     }
 
-    /// <summary>同一高度下切换的两种视口宽度（DIP），共用可容纳的较小圆角；均为 0 时取消约束。</summary>
-    public void SetCornerRadiusReferenceWidths(double firstWidth, double secondWidth)
+    /// <summary>选集展开和收起时的视口宽度（DIP），共用圆角与视频缓冲区；均为 0 时按单一视口布局。</summary>
+    public void SetEpisodeViewportWidths(double firstWidth, double secondWidth)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         if (!DispatcherQueue.HasThreadAccess) throw new InvalidOperationException("视频布局必须在界面线程执行。");
         if (!double.IsFinite(firstWidth) || firstWidth < 0) throw new ArgumentOutOfRangeException(nameof(firstWidth));
         if (!double.IsFinite(secondWidth) || secondWidth < 0) throw new ArgumentOutOfRangeException(nameof(secondWidth));
         var widths = (firstWidth, secondWidth);
-        if (cornerRadiusReferenceWidths == widths) return;
-        cornerRadiusReferenceWidths = widths;
+        if (episodeViewportWidths == widths) return;
+        episodeViewportWidths = widths;
         UpdateFrame();
     }
 
@@ -102,8 +103,8 @@ public sealed partial class VideoSurface : SwapChainPanel, IDisposable
     private void CommitBuffer(DispatcherQueueTimer sender, object args)
     {
         if (swapChain == 0 || BufferSize != wanted) return;
-        committed = new Size(wanted.Width / DpiScale, wanted.Height / DpiScale);
-        LayoutPanel();
+        committed = wanted;
+        LayoutPanel(DpiScale);
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs args)
@@ -161,8 +162,8 @@ public sealed partial class VideoSurface : SwapChainPanel, IDisposable
         swapChain = swapChainAddress;
         lastDpiScale = DpiScale;
         SwapChainPanelInterop.SetScale(swapChain, DpiScale);
-        var actual = BufferSize;
-        committed = new Size(actual.Width / DpiScale, actual.Height / DpiScale);
+        committed = BufferSize;
+        wanted = default;
         UpdateFrame();
     }
 
@@ -198,7 +199,6 @@ public sealed partial class VideoSurface : SwapChainPanel, IDisposable
         swapChain = 0;
         UpdateFrame();
     }
-    internal void ReportDiagnosticError(string message) => DiagnosticError?.Invoke(message);
     /// <summary>前端绑定入口；交换链、HDR 和关闭解绑由后端桥接管理。</summary>
     public void Attach(IPlaybackSession session)
     {
@@ -251,7 +251,7 @@ public sealed partial class VideoSurface : SwapChainPanel, IDisposable
     public void SetLiveResize(bool active)
     {
         liveResize = active;
-        if (active) { poll.Stop(); commit.Stop(); }
+        if (active) { poll.Stop(); commit.Stop(); wanted = default; }
         else RequestSize();
     }
 
@@ -275,18 +275,23 @@ public sealed partial class VideoSurface : SwapChainPanel, IDisposable
         var width = Math.Max(0, (int)Math.Round(host.ActualWidth * scale));
         var height = Math.Max(0, (int)Math.Round(host.ActualHeight * scale));
         var radius = (int)Math.Min(Math.Floor(maxCornerRadius * scale), Math.Min(width, height) / 2);
-        // 原生探针直接绑定交换链；正式播放在交换链出现前就按会话与上次比例布局。
-        if (playbackSession is not null || swapChain != 0)
+        // 实际视口只决定显示位置。选集动画期间窗口大小不变，不能用逐帧变化的宽度重设 mpv 输出。
+        var native = playbackSession is not null || swapChain != 0;
+        if (native && episodeViewportWidths is { First: > 0, Second: > 0 } references)
         {
-            if (cornerRadiusReferenceWidths is { First: > 0, Second: > 0 } references)
-                radius = VideoFrameFit.ComputeSharedRadius((int)Math.Round(references.First * scale),
-                    (int)Math.Round(references.Second * scale), height, radius, videoAspect);
+            var first = (int)Math.Round(references.First * scale);
+            var second = (int)Math.Round(references.Second * scale);
+            radius = VideoFrameFit.ComputeSharedRadius(first, second, height, radius, videoAspect);
             frame = VideoFrameFit.Compute(width, height, radius, videoAspect);
+            outputSize = VideoFrameFit.ComputeSharedBuffer(first, second, height, radius, videoAspect);
         }
-        else frame = new(0, 0, width, height, radius);
-        target = new Size(frame.Width / scale, frame.Height / scale);
-        if (swapChain == 0 || committed.Width <= 0 || committed.Height <= 0) committed = target;
-        LayoutPanel();
+        else
+        {
+            frame = native ? VideoFrameFit.Compute(width, height, radius, videoAspect) : new(0, 0, width, height, radius);
+            outputSize = (frame.Width, frame.Height);
+        }
+        if (swapChain == 0 || committed.Width <= 0 || committed.Height <= 0) committed = outputSize;
+        LayoutPanel(scale);
         var effective = frame.Radius / scale;
         if (EffectiveCornerRadius != effective)
         {
@@ -296,21 +301,23 @@ public sealed partial class VideoSurface : SwapChainPanel, IDisposable
         if (!liveResize) RequestSize();
     }
 
-    private void LayoutPanel()
+    private void LayoutPanel(double dpi)
     {
         if (committed.Width <= 0 || committed.Height <= 0) return;
-        Width = committed.Width;
-        Height = committed.Height;
-        stretch.ScaleX = target.Width / committed.Width;
-        stretch.ScaleY = target.Height / committed.Height;
-        stretch.TranslateX = frame.X / DpiScale;
-        stretch.TranslateY = frame.Y / DpiScale;
+        var width = committed.Width / dpi;
+        var height = committed.Height / dpi;
+        if (Width != width) Width = width;
+        if (Height != height) Height = height;
+        var fit = VideoFrameFit.FitBuffer(frame, committed);
+        stretch.ScaleX = stretch.ScaleY = fit.Scale;
+        stretch.TranslateX = fit.X / dpi;
+        stretch.TranslateY = fit.Y / dpi;
     }
 
     private void RequestSize()
     {
-        if (target.Width <= 0 || target.Height <= 0) return;
-        wanted = PixelSize;
+        if (outputSize.Width <= 0 || outputSize.Height <= 0 || wanted == outputSize) return;
+        wanted = outputSize;
         PixelSizeRequested?.Invoke(wanted.Width, wanted.Height);
         if (swapChain == 0) return;
         commit.Stop();

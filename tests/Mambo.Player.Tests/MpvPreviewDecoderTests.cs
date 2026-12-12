@@ -26,7 +26,7 @@ public sealed class MpvPreviewDecoderTests
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
         await foreach (var message in main.Events.ReadAllAsync(timeout.Token))
             if (message is EngineEvent.PlaybackRestart) break;
-        var mainTime = Assert.IsType<LibMpv.MpvValue.Number>(main.Core.GetProperty("time-pos"));
+        var mainTime = Assert.IsType<MpvValue.Number>(main.Core.GetProperty("time-pos"));
         await using var decoder = main.CreatePreviewDecoder(new(origin.Address, new Dictionary<string, string>
         { ["X-Preview-Fixture"] = "range-test" }, 0));
         Assert.Equal(0, origin.BytesSent);
@@ -50,7 +50,7 @@ public sealed class MpvPreviewDecoderTests
         Assert.True(origin.BytesSent < origin.Length);
         Assert.Equal(mainId, main.Core.CurrentEntryId);
         Assert.Equal(mainTime, main.Core.GetProperty("time-pos"));
-        Assert.Equal(new LibMpv.MpvValue.Flag(true), main.Core.GetProperty("pause"));
+        Assert.Equal(new MpvValue.Flag(true), main.Core.GetProperty("pause"));
         await decoder.DisposeAsync();
         await Assert.ThrowsAsync<ObjectDisposedException>(() => Frame(0));
 
@@ -129,6 +129,59 @@ public sealed class MpvPreviewDecoderTests
         { ["X-Preview-Fixture"] = "range-test" }, 0));
         Color(await decoder.GetFrameAsync(TimeSpan.FromSeconds(12).Ticks, token), 0);
         Assert.True(origin.BytesSent < origin.Length / 2);
+    }
+
+    [Fact]
+    public async Task LargeIndexCrossesCappedResponsesAndResolvesTheLastSceneWithoutReopening()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows() && File.Exists(Path.Combine(AppContext.BaseDirectory, "mpv", "libmpv-2.dll")),
+            "缺少真实内置播放器组件。");
+        var token = TestContext.Current.CancellationToken;
+        const int padding = 2 * 1024 * 1024 + 99;
+        await using var origin = new RangeOrigin(movie: AssMatroskaFixture.IndexedScenes(cuePadding: padding), maxRange: 256 * 1024);
+        await using var main = await LibMpvEngine.CreateAsync(headless: true, enableAudio: false, cancellationToken: token);
+        await using var decoder = main.CreatePreviewDecoder(new(origin.Address, new Dictionary<string, string>
+            { ["X-Preview-Fixture"] = "range-test" }, 0));
+        var indexed = Assert.IsAssignableFrom<IIndexedPlaybackPreview>(decoder);
+        await indexed.PrepareIndexAsync(token);
+        Assert.True(indexed.HasIndex);
+        var prepared = origin.BytesSent;
+        Assert.InRange(prepared, padding, padding + 66 * 1024);
+        const long second = TimeSpan.TicksPerSecond;
+        Assert.Equal(10 * second, indexed.LookupFrame(12 * second).SampleTicks);
+        var blue = await decoder.GetFrameAsync(12 * second, token);
+        Color(blue, 0);
+        Assert.Equal(10 * second, blue!.SampleTicks);
+        Assert.Equal(10 * second, indexed.LookupFrame(19 * second).Frame!.SampleTicks);
+        Assert.Null(indexed.LookupFrame(10 * second - 1).Frame);
+        Assert.Same(blue, indexed.LookupFrame(10 * second).Frame);
+        Assert.Same(blue, indexed.LookupFrame(19 * second).Frame);
+        Assert.Null(indexed.LookupFrame(20 * second).Frame);
+        var red = await decoder.GetFrameAsync(second, token);
+        Color(red, 2);
+        Assert.Same(red, indexed.LookupFrame(10 * second - 1).Frame);
+        Assert.NotEqual(red!.SampleId, blue!.SampleId);
+        Assert.True(origin.BytesSent - prepared <= 512 * 1024);
+        var gate = origin.HoldNextRange();
+        try
+        {
+            // 回到上一个场景但不是上一次的秒数，网络被阻塞时仍能立即取得正确画面。
+            Color(await decoder.GetFrameAsync(TimeSpan.FromSeconds(14).Ticks, token).WaitAsync(TimeSpan.FromSeconds(2), token), 0);
+            Assert.False(gate.Started.Task.IsCompleted);
+        }
+        finally { gate.Resume.TrySetResult(); }
+    }
+
+    [Fact]
+    public async Task OversizedIndexDoesNotFetchOrAllocateTheDeclaredRemainder()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var origin = new RangeOrigin(movie: AssMatroskaFixture.IndexedScenes(cuePadding: 4 * 1024 * 1024), maxRange: 8192);
+        await using var ranges = new PreviewRanges(new(origin.Address, new Dictionary<string, string> { ["X-Preview-Fixture"] = "range-test" }, 0));
+        ranges.BeginRequest();
+        await ranges.ReadHeaderAsync(token);
+        Assert.Null(await MatroskaPreviewIndex.TryOpenAsync(ranges, token));
+        Assert.True(origin.BytesSent <= 2 * 8192);
     }
 
     [Fact]

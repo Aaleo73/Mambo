@@ -4,6 +4,7 @@ param([Parameter(Mandatory)][string]$AppDirectory, [switch]$SkipLifetimeTrace)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'check-lifetime.ps1')
 $singleRepository = [IO.Path]::GetFullPath((Split-Path $PSScriptRoot -Parent))
 $singleRunRoot = Join-Path $singleRepository ('artifacts/single-instance-validation/' + [Guid]::NewGuid().ToString('N'))
 $singleAppDirectory = Join-Path $singleRunRoot 'app'
@@ -56,10 +57,10 @@ function Assert-SinglePlainPath([string]$Path) {
     $absolute = [IO.Path]::GetFullPath($Path)
     $current = $absolute
     while ($current) {
-        if (Test-Path -LiteralPath $current) {
-            if (((Get-Item -LiteralPath $current -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-                Stop-SingleValidation 'ReparsePath' -Unsupported
-            }
+        # FileInfo 同样可读取目录属性。一次读取同时判断存在性与重解析点，尚未创建的目标返回 -1。
+        $attributes = [IO.FileInfo]::new($current).Attributes
+        if ([int]$attributes -ne -1 -and ($attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            Stop-SingleValidation 'ReparsePath' -Unsupported
         }
         $parentPath = [IO.Path]::GetDirectoryName($current)
         if ($parentPath -eq $current) { break }
@@ -90,7 +91,7 @@ function Copy-SingleApplication([string]$Source, [string]$Destination) {
                 Stop-SingleValidation 'ReparseApplicationEntry' -Unsupported
             }
             $relative = [IO.Path]::GetRelativePath($Source, $entry)
-            $target = Assert-SingleOwnedPath (Join-Path $Destination $relative)
+            $target = Assert-SingleOwnedPath ([IO.Path]::Combine($Destination, $relative))
             if (($attributes -band [IO.FileAttributes]::Directory) -ne 0) {
                 $null = [IO.Directory]::CreateDirectory($target)
                 $pending.Push($entry)
@@ -196,6 +197,9 @@ try {
     $source = Assert-SinglePlainPath $AppDirectory
     if (-not [IO.Directory]::Exists($source) -or -not [IO.File]::Exists((Join-Path $source 'Mambo.exe'))) {
         Stop-SingleValidation 'ApplicationNotFound' -Unsupported
+    }
+    if (-not $SkipLifetimeTrace -and -not [IO.File]::Exists((Join-Path $source 'Windowing/LabWindow.xbf'))) {
+        Stop-SingleValidation 'DiagnosticsRequiredUseSkipLifetimeTrace' -Unsupported
     }
     $sourceBoundary = $source.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
     if ($singleAppDirectory.StartsWith($sourceBoundary, [StringComparison]::OrdinalIgnoreCase)) {
@@ -317,6 +321,11 @@ namespace Mambo {
     if (-not $singleResult.gracefulExitWithinDeadline) { Stop-SingleValidation 'GracefulCloseTimeout' }
     $singleResult.firstExitCode = $first.Process.ExitCode
     if ($first.Process.ExitCode -ne 0) { Stop-SingleValidation 'FirstExitNonzero' }
+    if (-not $SkipLifetimeTrace) {
+        $singleStage = 'CheckLifetime'
+        $trace = Read-MamboLifetime (Assert-SingleOwnedPath (Join-Path $singleRunRoot "process-$($first.Id).json"))
+        if (-not $trace.Passed) { Stop-SingleValidation 'ShutdownTraceIncomplete' }
+    }
     $singleResult.status = 'Passed'
     $singleResult.reason = 'TwoLaunchesOneWindow'
     $singleStage = 'Completed'

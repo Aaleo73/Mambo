@@ -113,7 +113,9 @@ public sealed class ExternalMpvIpcTests
             cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(EngineKind.External, engine.Kind);
         var observed = server.ObservedProperties;
-        Assert.Equal(21, observed.Count);
+        Assert.Equal(23, observed.Count);
+        Assert.Contains("seekable", observed);
+        Assert.Contains("partially-seekable", observed);
         Assert.Contains("time-pos", observed);
         Assert.Contains("demuxer-cache-state", observed);
         await server.SendAsync("{\"event\":\"start-file\",\"playlist_entry_id\":101}");
@@ -371,6 +373,27 @@ public sealed class ExternalMpvIpcTests
     }
 
     [Fact]
+    public async Task LatePostSeekPositionCannotReachNextEntry()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var server = await FakeMpvIpcServer.CreateAsync(ct);
+        await using var client = new MpvIpcClient(server.Client);
+        server.Handler = request => Task.FromResult(request.GetProperty("command")[0].GetString() == "get_property");
+        await server.SendAsync("{\"event\":\"start-file\",\"playlist_entry_id\":101}");
+        await server.SendAsync("{\"event\":\"seek\"}");
+        await server.SendAsync("{\"event\":\"playback-restart\"}");
+        var read = await server.ReadRequestAsync("get_property", ct);
+        Assert.Equal("time-pos", read.GetProperty("command")[1].GetString());
+        await server.SendAsync("{\"event\":\"start-file\",\"playlist_entry_id\":102}");
+        await server.ReplyAsync(read, "180");
+        await server.SendAsync("{\"event\":\"property-change\",\"name\":\"time-pos\",\"data\":0}");
+        await server.SendAsync("{\"event\":\"shutdown\"}");
+        var values = await ReadRemainingAsync(client.Events);
+        var position = Assert.Single(values.OfType<EngineEvent.PropertyChanged>(), change => change.Property == EngineProperty.TimePosition);
+        Assert.Equal(0, Assert.IsType<MpvValue.WholeNumber>(position.Value).Value);
+    }
+
+    [Fact]
     public async Task QueueOverflowResnapshotsPropertiesWithoutInterruptingPlayback()
     {
         await using var server = await FakeMpvIpcServer.CreateAsync(TestContext.Current.CancellationToken);
@@ -386,7 +409,7 @@ public sealed class ExternalMpvIpcTests
         Assert.IsType<EngineEvent.QueueOverflow>(await client.Events.ReadAsync(TestContext.Current.CancellationToken));
         EngineEvent.PropertyChanged? position = null;
         EngineEvent.PropertyChanged? rate = null;
-        for (var index = 0; index < 21; index++)
+        for (var index = 0; index < 23; index++)
         {
             var value = Assert.IsType<EngineEvent.PropertyChanged>(await client.Events.ReadAsync(TestContext.Current.CancellationToken));
             if (value.Property == EngineProperty.TimePosition) position = value;
@@ -437,7 +460,7 @@ public sealed class ExternalMpvIpcTests
         await using var engine = await ExternalMpvEngine.CreateForTestingAsync(server.Client,
             expectedServerProcessId: Environment.ProcessId, cancellationToken: TestContext.Current.CancellationToken);
         await engine.SetAsync("pause", new MpvValue.Flag(true), TestContext.Current.CancellationToken);
-        Assert.Equal(21, server.ObservedProperties.Count);
+        Assert.Equal(23, server.ObservedProperties.Count);
     }
 
     [Fact]

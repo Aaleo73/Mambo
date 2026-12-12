@@ -1,7 +1,6 @@
 using Mambo.Core.Playback;
 using Mambo.Player.LibMpv;
 using Xunit;
-using MpvValue = Mambo.Core.Playback.MpvValue;
 
 namespace Mambo.Player.Tests;
 
@@ -86,17 +85,18 @@ public sealed class LibMpvEngineTests
                 var error = await Record.ExceptionAsync(async () => await engine.SetAsync(pair.Key, pair.Value, token));
                 Assert.True(error is null, $"字幕样式属性 {pair.Key} 未被原生播放器接受：{error?.Message}");
             }
-            Assert.Equal("force", Assert.IsType<Mambo.Player.LibMpv.MpvValue.Text>(engine.Core.GetProperty("sub-ass-override")).Value);
-            Assert.Equal(40, Assert.IsType<Mambo.Player.LibMpv.MpvValue.WholeNumber>(engine.Core.GetProperty("sub-margin-y")).Value);
-            Assert.True(Assert.IsType<Mambo.Player.LibMpv.MpvValue.Flag>(engine.Core.GetProperty("pause")).Value);
+            Assert.Equal("force", Assert.IsType<MpvValue.Text>(engine.Core.GetProperty("sub-ass-override")).Value);
+            Assert.Equal(40, Assert.IsType<MpvValue.WholeNumber>(engine.Core.GetProperty("sub-margin-y")).Value);
+            Assert.True(Assert.IsType<MpvValue.Flag>(engine.Core.GetProperty("pause")).Value);
             await engine.SetAsync("sub-ass-override", new MpvValue.Text("no"), token);
-            Assert.False(Assert.IsType<Mambo.Player.LibMpv.MpvValue.Flag>(engine.Core.GetProperty("sub-ass-override")).Value);
+            Assert.False(Assert.IsType<MpvValue.Flag>(engine.Core.GetProperty("sub-ass-override")).Value);
         }
         finally { Directory.Delete(directory, recursive: true); }
     }
 
     private const string TestSource = "av://lavfi:testsrc=size=128x72:rate=24";
     private static readonly string[] PlaylistNextCommand = ["playlist-next"];
+    private static readonly string[] SeekCommand = ["seek", "5", "absolute"];
     private static readonly string[] QuitCommand = ["quit"];
     private static void RequireLibrary() => Assert.SkipUnless(
         OperatingSystem.IsWindows() && File.Exists(Path.Combine(AppContext.BaseDirectory, "mpv", "libmpv-2.dll")),
@@ -113,7 +113,7 @@ public sealed class LibMpvEngineTests
         // Keep the production audio branch, but never create a window, load media or open an audio device.
         await using var core = new MpvCore(1, 1, headless, enableAudio,
             new Dictionary<string, string> { ["vo"] = "null", ["force-window"] = "no", ["hwdec"] = "no" });
-        var drivers = Assert.IsType<Mambo.Player.LibMpv.MpvValue.Array>(core.GetProperty("options/ao"));
+        var drivers = Assert.IsType<MpvValue.Array>(core.GetProperty("options/ao"));
         if (!headless && enableAudio)
         {
             // The actual native settings list must remain empty so mpv probes the supported drivers.
@@ -122,10 +122,10 @@ public sealed class LibMpvEngineTests
         }
         else
         {
-            var driver = Assert.IsType<Mambo.Player.LibMpv.MpvValue.Map>(Assert.Single(drivers.Values));
-            Assert.Equal("null", Assert.IsType<Mambo.Player.LibMpv.MpvValue.Text>(driver.Values["name"]).Value);
+            var driver = Assert.IsType<MpvValue.Map>(Assert.Single(drivers.Values));
+            Assert.Equal("null", Assert.IsType<MpvValue.Text>(driver.Values["name"]).Value);
         }
-        Assert.Equal("auto", Assert.IsType<Mambo.Player.LibMpv.MpvValue.Text>(core.GetProperty("options/audio-device")).Value);
+        Assert.Equal("auto", Assert.IsType<MpvValue.Text>(core.GetProperty("options/audio-device")).Value);
         Assert.Null(core.GetProperty("current-ao"));
     }
 
@@ -157,8 +157,36 @@ public sealed class LibMpvEngineTests
             value is EngineEvent.PropertyChanged { Property: EngineProperty.Pause, Value: MpvValue.Flag { Value: true } }));
         Assert.IsType<MpvValue.Flag>(paused.Value);
         var trackList = engine.Core.GetProperty("track-list");
-        Assert.IsType<Mambo.Player.LibMpv.MpvValue.Map>(Assert.IsType<Mambo.Player.LibMpv.MpvValue.Array>(trackList).Values[0]);
+        Assert.IsType<MpvValue.Map>(Assert.IsType<MpvValue.Array>(trackList).Values[0]);
         Assert.Null(engine.CurrentSwapChain);
+    }
+
+    [Fact]
+    public async Task PausedSeekPublishesSeekStartAndSettledPositionAfterRestart()
+    {
+        RequireLibrary();
+        var ct = TestContext.Current.CancellationToken;
+        var path = Path.Combine(Path.GetTempPath(), "mambo-seek-" + Guid.NewGuid().ToString("N") + ".y4m");
+        try
+        {
+            using (var writer = new BinaryWriter(File.Create(path)))
+            {
+                writer.Write("YUV4MPEG2 W64 H36 F10:1 Ip A1:1 C420jpeg\n"u8);
+                var frame = new byte[64 * 36 * 3 / 2];
+                for (var i = 0; i < 80; i++) { writer.Write("FRAME\n"u8); writer.Write(frame); }
+            }
+            await using var engine = await LibMpvEngine.CreateAsync(headless: true,
+                optionOverrides: new Dictionary<string, string> { ["pause"] = "yes" }, cancellationToken: ct);
+            await engine.LoadAsync(path, LoadMode.Replace, [], ct);
+            await ReadUntil(engine, e => e is EngineEvent.PlaybackRestart);
+            await engine.CommandAsync(SeekCommand, ct);
+            await ReadUntil(engine, e => e is EngineEvent.PropertyChanged { Property: EngineProperty.Seeking, Value: MpvValue.Flag { Value: true } });
+            await ReadUntil(engine, e => e is EngineEvent.PlaybackRestart);
+            var position = Assert.IsType<EngineEvent.PropertyChanged>(await ReadUntil(engine,
+                e => e is EngineEvent.PropertyChanged { Property: EngineProperty.TimePosition }));
+            Assert.Equal(5, Assert.IsType<MpvValue.Number>(position.Value).Value, 0.11);
+        }
+        finally { File.Delete(path); }
     }
 
     [Fact]
@@ -241,7 +269,7 @@ public sealed class LibMpvEngineTests
         cancelled.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
             await engine.SetAsync("volume", new MpvValue.Number(0), cancelled.Token));
-        Assert.Equal(41, Assert.IsType<Mambo.Player.LibMpv.MpvValue.Number>(engine.Core.GetProperty("volume")).Value);
+        Assert.Equal(41, Assert.IsType<MpvValue.Number>(engine.Core.GetProperty("volume")).Value);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
             await engine.CommandAsync(QuitCommand, cancelled.Token));
         await engine.SetAsync("mute", new MpvValue.Flag(true), TestContext.Current.CancellationToken);

@@ -52,17 +52,17 @@ public sealed class SettingsP7Tests
     }
 
     [Fact]
-    public async Task CacheMeasurementIncludesOnlyCacheAndShaderFiles()
+    public async Task CacheMeasurementExcludesShadersAndUserData()
     {
         using var directory = new SettingsDirectory();
         var paths = directory.Paths;
-        await WriteFileAsync(Path.Combine(paths.Root, "cache", "nested", "image.bin"), 7);
+        await WriteFileAsync(Path.Combine(paths.Images, "ab", "image.img"), 7);
         await WriteFileAsync(Path.Combine(paths.Root, "mpv", "shader-cache", "shader.bin"), 11);
         await WriteFileAsync(Path.Combine(paths.Root, "mpv", "not-a-cache.bin"), 23);
         await WriteFileAsync(Path.Combine(paths.Root, "outbox", "pending.bin"), 29);
         await WriteFileAsync(Path.Combine(paths.Root, "logs", "log.bin"), 31);
         using var settings = new SettingsStore(paths, new Scheduler());
-        Assert.Equal(18, await settings.GetCacheSizeAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(7, await settings.GetCacheSizeAsync(TestContext.Current.CancellationToken));
         Assert.Equal(Path.Combine(paths.Root, "logs"), settings.LogDirectory);
     }
 
@@ -84,10 +84,8 @@ public sealed class SettingsP7Tests
     {
         using var directory = new SettingsDirectory();
         var external = Path.Combine(directory.Paths.Root, "excluded");
-        await WriteFileAsync(Path.Combine(external, "large.bin"), 47);
-        var cache = Path.Combine(directory.Paths.Root, "cache");
-        Directory.CreateDirectory(cache);
-        var link = Path.Combine(cache, "junction");
+        await WriteFileAsync(Path.Combine(external, "large.img"), 47);
+        var link = Path.Combine(directory.Paths.Images, "junction");
         if (OperatingSystem.IsWindows())
         {
             // Junction 不需要管理员或开发者模式；所有目标均在本测试临时目录内。
@@ -102,6 +100,9 @@ public sealed class SettingsP7Tests
         {
             using var settings = new SettingsStore(directory.Paths, new Scheduler());
             Assert.Equal(0, await settings.GetCacheSizeAsync(TestContext.Current.CancellationToken));
+            await using var images = new Mambo.Core.Images.ImageByteCache(directory.Paths);
+            await images.ClearAsync(TestContext.Current.CancellationToken);
+            Assert.True(File.Exists(Path.Combine(external, "large.img")));
         }
         finally { Directory.Delete(link); }
     }
@@ -113,6 +114,8 @@ public sealed class SettingsP7Tests
         await fake.UpdateAsync(value => value with { ThemeMode = SettingsThemeMode.Light }, TestContext.Current.CancellationToken);
         Assert.Equal(SettingsThemeMode.Light, fake.Current.ThemeMode);
         Assert.Equal(312L * 1024 * 1024, await fake.GetCacheSizeAsync(TestContext.Current.CancellationToken));
+        await fake.ClearCacheAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(0, await fake.GetCacheSizeAsync(TestContext.Current.CancellationToken));
         Assert.Empty(fake.LogDirectory);
         await Assert.ThrowsAsync<AppException>(() => fake.UpdateAsync(value => value with { ThemeMode = (SettingsThemeMode)99 }, TestContext.Current.CancellationToken));
     }

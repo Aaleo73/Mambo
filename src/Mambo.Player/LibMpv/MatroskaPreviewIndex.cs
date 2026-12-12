@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Numerics;
 
@@ -12,6 +13,7 @@ internal sealed class MatroskaPreviewIndex
     private long track, scale = 1_000_000, cuesOffset, segment;
     private double durationTicks;
     private byte[] prefix = [];
+    private const int MaxIndexBytes = 4 * 1024 * 1024;
     private const int FirstRange = 512 * 1024;
     private int pictureRange = FirstRange;
     private byte[] buffer = [];
@@ -26,18 +28,36 @@ internal sealed class MatroskaPreviewIndex
         var index = new MatroskaPreviewIndex();
         if (!index.ReadHeader(ranges.Header.Span, ranges.Length)) return null;
         if (index.cuesOffset < ranges.Header.Length &&
-            index.ReadCues(ranges.Header.Span[(int)index.cuesOffset..], ranges.Length))
-        {
-            index.buffer = GC.AllocateUninitializedArray<byte>(FirstRange);
-            return index;
-        }
+            index.ReadCues(ranges.Header.Span[(int)index.cuesOffset..], ranges.Length)) return index;
         index.cues.Clear();
+
+        // 大量字幕轨定位点可使 Cues 远大于一次 Range。先校验 EBML 声明长度，再分段补齐，
+        // 不把半截索引当成缺失，也不让索引原文随播放条目常驻。
         using var response = await ranges.OpenAsync(index.cuesOffset, PreviewRanges.MaxRange, token).ConfigureAwait(false);
         await using var body = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
         int size = PreviewRanges.Size(response);
-        index.buffer = GC.AllocateUninitializedArray<byte>(Math.Max(FirstRange, size));
-        await body.ReadExactlyAsync(index.buffer.AsMemory(0, size), token).ConfigureAwait(false);
-        return index.ReadCues(index.buffer.AsSpan(0, size), ranges.Length) ? index : null;
+        var head = new byte[Math.Min(12, size)]; // 4 字节 ID + 最长 8 字节 VINT
+        await body.ReadExactlyAsync(head, token).ConfigureAwait(false);
+        ReadOnlySpan<byte> tag = head;
+        if (!Tag(ref tag, out var id, out var payload) || id != 0x1c53bb6b) return null;
+        long length = head.Length - tag.Length + payload;
+        if (length <= head.Length || length > MaxIndexBytes || length > ranges.Length - index.cuesOffset) return null;
+        var bytes = ArrayPool<byte>.Shared.Rent((int)length);
+        try
+        {
+            head.CopyTo(bytes, 0);
+            int first = Math.Min(size, (int)length);
+            var read = body.ReadExactlyAsync(bytes.AsMemory(head.Length, first - head.Length), token);
+            if (first == length) await read.ConfigureAwait(false);
+            else
+            {
+                // 首段下载期间即可请求下一段；两者写入不重叠，全部完成后才能归还缓冲。
+                await Task.WhenAll(read.AsTask(), ranges.ReadExactlyAsync(index.cuesOffset + first,
+                    bytes.AsMemory(first, (int)length - first), size, token)).ConfigureAwait(false);
+            }
+            return index.ReadCues(bytes.AsSpan(0, (int)length), ranges.Length) ? index : null;
+        }
+        finally { ArrayPool<byte>.Shared.Return(bytes); }
     }
 
     private bool ReadHeader(ReadOnlySpan<byte> input, long length)
@@ -136,6 +156,9 @@ internal sealed class MatroskaPreviewIndex
         return cues.Exists(static c => c.Relative >= 0);
     }
 
+    // Matroska 的时间单位由纳秒比例指定，换算为 .NET 的 100ns 刻度。
+    internal long SampleTicks(int cue) => (long)((Int128)cues[cue].Time * scale / 100);
+
     internal int At(long ticks)
     {
         if (ticks >= durationTicks - TimeSpan.TicksPerMillisecond * 100) return -1;
@@ -154,6 +177,7 @@ internal sealed class MatroskaPreviewIndex
     internal async Task<ReadOnlyMemory<byte>> ReadFrameAsync(PreviewRanges ranges, int index, CancellationToken token)
     {
         var cue = cues[index];
+        if (buffer.Length == 0) buffer = GC.AllocateUninitializedArray<byte>(FirstRange);
         int start, end, available;
         var response = await ranges.OpenAsync(cue.Cluster, pictureRange, token).ConfigureAwait(false);
         try
@@ -175,17 +199,11 @@ internal sealed class MatroskaPreviewIndex
         finally { response?.Dispose(); }
         // Large keyframes and servers that cap 206 responses: request only the missing part of this block.
         if (end > buffer.Length) Array.Resize(ref buffer, end);
-        while (available < end)
-        {
-            using var next = await ranges.OpenAsync(cue.Cluster + available, Math.Min(PreviewRanges.MaxRange, end - available), token)
-                .ConfigureAwait(false);
-            await using var body = await next.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
-            int count = PreviewRanges.Size(next);
-            await body.ReadExactlyAsync(buffer.AsMemory(available, count), token).ConfigureAwait(false);
-            available += count;
-        }
-        // Smaller clips need less speculative data. Keep some headroom for normal changes in frame size.
-        pictureRange = Math.Clamp(2 * end, 128 * 1024, FirstRange);
+        if (available < end)
+            await ranges.ReadExactlyAsync(cue.Cluster + available, buffer.AsMemory(available, end - available),
+                available < pictureRange ? available : PreviewRanges.MaxRange, token).ConfigureAwait(false);
+        // 单个黑场的关键帧可能特别小。每次最多减半，避免恢复正常画面时为末尾几 KiB 再等一次往返。
+        pictureRange = Math.Clamp(2 * end, Math.Max(pictureRange / 2, 128 * 1024), FirstRange);
         return buffer.AsMemory(start, end - start);
     }
 

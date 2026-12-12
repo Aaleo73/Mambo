@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Mambo.Core.Playback;
 
 namespace Mambo.Player.LibMpv;
 

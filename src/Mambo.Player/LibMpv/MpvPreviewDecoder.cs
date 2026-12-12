@@ -7,7 +7,8 @@ using Mambo.Core.Playback;
 namespace Mambo.Player.LibMpv;
 
 /// <summary>One paused, offscreen player, created on first read. Session owner serializes reads and disposal.</summary>
-internal sealed unsafe class MpvPreviewDecoder(ResolvedPlaybackUrl source, MpvPreviewStream? stream = null) : IPlaybackPreviewDecoder
+internal sealed unsafe class MpvPreviewDecoder(ResolvedPlaybackUrl source, MpvPreviewStream? stream = null,
+    int? sampleId = null, long? sampleTicks = null) : IPlaybackPreviewDecoder
 {
     private const int MaxSide = 320;
     private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(8);
@@ -69,13 +70,20 @@ internal sealed unsafe class MpvPreviewDecoder(ResolvedPlaybackUrl source, MpvPr
         // mpv's software screenshot allocation (not merely the coded width/height or returned blob).
         if (Number("dwidth") is not (>= 1 and <= MaxSide) || Number("dheight") is not (>= 1 and <= MaxSide)) return null;
         token.ThrowIfCancellationRequested();
+        // 单帧内存流已重置到零，沿用原索引时间。普通定位读取暂停后实际到达的位置。
+        var position = sampleTicks;
+        if (position is null)
+        {
+            var seconds = Number("time-pos");
+            if (seconds >= 0 && seconds < TimeSpan.MaxValue.TotalSeconds) position = TimeSpan.FromSeconds(seconds).Ticks;
+        }
         if (!Command([new MpvValue.Text("screenshot-raw"), new MpvValue.Text("video"), new MpvValue.Text("bgra")])) return null;
         while (Next(started, token, out var current))
         {
             if (current.Id == MpvEventId.CommandReply && current.ReplyUserData == commandId)
             {
                 if (current.Error < 0 || current.Data == 0 || stream?.Failed == true) return null;
-                var frame = CopyFrame(*(MpvNode*)current.Data);
+                var frame = CopyFrame(*(MpvNode*)current.Data, position);
                 token.ThrowIfCancellationRequested();
                 return frame;
             }
@@ -144,7 +152,7 @@ internal sealed unsafe class MpvPreviewDecoder(ResolvedPlaybackUrl source, MpvPr
         return false;
     }
 
-    private static PlaybackPreviewFrame? CopyFrame(MpvNode result)
+    private PlaybackPreviewFrame? CopyFrame(MpvNode result, long? position)
     {
         if (result.Format != MpvFormat.NodeMap || result.Pointer == 0) return null;
         var fields = (MpvNodeList*)result.Pointer;
@@ -170,7 +178,7 @@ internal sealed unsafe class MpvPreviewDecoder(ResolvedPlaybackUrl source, MpvPr
         for (var y = 0; y < height; y++)
             new ReadOnlySpan<byte>((byte*)bytes->Data + y * stride, rowSize).CopyTo(pixels.AsSpan(y * rowSize));
         for (var i = 3; i < pixels.Length; i += 4) pixels[i] = 255;
-        return new((int)width, (int)height, pixels);
+        return new((int)width, (int)height, pixels) { SampleId = sampleId, SampleTicks = position };
     }
 
     public ValueTask DisposeAsync()

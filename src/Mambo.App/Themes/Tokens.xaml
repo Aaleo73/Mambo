@@ -140,24 +140,10 @@
             <StaticResource x:Key="TextControlPlaceholderForeground" ResourceKey="TextTertiaryBrush"/>
             <StaticResource x:Key="TextControlPlaceholderForegroundPointerOver" ResourceKey="TextTertiaryBrush"/>
             <StaticResource x:Key="TextControlPlaceholderForegroundFocused" ResourceKey="TextTertiaryBrush"/>
-            <StaticResource x:Key="ToggleSwitchFillOn" ResourceKey="AccentBrush"/>
-            <StaticResource x:Key="ToggleSwitchFillOnPointerOver" ResourceKey="AccentHoverBrush"/>
-            <StaticResource x:Key="ToggleSwitchFillOnPressed" ResourceKey="AccentPressedBrush"/>
-            <StaticResource x:Key="ToggleSwitchStrokeOn" ResourceKey="AccentBrush"/>
-            <StaticResource x:Key="ToggleSwitchStrokeOnPointerOver" ResourceKey="AccentHoverBrush"/>
-            <StaticResource x:Key="ToggleSwitchStrokeOnPressed" ResourceKey="AccentPressedBrush"/>
-            <StaticResource x:Key="ToggleSwitchFillOff" ResourceKey="SwitchOffBrush"/>
-            <StaticResource x:Key="ToggleSwitchFillOffPointerOver" ResourceKey="SwitchOffHoverBrush"/>
-            <StaticResource x:Key="ToggleSwitchFillOffPressed" ResourceKey="SwitchOffPressedBrush"/>
-            <SolidColorBrush x:Key="ToggleSwitchStrokeOff" Color="#0F000000"/>
-            <SolidColorBrush x:Key="ToggleSwitchStrokeOffPointerOver" Color="#17000000"/>
-            <SolidColorBrush x:Key="ToggleSwitchStrokeOffPressed" Color="#1F000000"/>
-            <SolidColorBrush x:Key="ToggleSwitchKnobFillOff" Color="#FFFFFFFF"/>
-            <SolidColorBrush x:Key="ToggleSwitchKnobFillOffPointerOver" Color="#FFFFFFFF"/>
-            <SolidColorBrush x:Key="ToggleSwitchKnobFillOffPressed" Color="#FFFFFFFF"/>
-            <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="#FFFFFFFF"/>
-            <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPointerOver" Color="#FFFFFFFF"/>
-            <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPressed" Color="#FFFFFFFF"/>
+            <SolidColorBrush x:Key="SwitchOffStrokeBrush" Color="#0F000000"/>
+            <SolidColorBrush x:Key="SwitchOffStrokeHoverBrush" Color="#17000000"/>
+            <SolidColorBrush x:Key="SwitchOffStrokePressedBrush" Color="#1F000000"/>
+            <SolidColorBrush x:Key="SwitchOffKnobBrush" Color="#FFFFFFFF"/>
             <StaticResource x:Key="MenuFlyoutPresenterBackground" ResourceKey="PopupBackgroundBrush"/>
             <StaticResource x:Key="MenuFlyoutPresenterBorderBrush" ResourceKey="PopupStrokeBrush"/>
             <StaticResource x:Key="MenuFlyoutItemBackgroundPointerOver" ResourceKey="PopupItemHoverBrush"/>
@@ -369,24 +355,10 @@
             <StaticResource x:Key="TextControlPlaceholderForeground" ResourceKey="TextTertiaryBrush"/>
             <StaticResource x:Key="TextControlPlaceholderForegroundPointerOver" ResourceKey="TextTertiaryBrush"/>
             <StaticResource x:Key="TextControlPlaceholderForegroundFocused" ResourceKey="TextTertiaryBrush"/>
-            <StaticResource x:Key="ToggleSwitchFillOn" ResourceKey="AccentBrush"/>
-            <StaticResource x:Key="ToggleSwitchFillOnPointerOver" ResourceKey="AccentHoverBrush"/>
-            <StaticResource x:Key="ToggleSwitchFillOnPressed" ResourceKey="AccentPressedBrush"/>
-            <StaticResource x:Key="ToggleSwitchStrokeOn" ResourceKey="AccentBrush"/>
-            <StaticResource x:Key="ToggleSwitchStrokeOnPointerOver" ResourceKey="AccentHoverBrush"/>
-            <StaticResource x:Key="ToggleSwitchStrokeOnPressed" ResourceKey="AccentPressedBrush"/>
-            <StaticResource x:Key="ToggleSwitchFillOff" ResourceKey="SwitchOffBrush"/>
-            <StaticResource x:Key="ToggleSwitchFillOffPointerOver" ResourceKey="SwitchOffHoverBrush"/>
-            <StaticResource x:Key="ToggleSwitchFillOffPressed" ResourceKey="SwitchOffPressedBrush"/>
-            <SolidColorBrush x:Key="ToggleSwitchStrokeOff" Color="#14FFFFFF"/>
-            <SolidColorBrush x:Key="ToggleSwitchStrokeOffPointerOver" Color="#1FFFFFFF"/>
-            <SolidColorBrush x:Key="ToggleSwitchStrokeOffPressed" Color="#29FFFFFF"/>
-            <SolidColorBrush x:Key="ToggleSwitchKnobFillOff" Color="#FFFFFFFF"/>
-            <SolidColorBrush x:Key="ToggleSwitchKnobFillOffPointerOver" Color="#FFFFFFFF"/>
-            <SolidColorBrush x:Key="ToggleSwitchKnobFillOffPressed" Color="#FFFFFFFF"/>
-            <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="#FF1D1F24"/>
-            <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPointerOver" Color="#FF1D1F24"/>
-            <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPressed" Color="#FF1D1F24"/>
+            <SolidColorBrush x:Key="SwitchOffStrokeBrush" Color="#14FFFFFF"/>
+            <SolidColorBrush x:Key="SwitchOffStrokeHoverBrush" Color="#1FFFFFFF"/>
+            <SolidColorBrush x:Key="SwitchOffStrokePressedBrush" Color="#29FFFFFF"/>
+            <SolidColorBrush x:Key="SwitchOffKnobBrush" Color="#FFFFFFFF"/>
             <StaticResource x:Key="MenuFlyoutPresenterBackground" ResourceKey="PopupBackgroundBrush"/>
             <StaticResource x:Key="MenuFlyoutPresenterBorderBrush" ResourceKey="PopupStrokeBrush"/>
             <StaticResource x:Key="MenuFlyoutItemBackgroundPointerOver" ResourceKey="PopupItemHoverBrush"/>
@@ -505,8 +477,8 @@
             <SolidColorBrush x:Key="ChipFillBrush" Color="{ThemeResource SystemColorWindowColor}"/>
             <SolidColorBrush x:Key="ChipFillHoverBrush" Color="{ThemeResource SystemColorWindowColor}"/>
             <SolidColorBrush x:Key="SwitchOffBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
-            <SolidColorBrush x:Key="SwitchOffHoverBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
-            <SolidColorBrush x:Key="SwitchOffPressedBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
+            <SolidColorBrush x:Key="SwitchOffHoverBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+            <SolidColorBrush x:Key="SwitchOffPressedBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
             <SolidColorBrush x:Key="CardStrokeBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
             <SolidColorBrush x:Key="CardStrokeHoverBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
             <SolidColorBrush x:Key="ImagePlaceholderBrush" Color="{ThemeResource SystemColorWindowColor}"/>
@@ -642,24 +614,10 @@
             <StaticResource x:Key="TextControlPlaceholderForeground" ResourceKey="TextTertiaryBrush"/>
             <StaticResource x:Key="TextControlPlaceholderForegroundPointerOver" ResourceKey="TextTertiaryBrush"/>
             <StaticResource x:Key="TextControlPlaceholderForegroundFocused" ResourceKey="TextTertiaryBrush"/>
-            <StaticResource x:Key="ToggleSwitchFillOn" ResourceKey="AccentBrush"/>
-            <StaticResource x:Key="ToggleSwitchFillOnPointerOver" ResourceKey="AccentHoverBrush"/>
-            <StaticResource x:Key="ToggleSwitchFillOnPressed" ResourceKey="AccentPressedBrush"/>
-            <StaticResource x:Key="ToggleSwitchStrokeOn" ResourceKey="AccentBrush"/>
-            <StaticResource x:Key="ToggleSwitchStrokeOnPointerOver" ResourceKey="AccentHoverBrush"/>
-            <StaticResource x:Key="ToggleSwitchStrokeOnPressed" ResourceKey="AccentPressedBrush"/>
-            <StaticResource x:Key="ToggleSwitchFillOff" ResourceKey="SwitchOffBrush"/>
-            <StaticResource x:Key="ToggleSwitchFillOffPointerOver" ResourceKey="SwitchOffBrush"/>
-            <StaticResource x:Key="ToggleSwitchFillOffPressed" ResourceKey="SwitchOffBrush"/>
-            <StaticResource x:Key="ToggleSwitchStrokeOff" ResourceKey="SwitchOffBrush"/>
-            <StaticResource x:Key="ToggleSwitchStrokeOffPointerOver" ResourceKey="SwitchOffBrush"/>
-            <StaticResource x:Key="ToggleSwitchStrokeOffPressed" ResourceKey="SwitchOffBrush"/>
-            <SolidColorBrush x:Key="ToggleSwitchKnobFillOff" Color="{ThemeResource SystemColorWindowColor}"/>
-            <SolidColorBrush x:Key="ToggleSwitchKnobFillOffPointerOver" Color="{ThemeResource SystemColorWindowColor}"/>
-            <SolidColorBrush x:Key="ToggleSwitchKnobFillOffPressed" Color="{ThemeResource SystemColorWindowColor}"/>
-            <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="{ThemeResource SystemColorHighlightTextColor}"/>
-            <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPointerOver" Color="{ThemeResource SystemColorHighlightTextColor}"/>
-            <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPressed" Color="{ThemeResource SystemColorHighlightTextColor}"/>
+            <StaticResource x:Key="SwitchOffStrokeBrush" ResourceKey="SwitchOffBrush"/>
+            <StaticResource x:Key="SwitchOffStrokeHoverBrush" ResourceKey="SwitchOffBrush"/>
+            <StaticResource x:Key="SwitchOffStrokePressedBrush" ResourceKey="SwitchOffBrush"/>
+            <SolidColorBrush x:Key="SwitchOffKnobBrush" Color="{ThemeResource SystemColorWindowColor}"/>
             <StaticResource x:Key="MenuFlyoutPresenterBackground" ResourceKey="PopupBackgroundBrush"/>
             <StaticResource x:Key="MenuFlyoutPresenterBorderBrush" ResourceKey="PopupStrokeBrush"/>
             <StaticResource x:Key="MenuFlyoutItemBackgroundPointerOver" ResourceKey="PopupItemHoverBrush"/>
@@ -765,8 +723,9 @@
     <x:String x:Key="MotionFeedbackDuration">00:00:00.160</x:String>
     <x:String x:Key="MotionContentDuration">00:00:00.240</x:String>
     <x:String x:Key="MotionImageDuration">00:00:00.400</x:String>
-    <x:String x:Key="MotionModeDuration">00:00:00.480</x:String>
+    <x:String x:Key="MotionModeDuration">00:00:00.280</x:String>
     <x:String x:Key="MotionEaseOutKeySpline">0.2,0.8,0.2,1</x:String>
     <x:String x:Key="MotionEaseInKeySpline">0.4,0,1,1</x:String>
     <x:String x:Key="MotionSymmetricKeySpline">0.33333333,0,0.66666667,1</x:String>
+    <x:String x:Key="MotionModeKeySpline">0.22,0.52,0.32,1</x:String>
 </ResourceDictionary>

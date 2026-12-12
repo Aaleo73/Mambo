@@ -4,19 +4,27 @@ using Mambo.App.Composition;
 
 namespace Mambo.App.Debug;
 
-/// <summary>仅显式假模式的退出诊断；不输出异常消息或用户数据。</summary>
-internal static class FakeLifetimeProbe
+/// <summary>记录退出阶段。只在假会话附带堆栈，真实启动只写固定阶段、异常类型与错误码。</summary>
+internal static class LifetimeProbe
 {
     private static string? reportPath;
-    private static readonly FakeLifetimeReport Report = new();
+    private static bool includeStack;
+    private static readonly LifetimeReport Report = new();
     internal static bool IsActive => reportPath is not null;
 
     internal static void Initialize(string[] args)
     {
+        if (args.Contains("--startup-smoke", StringComparer.Ordinal) &&
+            Environment.GetEnvironmentVariable("MAMBO_STARTUP_REPORT") is { Length: > 0 } path)
+        {
+            reportPath = Path.ChangeExtension(path, ".lifetime.json");
+            return; // 首次写入在首屏测量之后，避免把诊断文件 I/O 计入启动耗时。
+        }
         if (!BackendServices.IsFakeMode(args, Environment.GetEnvironmentVariable("MAMBO_FAKE"))) return;
         var directory = Environment.GetEnvironmentVariable("MAMBO_FAKE_LIFETIME_REPORT_DIR");
         if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory)) return;
         reportPath = Path.Combine(directory, "process-" + Environment.ProcessId + ".json");
+        includeStack = true;
         Mark("Entry");
     }
 
@@ -29,22 +37,22 @@ internal static class FakeLifetimeProbe
 
     internal static void Record(Exception error)
     {
-        if (reportPath is null) return;
+        if (reportPath is null || Report.ErrorKind.Length != 0) return;
         Report.ErrorKind = error.GetType().Name;
         Report.HResult = error.HResult.ToString("X8", System.Globalization.CultureInfo.InvariantCulture);
-        Report.ErrorStack = error.StackTrace ?? "";
+        if (includeStack) Report.ErrorStack = error.StackTrace ?? "";
         Save();
     }
 
     private static void Save()
     {
-        try { File.WriteAllText(reportPath!, JsonSerializer.Serialize(Report, FakeLifetimeJsonContext.Default.FakeLifetimeReport)); }
+        try { File.WriteAllText(reportPath!, JsonSerializer.Serialize(Report, LifetimeJsonContext.Default.LifetimeReport)); }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
     }
 }
 
-internal sealed class FakeLifetimeReport
+internal sealed class LifetimeReport
 {
     public List<string> Stages { get; set; } = [];
     public string ErrorKind { get; set; } = "";
@@ -53,5 +61,5 @@ internal sealed class FakeLifetimeReport
 }
 
 [JsonSourceGenerationOptions(WriteIndented = true)]
-[JsonSerializable(typeof(FakeLifetimeReport))]
-internal sealed partial class FakeLifetimeJsonContext : JsonSerializerContext;
+[JsonSerializable(typeof(LifetimeReport))]
+internal sealed partial class LifetimeJsonContext : JsonSerializerContext;

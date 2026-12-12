@@ -109,7 +109,11 @@ public sealed class LocalSubtitleLibrary : IDisposable
         return new(results.ToImmutable());
     }
 
-    public async Task<LocalSubtitleItem> GetForItemAsync(AccountSession account, string itemId, CancellationToken token = default)
+    public Task<LocalSubtitleItem> GetForItemAsync(AccountSession account, string itemId, CancellationToken token = default)
+        => GetForItemAsync(account, itemId, null, token);
+
+    internal async Task<LocalSubtitleItem> GetForItemAsync(AccountSession account, string itemId,
+        Action<LocalSubtitleFileInfo, string?>? onVerified, CancellationToken token)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, account.Token);
         var cancellation = linked.Token;
@@ -128,7 +132,12 @@ public sealed class LocalSubtitleLibrary : IDisposable
             {
                 var file = loaded.Document.Files[id];
                 if (await MatchesAsync(ManagedPath(directory, file), file.Sha256, cancellation).ConfigureAwait(false))
-                    files.Add(Describe(directory, file));
+                {
+                    RequireCurrent(account, cancellation);
+                    var verified = Describe(directory, file);
+                    files.Add(verified);
+                    onVerified?.Invoke(verified, binding.AdoptedSubtitleId);
+                }
                 else Report("subtitles.file_unavailable");
             }
             RequireCurrent(account, cancellation);

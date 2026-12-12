@@ -12,8 +12,10 @@ public sealed class EmbyApi : IDisposable
 {
     public const string ItemFields = "Genres,CommunityRating,OfficialRating,RunTimeTicks,PremiereDate,DateCreated,ProductionYear,BackdropImageTags,PrimaryImageItemId,PrimaryImageTag,ParentBackdropItemId,ParentBackdropImageTags,SortName";
     public const string DetailFields = ItemFields + ",Overview,MediaSources,People,ParentLogoItemId,ParentLogoImageTag";
-    public const string LatestFields = "Overview,Genres,BackdropImageTags,PrimaryImageItemId,PrimaryImageTag,ParentLogoItemId,ParentLogoImageTag,ParentBackdropItemId,ParentBackdropImageTags";
-    public const string ResumeFields = "Overview,Genres,MediaSources,BackdropImageTags,PrimaryImageItemId,PrimaryImageTag,ParentLogoItemId,ParentLogoImageTag,ParentBackdropItemId,ParentBackdropImageTags";
+    private const string ArtworkFields = "BackdropImageTags,PrimaryImageItemId,PrimaryImageTag,ParentLogoItemId,ParentLogoImageTag,ParentBackdropItemId,ParentBackdropImageTags";
+    public const string LatestFields = "Overview,Genres," + ArtworkFields;
+    public const string ResumeFields = LatestFields + ",RunTimeTicks";
+    public const string HeroFields = "Overview,Genres,MediaSources," + ArtworkFields + ",RunTimeTicks,CommunityRating,ProductionYear,OfficialRating";
     private readonly HttpClient client;
     private readonly Guid deviceId;
     private readonly string version;
@@ -29,6 +31,8 @@ public sealed class EmbyApi : IDisposable
     public Task<EmbyItems> ItemsAsync(AccountSession account, string path, CancellationToken token) => SendJsonAsync(account.Address, account, path, HttpMethod.Get, null, EmbyJsonContext.Default.EmbyItems, "加载媒体资料", token);
     public Task<EmbyItem> DetailAsync(AccountSession account, string id, CancellationToken token) => SendJsonAsync(account.Address, account,
         "Users/" + Escape(account.Secret.UserId) + "/Items/" + Escape(id) + "?Fields=" + Escape(DetailFields), HttpMethod.Get, null, EmbyJsonContext.Default.EmbyItem, "加载详情", token);
+    internal Task<EmbyItem> SeriesArtworkAsync(AccountSession account, string id, CancellationToken token) => SendJsonAsync(account.Address, account,
+        "Users/" + Escape(account.Secret.UserId) + "/Items/" + Escape(id) + "?Fields=" + Escape(ArtworkFields), HttpMethod.Get, null, EmbyJsonContext.Default.EmbyItem, "加载剧集图片", token);
     internal Task<EmbyItemChapters> ChaptersAsync(AccountSession account, string id, CancellationToken token) => SendJsonAsync(account.Address, account,
         "Users/" + Escape(account.Secret.UserId) + "/Items/" + Escape(id) + "?Fields=Chapters", HttpMethod.Get, null,
         EmbyJsonContext.Default.EmbyItemChapters, "加载章节", token, optionalResource: true);

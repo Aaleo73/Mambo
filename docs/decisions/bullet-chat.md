@@ -37,6 +37,8 @@
 
 `IBulletChatService` 跟随 `IPlaybackService` 的当前条目，切集即自动加载。弹幕关闭、外置播放或没有播放时保持 Idle，不发任何请求。只把剧名、季号、集号发给弹幕服务器，不发送 Emby 地址、令牌或文件路径；请求的 User-Agent 是 `Mambo/<版本>`。
 
+取消手动匹配时恢复当前条目上一次完成的状态，允许立即重新搜索。切集或新请求已接管时，旧请求的返回结果和取消操作都不能覆盖当前状态。
+
 匹配流程（`DandanplayBulletChatProvider` + `BulletChatMatcher`）：
 
 1. **记忆。** 这一季匹配过，就按记住的条目和位置偏移直接取集。

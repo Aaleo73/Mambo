@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Mambo.Core.Contracts;
 using Mambo.Core.Networking;
 using Mambo.Core.Persistence;
@@ -64,37 +65,31 @@ public sealed class EntryPreparer : IEntryPreparer
         catch (ArgumentException) { throw new AppException(ErrorText.InvalidResponse("解析片源")); }
     }
 
-    public async Task<ImmutableArray<ResolvedSubtitle>> ResolveSubtitlesAsync(AccountSession account, PreparedEntry entry, ResolvedCandidate selectedCandidate, CancellationToken cancellationToken)
+    public async IAsyncEnumerable<ResolvedSubtitle> ResolveSubtitlesAsync(AccountSession account, PreparedEntry entry,
+        ResolvedCandidate selectedCandidate, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var loaded = ImmutableArray.CreateBuilder<ResolvedSubtitle>();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, account.Token);
-        try
+        foreach (var subtitle in entry.Subtitles.Where(value => ReferenceEquals(value.MediaSource, selectedCandidate.Candidate.MediaSource)).Take(32))
         {
-            foreach (var subtitle in entry.Subtitles.Where(value => ReferenceEquals(value.MediaSource, selectedCandidate.Candidate.MediaSource)).Take(32))
+            linked.Token.ThrowIfCancellationRequested();
+            string? path = null;
+            try
             {
-                linked.Token.ThrowIfCancellationRequested();
-                string? path = null;
-                try
-                {
-                    var bytes = await resolver.DownloadSubtitleAsync(subtitle.Address, account.Address.Uri, account.Secret.AccessToken,
-                        StreamUrlResolver.SanitizeHeaders(subtitle.MediaSource.RequiredHttpHeaders), linked.Token).ConfigureAwait(false);
-                    Directory.CreateDirectory(subtitleDirectory);
-                    path = Path.Combine(subtitleDirectory, Guid.NewGuid().ToString("N") + "." + (StreamCandidateBuilder.SafeFormat(
-                        subtitle.MediaSource.MediaStreams?.FirstOrDefault(stream => stream is not null && stream.Index == subtitle.StreamIndex)?.Codec) ?? "srt"));
-                    await File.WriteAllBytesAsync(path, bytes, linked.Token).ConfigureAwait(false);
-                    loaded.Add(new(subtitle, path));
-                }
-                catch (OperationCanceledException) { if (path is not null) Delete(path); throw; }
-                // 一条外挂字幕失败不会阻止主视频播放；异常原文不跨边界。
-                catch (Exception error) when (error is AppException or InvalidOperationException or TimeoutException or ArgumentException or IOException or UnauthorizedAccessException)
-                { if (path is not null) Delete(path); }
+                var bytes = await resolver.DownloadSubtitleAsync(subtitle.Address, account.Address.Uri, account.Secret.AccessToken,
+                    StreamUrlResolver.SanitizeHeaders(subtitle.MediaSource.RequiredHttpHeaders), linked.Token).ConfigureAwait(false);
+                Directory.CreateDirectory(subtitleDirectory);
+                path = Path.Combine(subtitleDirectory, Guid.NewGuid().ToString("N") + "." + (StreamCandidateBuilder.SafeFormat(
+                    subtitle.MediaSource.MediaStreams?.FirstOrDefault(stream => stream is not null && stream.Index == subtitle.StreamIndex)?.Codec) ?? "srt"));
+                await File.WriteAllBytesAsync(path, bytes, linked.Token).ConfigureAwait(false);
             }
-            return loaded.ToImmutable();
-        }
-        catch
-        {
-            foreach (var subtitle in loaded) Delete(subtitle.LocalPath);
-            throw;
+            catch (OperationCanceledException) { if (path is not null) Delete(path); throw; }
+            catch (Exception error) when (error is AppException or InvalidOperationException or TimeoutException or ArgumentException or IOException or UnauthorizedAccessException)
+            {
+                if (path is not null) Delete(path);
+                continue;
+            }
+            // 每个成功的文件立即交给会话管理，下一条失败或取消不影响已交付的字幕。
+            yield return new(subtitle, path);
         }
     }
 

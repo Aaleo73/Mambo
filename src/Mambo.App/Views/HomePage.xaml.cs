@@ -6,6 +6,7 @@ using Mambo.App.Views.Controls;
 using Mambo.Core.Contracts;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using WinRT;
 
 namespace Mambo.App.Views;
 
@@ -138,12 +139,18 @@ public sealed partial class HomePage : UserControl, INavigablePage, IDisposable
         })) stateQueued = false;
     }
 
+    private void ShowState(UIElement? element, string name, bool show)
+    {
+        if (show) (element ?? FindName(name).As<UIElement>()).Visibility = Visibility.Visible;
+        else if (element is not null) element.Visibility = Visibility.Collapsed;
+    }
+
     private void ApplyState()
     {
         var state = shell.State;
         var showContent = shell.IsLoggedIn && state != SessionState.Unreachable;
-        Onboarding.Visibility = state == SessionState.LoggedOut ? Visibility.Visible : Visibility.Collapsed;
-        Unreachable.Visibility = state == SessionState.Unreachable ? Visibility.Visible : Visibility.Collapsed;
+        ShowState(Onboarding, nameof(Onboarding), state == SessionState.LoggedOut);
+        ShowState(Unreachable, nameof(Unreachable), state == SessionState.Unreachable);
         Scroller.Visibility = showContent ? Visibility.Visible : Visibility.Collapsed;
         if (showContent && content is null)
         {
@@ -210,7 +217,7 @@ public sealed partial class HomePage : UserControl, INavigablePage, IDisposable
         var loading = content?.IsLoading ?? false;
         var failed = content?.HasError ?? false;
         UpdateHeroVisibility();
-        LoadFailed.Visibility = failed ? Visibility.Visible : Visibility.Collapsed;
+        ShowState(LoadFailed, nameof(LoadFailed), failed);
         ContentPanel.Visibility = loading || content?.HasContent == true ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -225,7 +232,7 @@ public sealed partial class HomePage : UserControl, INavigablePage, IDisposable
     {
         Hero.Visibility = Hero.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         var pending = Hero.Count == 0 && content?.IsHeroLoading == true;
-        HeroSkeleton.Visibility = pending ? Visibility.Visible : Visibility.Collapsed;
+        ShowState(HeroSkeleton, nameof(HeroSkeleton), pending);
         var showStage = pending || Hero.Count > 0;
         HeroStage.Visibility = showStage ? Visibility.Visible : Visibility.Collapsed;
         RailList.Margin = new Thickness(0, showStage ? 0 : 20, 0, 0);

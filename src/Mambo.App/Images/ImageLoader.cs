@@ -1,6 +1,8 @@
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
+using Mambo.App.Platform;
 using Mambo.Core.Contracts;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Storage.Streams;
@@ -11,12 +13,13 @@ namespace Mambo.App.Images;
 /// 从 IImageService 取压缩字节，按显示尺寸 × XamlRoot 缩放率的物理像素解码成 BitmapImage；
 /// 同图同尺寸合并并发请求并限制同时解码数，避免快速滚动时突发解码冲垮渲染帧率。只在 UI 线程使用。
 /// </summary>
-public sealed class ImageLoader : IDisposable
+public sealed class ImageLoader : IDisposable, IAsyncDisposable
 {
     private const int MaxConcurrentDecodes = 6;
     private const int CardStartsPerFrame = 4;
     private readonly Queue<(RemoteImage Target, int Version)> pendingCards = [];
     private readonly IImageService images;
+    private readonly DispatcherQueue queue = DispatcherQueue.GetForCurrentThread();
     private readonly DecodedImageCache<BitmapImage> decoded = new();
     private readonly SemaphoreSlim decodeSlots = new(MaxConcurrentDecodes, MaxConcurrentDecodes);
     private readonly Dictionary<(ImageRef Image, int Width), InFlightDecode> inFlight = [];
@@ -74,18 +77,18 @@ public sealed class ImageLoader : IDisposable
     {
         ClearPendingCards();
         decoded.Clear();
-        foreach (var entry in inFlight.Values.ToArray()) entry.Cancel();
         inFlight.Clear();
     }
+
+    public ValueTask DisposeAsync() => queue.DisposeOnUiThreadAsync(this);
 
     public void Dispose()
     {
         if (disposed) return;
         disposed = true;
         ClearPendingCards();
-        foreach (var entry in inFlight.Values.ToArray()) entry.Cancel();
-        inFlight.Clear();
         decoded.Dispose();
+        inFlight.Clear();
         decodeSlots.Dispose();
         if (ReferenceEquals(Current, this)) Current = null;
     }
@@ -111,8 +114,9 @@ public sealed class ImageLoader : IDisposable
         flight.Waiters++;
         try
         {
-            using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, cacheToken);
-            return await flight.Task.WaitAsync(wait.Token);
+            // 共享解码已绑定缓存代际。清缓存时旧图失效，只有调用方自己的取消才中断等待。
+            var bitmap = await flight.Task.WaitAsync(cancellationToken);
+            return cacheToken.IsCancellationRequested ? null : bitmap;
         }
         finally
         {
@@ -134,7 +138,8 @@ public sealed class ImageLoader : IDisposable
         try
         {
             var bytes = await FetchBytesAsync(image, pixelWidth, priority, token);
-            if (bytes.IsEmpty) return null;
+            // 取图完成到 UI 续体之间可能已经关窗。已释放的信号量会先于取消令牌抛错。
+            if (bytes.IsEmpty || token.IsCancellationRequested) return null;
             await decodeSlots.WaitAsync(token);
             acquiredSlot = true;
             // 流的创建和写入也算在解码并发内；WinRT 流和位图始终在同一 UI 套间创建。
@@ -172,9 +177,17 @@ public sealed class ImageLoader : IDisposable
     public async Task<IRandomAccessStream?> FetchStreamAsync(ImageRef image, int pixelWidth, ImagePriority priority, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(image);
-        using var scope = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, decoded.Token);
-        var bytes = await FetchBytesAsync(image, pixelWidth, priority, scope.Token);
-        return bytes.IsEmpty ? null : await CreateStreamAsync(bytes, scope.Token);
+        var cacheToken = decoded.Token;
+        using var scope = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, cacheToken);
+        try
+        {
+            var bytes = await FetchBytesAsync(image, pixelWidth, priority, scope.Token);
+            return bytes.IsEmpty ? null : await CreateStreamAsync(bytes, scope.Token);
+        }
+        catch (OperationCanceledException) when (cacheToken.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
     }
 
     private async Task<ReadOnlyMemory<byte>> FetchBytesAsync(ImageRef image, int pixelWidth, ImagePriority priority, CancellationToken token)

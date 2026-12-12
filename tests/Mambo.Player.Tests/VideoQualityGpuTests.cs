@@ -5,7 +5,6 @@ using Mambo.Core.Contracts;
 using Mambo.Core.Playback;
 using Mambo.Player.LibMpv;
 using Xunit;
-using NativeValue = Mambo.Player.LibMpv.MpvValue;
 
 namespace Mambo.Player.Tests;
 
@@ -23,14 +22,14 @@ public sealed class VideoQualityGpuTests
     {
         RequireGpu();
         await using var core = new MpvCore(640, 360, headless: headless, enableAudio: false);
-        var properties = new Dictionary<string, NativeValue>
+        var properties = new Dictionary<string, MpvValue>
         {
-            ["glsl-shaders"] = new NativeValue.Array([]),
-            ["glsl-shader-opts"] = new NativeValue.Map(new Dictionary<string, NativeValue?>()),
-            ["scale"] = new NativeValue.Text("lanczos"),
-            ["scale-antiring"] = new NativeValue.Number(0),
-            ["dscale"] = new NativeValue.Text("hermite"),
-            ["cscale"] = new NativeValue.Text(""),
+            ["glsl-shaders"] = new MpvValue.Array([]),
+            ["glsl-shader-opts"] = new MpvValue.Map(new Dictionary<string, MpvValue?>()),
+            ["scale"] = new MpvValue.Text("lanczos"),
+            ["scale-antiring"] = new MpvValue.Number(0),
+            ["dscale"] = new MpvValue.Text("hermite"),
+            ["cscale"] = new MpvValue.Text(""),
         };
         foreach (var (name, value) in properties)
         {
@@ -73,9 +72,9 @@ public sealed class VideoQualityGpuTests
         await foreach (var item in engine.Events.ReadAllAsync(token))
             if (item is EngineEvent.PlaybackRestart) break;
         var position = Number(engine.Core.GetProperty("time-pos"));
-        var sourceParameters = Assert.IsType<NativeValue.Map>(engine.Core.GetProperty("video-params"));
+        var sourceParameters = Assert.IsType<MpvValue.Map>(engine.Core.GetProperty("video-params"));
         if (transfer != "bt709")
-            Assert.Equal(transfer == "smpte2084" ? "pq" : "hlg", Assert.IsType<NativeValue.Text>(sourceParameters.Values["gamma"]).Value);
+            Assert.Equal(transfer == "smpte2084" ? "pq" : "hlg", Assert.IsType<MpvValue.Text>(sourceParameters.Values["gamma"]).Value);
         var initialShaderFailures = engine.Core.ShaderFailureVersion;
         foreach (var mode in new[] { VideoQualityMode.Clear, VideoQualityMode.Anime, VideoQualityMode.Standard, VideoQualityMode.Clear, VideoQualityMode.Standard })
         {
@@ -85,13 +84,13 @@ public sealed class VideoQualityGpuTests
             Assert.True(initialShaderFailures == engine.Core.ShaderFailureVersion,
                 $"Mode {mode}, failures before {initialShaderFailures}, after {engine.Core.ShaderFailureVersion}, stage {engine.Core.ShaderFailureStage}");
             Assert.Equal(position, Number(engine.Core.GetProperty("time-pos")), 5);
-            Assert.True(Assert.IsType<NativeValue.Flag>(engine.Core.GetProperty("pause")).Value);
+            Assert.True(Assert.IsType<MpvValue.Flag>(engine.Core.GetProperty("pause")).Value);
             Assert.Equal(mode == VideoQualityMode.Standard ? "lanczos" : "ewa_lanczossharp",
-                Assert.IsType<NativeValue.Text>(engine.Core.GetProperty("scale")).Value);
-            var shaders = Assert.IsType<NativeValue.Array>(engine.Core.GetProperty("glsl-shaders"));
+                Assert.IsType<MpvValue.Text>(engine.Core.GetProperty("scale")).Value);
+            var shaders = Assert.IsType<MpvValue.Array>(engine.Core.GetProperty("glsl-shaders"));
             Assert.Equal(mode == VideoQualityMode.Standard ? 0 : 1, shaders.Values.Count);
-            var targetParameters = Assert.IsType<NativeValue.Map>(engine.Core.GetProperty("video-target-params"));
-            var targetGamma = Assert.IsType<NativeValue.Text>(targetParameters.Values["gamma"]).Value;
+            var targetParameters = Assert.IsType<MpvValue.Map>(engine.Core.GetProperty("video-target-params"));
+            var targetGamma = Assert.IsType<MpvValue.Text>(targetParameters.Values["gamma"]).Value;
             if (hdrOutput) Assert.Equal("pq", targetGamma);
             else Assert.DoesNotContain(targetGamma, HdrTransfers);
         }
@@ -117,17 +116,18 @@ public sealed class VideoQualityGpuTests
         {
             if (missing) File.Delete(asset);
             else await File.WriteAllTextAsync(asset, "// damaged local fixture", token);
-            await Assert.ThrowsAsync<AppException>(async () => await engine.ApplyVideoQualityAsync(VideoQualityMode.Anime, token));
-            var shaders = Assert.IsType<NativeValue.Array>(engine.Core.GetProperty("glsl-shaders"));
-            Assert.EndsWith("Mambo_Clear.glsl", Assert.IsType<NativeValue.Text>(Assert.Single(shaders.Values)).Value, StringComparison.Ordinal);
-            Assert.True(Assert.IsType<NativeValue.Flag>(engine.Core.GetProperty("pause")).Value);
+            var error = await Assert.ThrowsAsync<AppException>(async () => await engine.ApplyVideoQualityAsync(VideoQualityMode.Anime, token));
+            Assert.Equal(missing ? "resource_missing" : "resource_hash", error.Error.DiagnosticId);
+            var shaders = Assert.IsType<MpvValue.Array>(engine.Core.GetProperty("glsl-shaders"));
+            Assert.EndsWith("Mambo_Clear.glsl", Assert.IsType<MpvValue.Text>(Assert.Single(shaders.Values)).Value, StringComparison.Ordinal);
+            Assert.True(Assert.IsType<MpvValue.Flag>(engine.Core.GetProperty("pause")).Value);
         }
         finally { await File.WriteAllBytesAsync(asset, original, CancellationToken.None); }
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await engine.ApplyVideoQualityAsync(VideoQualityMode.Anime, cancelled.Token));
         await engine.ApplyVideoQualityAsync(VideoQualityMode.Standard, token);
-        Assert.Empty(Assert.IsType<NativeValue.Array>(engine.Core.GetProperty("glsl-shaders")).Values);
+        Assert.Empty(Assert.IsType<MpvValue.Array>(engine.Core.GetProperty("glsl-shaders")).Values);
     }
 
     [Fact]
@@ -155,14 +155,15 @@ public sealed class VideoQualityGpuTests
             var position = Number(engine.Core.GetProperty("time-pos"));
             var error = await Assert.ThrowsAsync<AppException>(() => controller.ApplyAsync(VideoQualityMode.Anime, token));
             Assert.Equal("player.video_quality_failed", error.Error.Code);
+            Assert.Equal("shader_failure", error.Error.DiagnosticId);
             Assert.True(engine.Core.ShaderFailureVersion > failures);
-            var shaders = Assert.IsType<NativeValue.Array>(engine.Core.GetProperty("glsl-shaders"));
-            Assert.EndsWith("Mambo_Clear.glsl", Assert.IsType<NativeValue.Text>(Assert.Single(shaders.Values)).Value, StringComparison.Ordinal);
+            var shaders = Assert.IsType<MpvValue.Array>(engine.Core.GetProperty("glsl-shaders"));
+            Assert.EndsWith("Mambo_Clear.glsl", Assert.IsType<MpvValue.Text>(Assert.Single(shaders.Values)).Value, StringComparison.Ordinal);
             Assert.Equal(position, Number(engine.Core.GetProperty("time-pos")), 5);
-            Assert.True(Assert.IsType<NativeValue.Flag>(engine.Core.GetProperty("pause")).Value);
+            Assert.True(Assert.IsType<MpvValue.Flag>(engine.Core.GetProperty("pause")).Value);
             // Apply returns only after the rollback's Clear terminal pass has executed.
             await controller.ApplyAsync(VideoQualityMode.Standard, token);
-            Assert.Empty(Assert.IsType<NativeValue.Array>(engine.Core.GetProperty("glsl-shaders")).Values);
+            Assert.Empty(Assert.IsType<MpvValue.Array>(engine.Core.GetProperty("glsl-shaders")).Values);
         }
         finally { File.Delete(brokenShader); }
     }
@@ -188,13 +189,13 @@ public sealed class VideoQualityGpuTests
             await foreach (var item in engine.Events.ReadAllAsync(token)) if (item is EngineEvent.PlaybackRestart) break;
             await engine.ApplyVideoQualityAsync(VideoQualityMode.Anime, token);
             var failures = engine.Core.ShaderFailureVersion;
-            Assert.Single(Assert.IsType<NativeValue.Array>(engine.Core.GetProperty("glsl-shaders")).Values);
+            Assert.Single(Assert.IsType<MpvValue.Array>(engine.Core.GetProperty("glsl-shaders")).Values);
             engine.SetCompositionSize(1280, 720);
             await foreach (var item in engine.Events.ReadAllAsync(token)) if (item is EngineEvent.VideoQualityLost) break;
             Assert.True(engine.Core.ShaderFailureVersion > failures);
-            Assert.Empty(Assert.IsType<NativeValue.Array>(engine.Core.GetProperty("glsl-shaders")).Values);
-            Assert.Equal("lanczos", Assert.IsType<NativeValue.Text>(engine.Core.GetProperty("scale")).Value);
-            Assert.True(Assert.IsType<NativeValue.Flag>(engine.Core.GetProperty("pause")).Value);
+            Assert.Empty(Assert.IsType<MpvValue.Array>(engine.Core.GetProperty("glsl-shaders")).Values);
+            Assert.Equal("lanczos", Assert.IsType<MpvValue.Text>(engine.Core.GetProperty("scale")).Value);
+            Assert.True(Assert.IsType<MpvValue.Flag>(engine.Core.GetProperty("pause")).Value);
         }
         finally { File.Delete(lateShader); }
     }
@@ -219,7 +220,7 @@ public sealed class VideoQualityGpuTests
         {
             while (!sampling.IsCancellationRequested)
             {
-                if (engine.Core.GetProperty("glsl-shaders") is NativeValue.Array { Values.Count: 0 }) sawStandard = true;
+                if (engine.Core.GetProperty("glsl-shaders") is MpvValue.Array { Values.Count: 0 }) sawStandard = true;
                 await Task.Delay(1, CancellationToken.None);
             }
         }, CancellationToken.None);
@@ -235,8 +236,8 @@ public sealed class VideoQualityGpuTests
         await sampling.CancelAsync();
         await sampler;
         Assert.False(sawStandard);
-        Assert.EndsWith("Mambo_Anime.glsl", Assert.IsType<NativeValue.Text>(Assert.Single(
-            Assert.IsType<NativeValue.Array>(engine.Core.GetProperty("glsl-shaders")).Values)).Value, StringComparison.Ordinal);
+        Assert.EndsWith("Mambo_Anime.glsl", Assert.IsType<MpvValue.Text>(Assert.Single(
+            Assert.IsType<MpvValue.Array>(engine.Core.GetProperty("glsl-shaders")).Values)).Value, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -262,10 +263,14 @@ public sealed class VideoQualityGpuTests
                 await engine.LoadAsync($"av://lavfi:{content}=size=512x288:rate=24", LoadMode.Replace, [], token);
                 await foreach (var item in engine.Events.ReadAllAsync(token)) if (item is EngineEvent.PlaybackRestart) break;
                 var standard = await ScreenshotAsync(engine, Path.Combine(shots, content + "-standard.png"), token);
-                await engine.ApplyVideoQualityAsync(VideoQualityMode.Clear, token);
-                var passes = Assert.IsType<NativeValue.Map>(engine.Core.GetProperty("vo-passes")).Values.Values.OfType<NativeValue.Array>()
-                    .SelectMany(list => list.Values.OfType<NativeValue.Map>())
-                    .Select(pass => pass.Values.GetValueOrDefault("desc") is NativeValue.Text text ? text.Value : "")
+                try { await engine.ApplyVideoQualityAsync(VideoQualityMode.Clear, token); }
+                catch (AppException error)
+                {
+                    Assert.Fail($"清晰模式切换失败，测试图样 {content}，错误 {error.Error.Code}，阶段 {error.Error.DiagnosticId}。");
+                }
+                var passes = Assert.IsType<MpvValue.Map>(engine.Core.GetProperty("vo-passes")).Values.Values.OfType<MpvValue.Array>()
+                    .SelectMany(list => list.Values.OfType<MpvValue.Map>())
+                    .Select(pass => pass.Values.GetValueOrDefault("desc") is MpvValue.Text text ? text.Value : "")
                     .Where(description => description.Contains("Mambo Clear", StringComparison.Ordinal)).Distinct().ToArray();
                 Assert.Contains(expectedPass, Assert.Single(passes), StringComparison.Ordinal);
                 return (standard, await ScreenshotAsync(engine, Path.Combine(shots, content + "-clear.png"), token));
@@ -280,6 +285,124 @@ public sealed class VideoQualityGpuTests
             Assert.InRange(LargestChangeOnFlatAreas(chart.Standard, chart.Clear), 0, 0.002);
         }
         finally { Directory.Delete(shots, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData("smpte2084")]
+    [InlineData("arib-std-b67")]
+    public async Task HdrShadersPreserveFlatFieldsAndModifyTexture(string transfer)
+    {
+        RequireGpu();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromMinutes(2));
+        var token = timeout.Token;
+        var shots = Directory.CreateTempSubdirectory("mambo-hdr-");
+        try
+        {
+            // 固定源和输出尺寸，禁用色度缩放，使用同一暂停帧做切换前后对照。
+            await using var engine = await LibMpvEngine.CreateAsync(256, 144, enableAudio: false,
+                optionOverrides: new Dictionary<string, string> { ["hwdec"] = "no", ["pause"] = "yes" }, cancellationToken: token);
+            engine.ApplyHdr(false);
+            await engine.PrepareVideoQualityAsync(VideoQualityMode.Standard, token);
+            async Task<(double Clear, double Anime)> CompareAsync(string name, string filter)
+            {
+                await engine.ApplyVideoQualityAsync(VideoQualityMode.Standard, token);
+                await engine.LoadAsync($"av://lavfi:{filter}:size=256x144:rate=24,format=yuv444p10le,setparams=color_primaries=bt2020:color_trc={transfer}:colorspace=bt2020nc",
+                    LoadMode.Replace, [], token);
+                await foreach (var message in engine.Events.ReadAllAsync(token))
+                    if (message is EngineEvent.PlaybackRestart) break;
+                var parameters = Assert.IsType<MpvValue.Map>(engine.Core.GetProperty("video-params"));
+                Assert.Equal(transfer == "smpte2084" ? "pq" : "hlg", Assert.IsType<MpvValue.Text>(parameters.Values["gamma"]).Value);
+                var baseline = await ScreenshotAsync(engine, Path.Combine(shots.FullName, name + "-standard.png"), token);
+                Assert.Equal((256, 144), (baseline.Width, baseline.Height));
+                async Task<double> DifferenceAsync(VideoQualityMode mode)
+                {
+                    await engine.ApplyVideoQualityAsync(mode, token);
+                    var image = await ScreenshotAsync(engine, Path.Combine(shots.FullName, $"{name}-{mode}.png"), token);
+                    Assert.Equal((256, 144), (image.Width, image.Height));
+                    return RootMeanSquareDifference(baseline, image);
+                }
+                return (await DifferenceAsync(VideoQualityMode.Clear), await DifferenceAsync(VideoQualityMode.Anime));
+            }
+
+            var flat = await CompareAsync("flat", "color=c=gray");
+            var texture = await CompareAsync("detail", "mandelbrot=start_scale=3");
+            Assert.InRange(flat.Clear, 0, 0.002);
+            Assert.InRange(flat.Anime, 0, 0.002);
+            Assert.True(texture.Clear > flat.Clear + 0.0005, $"Clear RMS flat={flat.Clear}, detail={texture.Clear}");
+            Assert.True(texture.Anime > flat.Anime + 0.0005, $"Anime RMS flat={flat.Anime}, detail={texture.Anime}");
+        }
+        finally { shots.Delete(recursive: true); }
+    }
+
+    [Theory]
+    [InlineData(VideoQualityMode.Clear, "testsrc2")]
+    [InlineData(VideoQualityMode.Anime, "testsrc2")]
+    [InlineData(VideoQualityMode.Anime, "mandelbrot")]
+    public async Task ProductionShaderChecksLinearLightBeforeToneMapping(VideoQualityMode mode, string pattern)
+    {
+        RequireGpu();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromMinutes(1));
+        var token = timeout.Token;
+        var directory = Directory.CreateTempSubdirectory("mambo-linear-");
+        try
+        {
+            // 在临时副本中调用随包的 GLSL。把检查结果编码成黑白掩码，避免从 SDR 截图反推 HDR 亮度。
+            const string hook = "vec4 hook()";
+            var source = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "mpv", "shaders", $"Mambo_{mode}.glsl"), token);
+            var clear = mode == VideoQualityMode.Clear;
+            if (clear) source = source[..source.IndexOf("//!DESC Mambo Clear scaled-linear", StringComparison.Ordinal)];
+            var start = source.LastIndexOf(hook, StringComparison.Ordinal);
+            var check = clear ? """
+                vec4 hook() {
+                    vec3 center = vec3(0.2);
+                    vec3 result;
+                    bool uniformField = !mamboCas(center, center, center, center, center, 1., result) && all(equal(result, center));
+                    bool invalid = !mamboCas(vec3(-1.), center, center, center, center, 1., result) && all(equal(result, center));
+                    bool over = !mamboCas(vec3(2.), center, center, center, center, 1., result) && all(equal(result, center));
+                    float peak = mamboPeak();
+                    vec3 hdr, sdr;
+                    bool valid = mamboCas(center, center, vec3(0.4), center, center, 1., sdr) &&
+                        mamboCas(peak*center, peak*center, peak*vec3(0.4), peak*center, peak*center, peak, hdr);
+                    bool ok = uniformField && invalid && over && valid && hdr.r > 1. && abs(hdr.r/peak - sdr.r) < 1e-4;
+                    return vec4(vec3(ok ? 1. : 0.), 1.);
+                }
+                """ : """
+                vec4 hook() {
+                    vec3 original = MAMBO_A4K_ORIGINAL_tex(MAMBO_A4K_ORIGINAL_pos).rgb;
+                    vec4 encoded = productionHook();
+                    // 越界输入会以负值标记，生产路径必须原样返回源像素。
+                    if (!mamboFinite(original) || any(lessThan(original, vec3(0.)))) {
+                        vec3 raw = MAMBO_A4K_SOURCE_tex(MAMBO_A4K_SOURCE_pos).rgb;
+                        return all(equal(encoded.rgb, raw)) ? vec4(1.) : vec4(0.,0.,0.,1.);
+                    }
+                    vec3 actual = linearize(encoded).rgb;
+                    float peak = mamboPeak();
+                    float maximum = mamboMax(original);
+                    float gain = mamboMax(actual) / max(maximum, 1e-5);
+                    bool ok = mamboIsHdr() && mamboFinite(actual) && abs(mamboInverseProxy(mamboProxy(peak))/peak - 1.) < 1e-3;
+                    if (maximum < 1e-5) ok = ok && mamboMax(actual) < 1e-4;
+                    else {
+                        ok = ok && gain >= 0.899 && gain <= 1.101 && mamboMax(actual) <= max(maximum, peak) * 1.001;
+                        ok = ok && mamboMax(abs(actual - original * gain)) < max(1e-5, maximum * 0.001);
+                    }
+                    return vec4(vec3(ok ? 1. : 0.), 1.);
+                }
+                """;
+            var probe = Path.Combine(directory.FullName, "probe.glsl");
+            await File.WriteAllTextAsync(probe, source[..start] + "vec4 productionHook()" + source[(start + hook.Length)..] + "\n" + check, token);
+            await using var engine = await LibMpvEngine.CreateAsync(selected => selected == mode ? [probe] : [],
+                256, 144, headless: false, enableAudio: false, new Dictionary<string, string> { ["pause"] = "yes" }, token);
+            await engine.LoadAsync($"av://lavfi:{pattern}=size=256x144:rate=24,format=yuv444p10le,setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc",
+                LoadMode.Replace, [], token);
+            await foreach (var item in engine.Events.ReadAllAsync(token)) if (item is EngineEvent.PlaybackRestart) break;
+            await engine.ApplyVideoQualityAsync(mode, token);
+            var mask = await ScreenshotAsync(engine, Path.Combine(directory.FullName, "mask.png"), token);
+            Assert.Equal((256, 144), (mask.Width, mask.Height));
+            Assert.InRange(mask.Samples.Min(), 0.5, 1);
+        }
+        finally { directory.Delete(recursive: true); }
     }
 
     private sealed record Image(int Width, int Height, int Channels, double[] Samples)
@@ -379,10 +502,10 @@ public sealed class VideoQualityGpuTests
         return largest;
     }
 
-    private static double Number(NativeValue? value) => value switch
+    private static double Number(MpvValue? value) => value switch
     {
-        NativeValue.Number number => number.Value,
-        NativeValue.WholeNumber number => number.Value,
+        MpvValue.Number number => number.Value,
+        MpvValue.WholeNumber number => number.Value,
         _ => 0,
     };
 }

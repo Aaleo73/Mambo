@@ -38,7 +38,6 @@ public sealed class QueryCacheDiagnosticsTests
         using var latest = ObserveItems(cache, account, "latest", NoNetwork<ImmutableArray<MediaItem>>, "synthetic-library");
 
         Assert.True(libraries.IsInitialized);
-        Assert.Equal(5, cache.RestoredSnapshotCount);
         Assert.Empty(recent.Current);
         Assert.Empty(latest.Current);
         Assert.Equal(0, cache.CountRestoredHomeItems([Assert.Single(hero.Current), Assert.Single(page.Current!.Items)]));
@@ -96,7 +95,6 @@ public sealed class QueryCacheDiagnosticsTests
         Assert.Same(fresh, Assert.Single(query.Current));
         Assert.Equal(restored, fresh);
         Assert.Equal(0, cache.CountRestoredHomeItems([restored, fresh]));
-        Assert.Equal(1, cache.RestoredSnapshotCount);
     }
 
     [Fact]
@@ -140,7 +138,6 @@ public sealed class QueryCacheDiagnosticsTests
         Assert.True(next.IsInitialized);
         Assert.Same(fresh, Assert.Single(next.Current));
         Assert.Equal(0, cache.CountRestoredHomeItems([fresh]));
-        Assert.Equal(0, cache.RestoredSnapshotCount);
     }
 
     [Theory]
@@ -166,7 +163,6 @@ public sealed class QueryCacheDiagnosticsTests
         Assert.Equal(0, cache.CountRestoredHomeItems([restored]));
         await removal;
         Assert.Equal(0, cache.CountRestoredHomeItems([restored]));
-        Assert.Equal(1, cache.RestoredSnapshotCount);
     }
 
     [Fact]
@@ -187,7 +183,6 @@ public sealed class QueryCacheDiagnosticsTests
         cache.Dispose();
 
         Assert.Equal(0, cache.CountRestoredHomeItems([restored]));
-        Assert.Equal(1, cache.RestoredSnapshotCount);
     }
 
     private static QuerySnapshot Items(params MediaItem[] items) => new()

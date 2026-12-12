@@ -12,6 +12,7 @@ namespace Mambo.Core.Playback;
 public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
 {
     private static readonly string[] RemoveOldEntryCommand = ["playlist-remove", "0"];
+    private const string VideoBindingStage = "playback.video.bind";
     private static readonly string[] StopCommand = ["stop"];
     private static readonly string[] NextCommand = ["playlist-next"];
     private readonly PlayRequest request;
@@ -29,7 +30,7 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
     private readonly Dictionary<long, LoadedEntry> loaded = [];
     private readonly Dictionary<int, LoadedEntry> externalPlaylist = [];
     private readonly HashSet<LoadedEntry> preparedEntries = [];
-    private readonly Dictionary<int, int> preparing = [];
+    private readonly HashSet<int> preparing = [];
     private readonly List<Task> background = [];
     private readonly List<Task> preparationWork = [];
     private readonly TaskCompletionSource closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -98,6 +99,16 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
     }
 
     private bool Post(Func<Task> action) => inbox.Writer.TryWrite(new(action));
+    internal async Task<(int Prepared, int Loaded, int Tasks)> SampleRetentionAsync(CancellationToken token)
+    {
+        (int, int, int) counts = default;
+        await Command(() =>
+        {
+            counts = (preparedEntries.Count, loaded.Count, preparationWork.Count + background.Count);
+            return Task.CompletedTask;
+        }, token).ConfigureAwait(false);
+        return counts;
+    }
     private Task Command(Func<Task> action, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -113,27 +124,30 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
 
     private void Initialize()
     {
-        var epoch = ++generation;
+        AdvanceGeneration();
+        var epoch = generation;
         Update(snapshot with { Phase = PlayerPhase.Preparing, Error = null, IsSlowOpening = false });
         TrackPreparation(InitializeAsync(epoch));
     }
     private async Task InitializeAsync(int epoch)
     {
-        IPlayerEngine? created = null;
         using var preparation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, account.Token);
-        Task<IPlayerEngine>? creatingEngine = null;
         try
         {
-            var resolvingPlan = preparer.ResolvePlanAsync(account, retryRequest ?? request, preparation.Token);
-            creatingEngine = factory(preparation.Token);
-            await Task.WhenAll(resolvingPlan, creatingEngine).ConfigureAwait(false);
+            var creatingEngine = factory(preparation.Token);
+            var resolvingPlan = ResolveAndPublishPlanAsync(epoch, preparation.Token);
+            try
+            {
+                await Task.WhenAll(resolvingPlan, creatingEngine).ConfigureAwait(false);
+            }
+            catch
+            {
+                if (creatingEngine.IsCompletedSuccessfully) await creatingEngine.Result.DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
             var plan = await resolvingPlan.ConfigureAwait(false);
-            created = await creatingEngine.ConfigureAwait(false);
-            if (plan.Entries.IsDefaultOrEmpty || plan.SelectedIndex < 0 || plan.SelectedIndex >= plan.Entries.Length || plan.StartTicks < 0)
-                throw InvalidCommand();
-            if (preparation.IsCancellationRequested) { await created.DisposeAsync().ConfigureAwait(false); return; }
-            var owned = created;
-            if (!Post(async () =>
+            var owned = await creatingEngine.ConfigureAwait(false);
+            if (preparation.IsCancellationRequested || !Post(async () =>
             {
                 if (closing || epoch != generation) { await owned.DisposeAsync().ConfigureAwait(false); return; }
                 engine = owned;
@@ -146,18 +160,30 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
                     await InitializeSubtitleEngineAsync(owned).ConfigureAwait(false);
                 }
                 scheduler.TryEnqueue(() => { if (Engine == owned && !finalized) EngineChanged?.Invoke(owned); });
-                background.Add(ConsumeAsync(owned));
-                Update(snapshot with { Entries = plan.Entries, CurrentEntryIndex = plan.SelectedIndex,
-                    Entry = plan.Entries[plan.SelectedIndex], EngineKind = owned.Kind, PositionTicks = plan.StartTicks });
+                Track(background, ConsumeAsync(owned));
+                Update(snapshot with { EngineKind = owned.Kind });
                 Prepare(plan.SelectedIndex, plan.StartTicks, append: false);
             })) await owned.DisposeAsync().ConfigureAwait(false);
         }
         catch (Exception exception)
         {
-            if (created is null && creatingEngine is { IsCompletedSuccessfully: true }) created = creatingEngine.Result;
-            if (created is not null) await created.DisposeAsync().ConfigureAwait(false);
             Post(() => { if (!closing && epoch == generation) Fail(SafeError(exception)); return Task.CompletedTask; });
         }
+    }
+
+    private async Task<PreparedPlan> ResolveAndPublishPlanAsync(int epoch, CancellationToken cancellationToken)
+    {
+        var plan = await preparer.ResolvePlanAsync(account, retryRequest ?? request, cancellationToken).ConfigureAwait(false);
+        if (plan.Entries.IsDefaultOrEmpty || plan.SelectedIndex < 0 || plan.SelectedIndex >= plan.Entries.Length || plan.StartTicks < 0)
+            throw InvalidCommand();
+        Post(() =>
+        {
+            if (!closing && epoch == generation && !cancellationToken.IsCancellationRequested)
+                Update(snapshot with { Entries = plan.Entries, CurrentEntryIndex = plan.SelectedIndex,
+                    Entry = plan.Entries[plan.SelectedIndex], PositionTicks = plan.StartTicks });
+            return Task.CompletedTask;
+        });
+        return plan;
     }
     private async Task ConsumeAsync(IPlayerEngine owner)
     {
@@ -177,13 +203,18 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
         if (!shutdownSeen) Post(() => ReferenceEquals(owner, engine) ? HandleAsync(new EngineEvent.Shutdown()) : Task.CompletedTask);
     }
 
+    private void AdvanceGeneration()
+    {
+        generation++;
+        preparing.Clear();
+    }
+
     private void Prepare(int index, long startTicks, bool append)
     {
         if (closing || index < 0 || index >= snapshot.Entries.Length) return;
         if (append && engine?.Kind == EngineKind.External && externalPlaylist.ContainsKey(index)) return;
         var epoch = generation;
-        if (preparing.GetValueOrDefault(index, -1) == epoch) return;
-        preparing[index] = epoch;
+        if (!preparing.Add(index)) return;
         var entry = snapshot.Entries[index];
         if (!append) { switching = true; Update(snapshot with { Phase = active?.Confirmed == true ? PlayerPhase.Interstitial : PlayerPhase.Preparing, Error = null }); }
         TrackPreparation(PrepareAsync(epoch, entry, index, startTicks, append));
@@ -203,6 +234,7 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
     {
         if (candidateIndex >= entry.Prepared.Candidates.Length)
         {
+            Stop(entry);
             var nativeFailure = entry.LastNativeFailure;
             var diagnosticId = nativeFailure?.DiagnosticId ?? Guid.NewGuid().ToString("N");
             var message = nativeFailure?.Status is { } nativeError
@@ -212,31 +244,40 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
                 message, true, "playback.candidates.exhausted", nativeFailure?.Status, diagnosticId));
             return Task.CompletedTask;
         }
+        var cleanup = candidateIndex > 0 && entry.Prepared.Candidates[candidateIndex - 1].PlayMethod == "Transcode" &&
+            entry.Prepared.PlaybackInfo.PlaySessionId is { Length: > 0 } abandoned
+            ? reporter.CleanupAsync(abandoned, TimeSpan.FromSeconds(1.5)) : Task.CompletedTask;
+        entry.Candidate = null;
         entry.CandidateIndex = candidateIndex;
         preparedEntries.Add(entry);
         var epoch = generation;
-        TrackPreparation(ResolveWorkerAsync(epoch, entry, candidateIndex, append));
+        TrackPreparation(ResolveWorkerAsync(epoch, entry, candidateIndex, append, cleanup));
         return Task.CompletedTask;
     }
-    private async Task ResolveWorkerAsync(int epoch, LoadedEntry entry, int candidateIndex, bool append)
+    private async Task ResolveWorkerAsync(int epoch, LoadedEntry entry, int candidateIndex, bool append, Task cleanup)
     {
         using var preparation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, account.Token);
         try
         {
-            if (candidateIndex > 0 && entry.Candidate?.Candidate.PlayMethod == "Transcode" &&
-                entry.Prepared.PlaybackInfo.PlaySessionId is { Length: > 0 } abandoned)
-                await reporter.CleanupAsync(abandoned, TimeSpan.FromSeconds(1.5)).ConfigureAwait(false);
+            await cleanup.ConfigureAwait(false);
+            if (epoch != Volatile.Read(ref generation))
+            {
+                Post(() => { Stop(entry); return Task.CompletedTask; });
+                return;
+            }
             var candidate = await preparer.ResolveCandidateAsync(account, entry.Prepared, candidateIndex, preparation.Token).ConfigureAwait(false);
-            Post(() => closing || epoch != generation ? Task.CompletedTask : LoadAsync(entry, candidate, append));
+            Post(() =>
+            {
+                if (!closing && epoch == generation) return LoadAsync(entry, candidate, append);
+                Stop(entry);
+                return Task.CompletedTask;
+            });
         }
         catch (Exception exception)
         {
-            if (entry.Prepared.Candidates[candidateIndex].PlayMethod == "Transcode" &&
-                entry.Prepared.PlaybackInfo.PlaySessionId is { Length: > 0 } failedSession)
-                await reporter.CleanupAsync(failedSession, TimeSpan.FromSeconds(1.5)).ConfigureAwait(false);
             Post(() =>
             {
-                if (closing || epoch != generation) return Task.CompletedTask;
+                if (closing || epoch != generation) { Stop(entry); return Task.CompletedTask; }
                 log?.Invoke(SafeError(exception));
                 return ResolveAsync(entry, candidateIndex + 1, append);
             });
@@ -262,11 +303,19 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
             entry.NativeFailureLogged = false;
             entry.Loaded = false;
             entry.WasAppended = append;
+            if (!append)
+            {
+                // 仅在替换成功后释放被丢弃的预载。原片仍要处理迟到的 END_FILE。
+                foreach (var old in loaded.Values.ToArray())
+                    if (old != active && old != entry) Stop(old);
+                loaded.Clear();
+                externalPlaylist.Clear();
+                if (active is { Ended: false } current) loaded[current.NativeId] = current;
+            }
             loaded[entry.NativeId] = entry;
             preparing.Remove(entry.Index);
             if (engine.Kind == EngineKind.External)
             {
-                if (!append) externalPlaylist.Clear();
                 externalPlaylist[entry.Index] = entry;
             }
             if (append)
@@ -281,7 +330,10 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
             }
             else
             {
-                switching = false;
+                // Replace 成功才作废原列表及其预取。等 START_FILE 接手后再响应旧片的结束事件。
+                AdvanceGeneration();
+                appended = null;
+                switching = true;
                 Update(snapshot with { Phase = PlayerPhase.Opening, IsSlowOpening = false });
                 slowTimer?.Dispose();
                 var id = entry.NativeId;
@@ -300,9 +352,29 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
         }
     }
 
+    public void ReportVideoBindingFailure(IPlayerEngine owner, int hresult, Func<bool> isCurrent) => Post(async () =>
+    {
+        if (closing || snapshot.Phase == PlayerPhase.Failed || !ReferenceEquals(engine, owner) ||
+            owner.Kind != EngineKind.Embedded || !isCurrent()) return;
+        AdvanceGeneration();
+        slowTimer?.Dispose();
+        progressTimer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        foreach (var entry in preparedEntries.ToArray()) Stop(entry);
+        Fail(new(AppErrorKind.Player, ErrorCodes.PlaybackFailed, "视频画面绑定失败，请重试。", true,
+            VideoBindingStage, DiagnosticId: hresult.ToString("X8", CultureInfo.InvariantCulture)));
+        await StopEngineAsync(owner).ConfigureAwait(false);
+    });
+
+    private async Task StopEngineAsync(IPlayerEngine owner)
+    {
+        try { await owner.CommandAsync(StopCommand, CancellationToken.None).ConfigureAwait(false); }
+        catch (Exception exception) { log?.Invoke(SafeError(exception)); }
+    }
+
     private async Task HandleAsync(EngineEvent message)
     {
-        if (finalized) return;
+        // 画面绑定失败后，stop 产生的归零和结束事件不能覆盖重试位置或触发连播。
+        if (finalized || snapshot is { Phase: PlayerPhase.Failed, Error.Stage: VideoBindingStage }) return;
         switch (message)
         {
             case EngineEvent.StartFile start when loaded.TryGetValue(start.EntryId, out var entry):
@@ -323,7 +395,10 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
                     preparedEntries.Add(entry);
                 }
                 ClearTimeline();
+                CancelPendingSeek();
                 active = entry; appended = appended == entry ? null : appended;
+                entry.NativeSeeking = entry.AwaitingSeekPosition = false;
+                entry.Seekable = entry.PartiallySeekable = null;
                 ResetTrackEntry(entry);
                 if (!entry.VideoQualityPrepared) entry.VideoQualityMode = ResolveVideoQualityMode(entry.Prepared.Entry);
                 if (engine?.Kind == EngineKind.External) appended = ExternalNext(entry.Index);
@@ -332,15 +407,14 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
                     PositionTicks = entry.PositionTicks, DurationTicks = entry.Prepared.Entry.DurationTicks ?? 0,
                     Phase = PlayerPhase.Opening, Error = null, AudioTracks = [], SubtitleTracks = [],
                     SelectedAudioTrackId = null, SelectedSubtitleTrackId = null, BufferedRanges = [], IsSlowOpening = false,
-                    EntryGeneration = entry.Generation, SubtitleDelaySeconds = 0 });
+                    EntryGeneration = entry.Generation, SubtitleDelaySeconds = 0, IsSeeking = false });
                 Update(snapshot with { IsVideoQualityChanging = engine is IVideoQualityEngine && engine.Kind == EngineKind.Embedded,
                     VideoQualityError = entry.VideoQualityPreparationError });
                 if (entry.WasAppended && engine is { Kind: not EngineKind.External })
                 {
                     entry.WasAppended = false;
                     // 自动切集后移除已经结束的第一项，只保留当前项与随后追加项。
-                    if (loaded.Values.Any(value => value.Ended && value.Index < entry.Index))
-                        await engine.CommandAsync(RemoveOldEntryCommand, lifetime.Token).ConfigureAwait(false);
+                    await engine.CommandAsync(RemoveOldEntryCommand, lifetime.Token).ConfigureAwait(false);
                 }
                 break;
             case EngineEvent.FileLoaded file when active is { Ended: false } current && !closing:
@@ -356,16 +430,18 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
                 }
                 if (engine is IVideoQualityEngine && engine.Kind == EngineKind.Embedded)
                     StartVideoQualityChange(current, current.VideoQualityMode, null, lifetime.Token, current.VideoQualityPreparationError);
-                TrackPreparation(LoadSubtitlesAsync(current));
+                current.SubtitleLoad ??= CancellationTokenSource.CreateLinkedTokenSource(account.Token, lifetime.Token);
+                TrackPreparation(LoadSubtitlesAsync(current, current.SubtitleLoad.Token));
                 if (engine?.Kind == EngineKind.Embedded)
                 {
                     try { await ResetSubtitleDelayAsync().ConfigureAwait(false); }
                     catch (Exception) { LogSubtitleFailure("playback.subtitle_delay_reset_failed"); }
-                    TrackPreparation(LoadLocalSubtitlesAsync(current));
+                    TrackPreparation(LoadLocalSubtitlesAsync(current, current.SubtitleLoad.Token));
                     await ApplyTrackSelectionAsync().ConfigureAwait(false);
                 }
                 break;
             case EngineEvent.PlaybackRestart when active is { Loaded: true, Ended: false } started && !closing:
+                started.NativeSeeking = false;
                 if (!started.Confirmed)
                 {
                     started.Confirmed = true; hasConfirmedPlayback = true; consecutiveSkips = 0;
@@ -379,7 +455,7 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
                     progressTimer.Change(TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(10));
                     if (appended is null) Prepare(started.Index + 1, 0, append: true);
                 }
-                else Update(snapshot with { IsSeeking = false });
+                else Update(snapshot with { IsSeeking = pendingSeek is not null });
                 break;
             case EngineEvent.EndFile end when loaded.TryGetValue(end.EntryId, out var endedEntry):
                 if (end.Reason == EngineEndReason.Redirect) break;
@@ -394,6 +470,9 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
                 }
                 if (!endedEntry.Confirmed && end.Reason == EngineEndReason.Error && !closing)
                 {
+                    ReleaseSubtitles(endedEntry);
+                    endedEntry.Loaded = false;
+                    endedEntry.TrackIndexes.Clear();
                     loaded.Remove(end.EntryId);
                     if (active == endedEntry) active = null;
                     if (appended == endedEntry) appended = null;
@@ -412,7 +491,7 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
                 }
                 else if (end.Reason == EngineEndReason.Error)
                     Fail(new(AppErrorKind.Player, ErrorCodes.PlaybackFailed,
-                        $"播放意外中断，已保存最新进度。（错误代码：{end.Error.ToString(CultureInfo.InvariantCulture)}）",
+                        $"播放意外中断，请重试。（错误代码：{end.Error.ToString(CultureInfo.InvariantCulture)}）",
                         true, "playback.end-file", end.Error, endedEntry.LastNativeFailure?.DiagnosticId));
                 break;
             case EngineEvent.PropertyChanged property when !closing:
@@ -448,44 +527,72 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
     private void PreparationFailed(PlaybackEntry entry, int index, bool append, AppError error)
     {
         preparing.Remove(index);
-        switching = false;
+        if (!append) switching = false;
         if (append || hasConfirmedPlayback)
         {
             scheduler.TryEnqueue(() => { if (!finalized) skipped(entry, error); });
+            if (!append && KeepNativePlaylist(index)) return;
             if (++consecutiveSkips <= 3 && index + 1 < snapshot.Entries.Length)
             { Prepare(index + 1, 0, append && active is { Ended: false }); return; }
             if (active is { Confirmed: true, Ended: false }) return;
         }
         Fail(error);
     }
-    private async Task LoadSubtitlesAsync(LoadedEntry entry)
+
+    private bool KeepNativePlaylist(int failedIndex)
     {
-        if (entry.Candidate is null) return;
-        ImmutableArray<ResolvedSubtitle> subtitles = [];
-        using var preparation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, account.Token);
+        if (active is not { } current) return false;
+        // 原片已结束时只等待已有预载项的 START_FILE，不能恢复旧片的播放态。
+        if (current.Ended) return appended is not null;
+        // 手动跳集尚未替换原片。如果原生连播已切到新片，保留它自己的打开或播放状态。
+        if (current.Confirmed && snapshot.Phase == PlayerPhase.Interstitial)
+        {
+            Update(snapshot with { Phase = PlayerPhase.Playing, IsSlowOpening = false });
+            // 跳集准备期间收到的轨道列表尚未应用偏好。
+            Post(ApplyTrackSelectionAsync);
+            if (appended is null && failedIndex != current.Index + 1)
+                Prepare(current.Index + 1, 0, append: true);
+        }
+        return true;
+    }
+
+    private async Task LoadSubtitlesAsync(LoadedEntry entry, CancellationToken token)
+    {
+        if (entry.Candidate is not { } candidate) return;
+        var expected = entry.Generation;
         try
         {
-            subtitles = await preparer.ResolveSubtitlesAsync(account, entry.Prepared, entry.Candidate, preparation.Token).ConfigureAwait(false);
-            var ready = subtitles;
-            if (!Post(async () =>
+            await foreach (var subtitle in preparer.ResolveSubtitlesAsync(account, entry.Prepared, candidate, token).ConfigureAwait(false))
             {
-                if (closing || active != entry || entry.Ended) { await preparer.ReleaseSubtitlesAsync(ready).ConfigureAwait(false); return; }
-                entry.Subtitles = ready;
-                foreach (var subtitle in ready)
-                    if (engine is not null)
-                        try
-                        {
-                            await AddSubtitleAsync(entry, subtitle.LocalPath, subtitle.Subtitle.Title,
-                                subtitle.Subtitle.Language).ConfigureAwait(false);
-                        }
-                        catch (Exception) { LogSubtitleFailure("playback.server_subtitle_load_failed"); }
-            })) await preparer.ReleaseSubtitlesAsync(ready).ConfigureAwait(false);
+                if (Post(async () =>
+                {
+                    if (closing || active != entry || entry.Ended || entry.Generation != expected || !IsNativeEntryCurrent(entry))
+                    {
+                        await preparer.ReleaseSubtitlesAsync([subtitle]).ConfigureAwait(false);
+                        return;
+                    }
+                    entry.Subtitles = entry.Subtitles.Add(subtitle);
+                    try
+                    {
+                        await AddSubtitleAsync(entry, subtitle.LocalPath, subtitle.Subtitle.Title, subtitle.Subtitle.Language).ConfigureAwait(false);
+                    }
+                    catch (Exception) { LogSubtitleFailure("playback.server_subtitle_load_failed"); }
+                })) continue;
+                await preparer.ReleaseSubtitlesAsync([subtitle]).ConfigureAwait(false);
+                break;
+            }
         }
-        catch (Exception exception)
-        {
-            await preparer.ReleaseSubtitlesAsync(subtitles).ConfigureAwait(false);
-            if (!preparation.IsCancellationRequested) log?.Invoke(SafeError(exception));
-        }
+        catch (Exception exception) { if (!token.IsCancellationRequested) log?.Invoke(SafeError(exception)); }
+    }
+
+    private void ReleaseSubtitles(LoadedEntry entry)
+    {
+        entry.SubtitleLoad?.Cancel();
+        entry.SubtitleLoad?.Dispose();
+        entry.SubtitleLoad = null;
+        if (entry.Subtitles.IsEmpty) return;
+        Track(background, preparer.ReleaseSubtitlesAsync(entry.Subtitles));
+        entry.Subtitles = [];
     }
 
     private PlaybackReport Payload(LoadedEntry entry, string? eventName = null) => new()
@@ -493,6 +600,7 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
         ItemId = entry.Prepared.Entry.ItemId, MediaSourceId = entry.Candidate?.Candidate.MediaSource.Id,
         LiveStreamId = entry.Candidate?.Candidate.MediaSource.LiveStreamId, PlaySessionId = entry.Prepared.PlaybackInfo.PlaySessionId,
         PlayMethod = entry.Candidate?.Candidate.PlayMethod ?? "DirectPlay", PositionTicks = entry.PositionTicks,
+        CanSeek = entry.Seekable == true && entry.PartiallySeekable == false,
         PlaybackStartTimeTicks = entry.StartTimeTicks, IsPaused = snapshot.IsPaused, IsMuted = snapshot.IsMuted,
         VolumeLevel = snapshot.Volume, PlaybackRate = snapshot.PlaybackRate, EventName = eventName,
         PlaylistIndex = entry.Index, PlaylistLength = snapshot.Entries.Length,
@@ -505,22 +613,33 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
     {
         if (entry.Ended) return;
         entry.Ended = true;
-        if (entry == active) ClearTimeline();
+        preparedEntries.Remove(entry);
+        // 外置 mpv 支持从原生播放列表回跳，保留仍在其列表里的条目。
+        if (externalPlaylist.GetValueOrDefault(entry.Index) != entry && loaded.GetValueOrDefault(entry.NativeId) == entry)
+            loaded.Remove(entry.NativeId);
+        if (entry == active)
+        {
+            CancelPendingSeek();
+            ClearTimeline();
+        }
         if (entry.Confirmed)
         {
-            lastStop = Task.WhenAll(lastStop, reporter.StoppedAsync(entry.ReportId, entry.Prepared.Entry, Payload(entry),
+            TrackStop(reporter.StoppedAsync(entry.ReportId, entry.Prepared.Entry, Payload(entry),
                 entry.Candidate?.Candidate.PlayMethod == "Transcode",
                 closeReason == PlaybackEndReason.AppShutdown ? TimeSpan.FromSeconds(1.5) : TimeSpan.FromSeconds(3)));
-            Observe(lastStop);
         }
         else if ((entry.Candidate?.Candidate.PlayMethod == "Transcode" ||
             entry.Candidate is null && entry.CandidateIndex < entry.Prepared.Candidates.Length && entry.Prepared.Candidates[entry.CandidateIndex].PlayMethod == "Transcode") &&
             entry.Prepared.PlaybackInfo.PlaySessionId is { Length: > 0 } sessionId)
         {
-            lastStop = Task.WhenAll(lastStop, reporter.CleanupAsync(sessionId, TimeSpan.FromSeconds(1.5)));
-            Observe(lastStop);
+            TrackStop(reporter.CleanupAsync(sessionId, TimeSpan.FromSeconds(1.5)));
         }
-        if (!entry.Subtitles.IsEmpty) background.Add(preparer.ReleaseSubtitlesAsync(entry.Subtitles));
+        ReleaseSubtitles(entry);
+    }
+    private void TrackStop(Task work)
+    {
+        lastStop = lastStop.IsCompletedSuccessfully ? work : Task.WhenAll(lastStop, work);
+        Observe(work);
     }
     private void Progress(string eventName)
     {
@@ -535,9 +654,7 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
         switch (change.Property)
         {
             case EngineProperty.TimePosition when number is { } seconds && double.IsFinite(seconds) && seconds >= 0 && seconds < TimeSpan.MaxValue.TotalSeconds:
-                var ticks = TimeSpan.FromSeconds(seconds).Ticks;
-                if (active is { Ended: false } current) current.PositionTicks = ticks;
-                Update(snapshot with { PositionTicks = ticks }, throttle: true); break;
+                AcceptPosition(TimeSpan.FromSeconds(seconds).Ticks); break;
             case EngineProperty.Duration when number is { } duration && double.IsFinite(duration) && duration >= 0 && duration < TimeSpan.MaxValue.TotalSeconds:
                 Update(snapshot with { DurationTicks = TimeSpan.FromSeconds(duration).Ticks }); break;
             case EngineProperty.Pause when flag is { } pause:
@@ -546,7 +663,14 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
                 if (pauseChanged && engine?.Kind == EngineKind.External) Progress(pause ? "Pause" : "Unpause");
                 break;
             case EngineProperty.PausedForCache when flag is { } buffering: Update(snapshot with { IsBuffering = buffering }); break;
-            case EngineProperty.Seeking when flag is { } seeking: Update(snapshot with { IsSeeking = seeking }); break;
+            case EngineProperty.Seeking when flag is { } seeking && active is { Ended: false } moving:
+                moving.NativeSeeking = seeking;
+                if (seeking && moving.Confirmed) moving.AwaitingSeekPosition = true;
+                Update(snapshot with { IsSeeking = seeking || pendingSeek is not null }); break;
+            case EngineProperty.Seekable when active is { Ended: false } source:
+                source.Seekable = flag; break;
+            case EngineProperty.PartiallySeekable when active is { Ended: false } partial:
+                partial.PartiallySeekable = flag; break;
             case EngineProperty.Speed when (engine?.Kind == EngineKind.External || active is { Loaded: true }) && number is { } speed && double.IsFinite(speed) && speed > 0:
                 Update(snapshot with { PlaybackRate = speed }); break;
             case EngineProperty.Volume when (engine?.Kind == EngineKind.External || active is { Loaded: true }) && number is { } volume && double.IsFinite(volume):
@@ -590,10 +714,11 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
     }
     private void Fail(AppError error)
     {
+        CancelPendingSeek();
         CancelVideoQualityChange();
         ClearTimeline();
         log?.Invoke(error);
-        Update(snapshot with { Phase = PlayerPhase.Failed, Error = error, IsSlowOpening = false });
+        Update(snapshot with { Phase = PlayerPhase.Failed, Error = error, IsSlowOpening = false, IsSeeking = false });
         // 外部播放没有 Mambo 控制页可供关闭，失败后自行释放窗口及会话。
         if (snapshot.EngineKind == EngineKind.External) Post(() => BeginCloseAsync(PlaybackEndReason.Failed));
     }
@@ -634,16 +759,16 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
     private async Task BeginCloseAsync(PlaybackEndReason reason)
     {
         if (closing) return;
-        closing = true; closeReason = reason; generation++;
+        closing = true; closeReason = reason; AdvanceGeneration();
+        CancelPendingSeek();
         ClearTimeline();
         CancelVideoQualityChange();
         if (reason == PlaybackEndReason.AppShutdown) reporter.BeginShutdown(TimeSpan.FromSeconds(1.5));
         slowTimer?.Dispose(); progressTimer?.Dispose();
-        Update(snapshot with { Phase = PlayerPhase.Closing, IsSlowOpening = false });
+        Update(snapshot with { Phase = PlayerPhase.Closing, IsSlowOpening = false, IsSeeking = false });
         if (engine is not null && active is { Ended: false })
         {
-            try { await engine.CommandAsync(StopCommand, CancellationToken.None).ConfigureAwait(false); }
-            catch (Exception exception) { log?.Invoke(SafeError(exception)); }
+            await StopEngineAsync(engine).ConfigureAwait(false);
             closeTimer = clock.CreateTimer(_ => Post(FinalizeCloseAsync), null, TimeSpan.FromSeconds(2), Timeout.InfiniteTimeSpan);
         }
         else await FinalizeCloseAsync().ConfigureAwait(false);
@@ -654,8 +779,6 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
         finalized = true; closeTimer?.Dispose();
         notificationTimer?.Dispose();
         lifetime.Cancel();
-        try { await Task.WhenAll(preparationWork.ToArray()).ConfigureAwait(false); }
-        catch (Exception exception) { log?.Invoke(SafeError(exception)); }
         Exception? finalError = null;
         void RecordFailure(Exception exception)
         {
@@ -667,9 +790,15 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
             try { Stop(entry); }
             catch (Exception exception) { RecordFailure(exception); }
         }
+        try { await Task.WhenAll(preparationWork).ConfigureAwait(false); }
+        catch (Exception exception) { RecordFailure(exception); }
+        preparationWork.Clear();
         if (active is { } current) StopEntry(current);
-        foreach (var prepared in preparedEntries) StopEntry(prepared);
+        foreach (var prepared in preparedEntries.ToArray()) StopEntry(prepared);
+        AppError? progressError = null;
         try { await lastStop.ConfigureAwait(false); }
+        // 播放进度写入失败需通知用户，但不能阻断注销、换片或退出。引擎释放错误仍由 CloseAsync 返回。
+        catch (AppException error) when (error.Error.Kind == AppErrorKind.Persistence) { progressError = error.Error; }
         catch (Exception exception) { RecordFailure(exception); }
         if (Detaching is { } detach)
         {
@@ -687,9 +816,14 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
         }
         try { await Task.WhenAll(background.ToArray()).ConfigureAwait(false); }
         catch (Exception exception) { RecordFailure(exception); }
+        background.Clear();
+        loaded.Clear();
+        externalPlaylist.Clear();
+        active = appended = null;
         try { await reporter.DisposeAsync().ConfigureAwait(false); }
         catch (Exception exception) { RecordFailure(exception); }
-        Update(snapshot with { Phase = PlayerPhase.Closed, IsBuffering = false, IsSeeking = false });
+        Update(snapshot with { Phase = PlayerPhase.Closed, IsBuffering = false, IsSeeking = false,
+            Error = snapshot.Error ?? progressError });
         scheduler.TryEnqueue(() => EngineChanged?.Invoke(null));
         ended(this, closeReason);
         inbox.Writer.TryComplete();
@@ -700,13 +834,6 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
     public Task TogglePauseAsync(CancellationToken cancellationToken = default) => Command(async () =>
     { var pause = !snapshot.IsPaused; await SetAsync("pause", new MpvValue.Flag(pause)).ConfigureAwait(false);
       Update(snapshot with { IsPaused = pause }); Progress(pause ? "Pause" : "Unpause"); }, cancellationToken);
-    public Task SeekAsync(TimeSpan position, CancellationToken cancellationToken = default) => Command(async () =>
-    {
-        if (position < TimeSpan.Zero) throw InvalidCommand();
-        await EngineRequired.CommandAsync(new[] { "seek", position.TotalSeconds.ToString("F3", CultureInfo.InvariantCulture), "absolute" }, lifetime.Token).ConfigureAwait(false);
-        if (active is { } current) current.PositionTicks = position.Ticks;
-        Update(snapshot with { PositionTicks = position.Ticks, IsSeeking = true }); Progress("TimeUpdate");
-    }, cancellationToken);
     public Task SetRateAsync(double rate, CancellationToken cancellationToken = default) => Command(async () =>
     { if (!double.IsFinite(rate) || rate is < 0.25 or > 4) throw InvalidCommand();
       await SetAsync("speed", new MpvValue.Number(rate)).ConfigureAwait(false); desiredRate = rate;
@@ -767,7 +894,7 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
         Update(snapshot with { IsVideoQualityChanging = true, VideoQualityError = retainedError });
         var previous = videoQualityWork;
         videoQualityWork = ApplyVideoQualityAsync(previous, quality, change);
-        background.Add(videoQualityWork);
+        Track(background, videoQualityWork);
     }
 
     private async Task ApplyVideoQualityAsync(Task previous, IVideoQualityEngine quality, VideoQualityChange change)
@@ -879,10 +1006,15 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
     {
         if (index < 0 || index >= snapshot.Entries.Length) throw InvalidCommand();
         if (index == snapshot.CurrentEntryIndex) return;
+        var owner = EngineRequired;
         CancelVideoQualityChange();
         if (appended is { } next && next.Index == index)
-        { switching = true; await EngineRequired.CommandAsync(NextCommand, lifetime.Token).ConfigureAwait(false); }
-        else { generation++; appended = null; Prepare(index, 0, false); }
+        {
+            await owner.CommandAsync(NextCommand, lifetime.Token).ConfigureAwait(false);
+            if (owner.Kind == EngineKind.Embedded || switching) AdvanceGeneration(); // 放弃仍在准备中的跳集请求。
+            switching = true;
+        }
+        else { AdvanceGeneration(); Prepare(index, 0, false); }
     }
     public Task StepFrameAsync(FrameStepDirection direction, CancellationToken cancellationToken = default) => Command(async () =>
     { if (!Enum.IsDefined(direction)) throw InvalidCommand(); await EngineRequired.CommandAsync(new[] {
@@ -891,8 +1023,8 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
     {
         if (snapshot.Phase != PlayerPhase.Failed) return;
         CancelVideoQualityChange();
-        generation++;
-        foreach (var prepared in preparedEntries) Stop(prepared);
+        AdvanceGeneration();
+        foreach (var prepared in preparedEntries.ToArray()) Stop(prepared);
         try { await lastStop.ConfigureAwait(false); }
         catch (Exception exception) { log?.Invoke(SafeError(exception)); }
         lastStop = Task.CompletedTask;
@@ -906,7 +1038,14 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
         Initialize();
     }, cancellationToken);
     public async ValueTask DisposeAsync() => await CloseAsync(PlaybackEndReason.AppShutdown).ConfigureAwait(false);
-    private void TrackPreparation(Task work) { preparationWork.Add(work); background.Add(work); }
+    private void TrackPreparation(Task work) => Track(preparationWork, work);
+
+    // 仅由会话消息循环维护。失败任务仍交给关闭路径观察并上报。
+    private static void Track(List<Task> tasks, Task work)
+    {
+        tasks.RemoveAll(static task => task.IsCompletedSuccessfully);
+        if (!work.IsCompletedSuccessfully) tasks.Add(work);
+    }
     private static AppException InvalidCommand() => new(new(AppErrorKind.Contract, ErrorCodes.InvalidArgument, "播放操作参数无效。", false));
     internal static AppError SafeError(Exception exception) => exception is AppException safe ? safe.Error
         : new(AppErrorKind.Player, ErrorCodes.PlaybackFailed, exception is OperationCanceledException ? "播放准备已取消。" : "播放失败，请重试。", true);
@@ -934,6 +1073,7 @@ public sealed partial class PlaybackSession : IPlaybackSession, IAsyncDisposable
         public long PositionTicks { get; set; }
         public long StartTimeTicks { get; set; }
         public Dictionary<(TrackKind, string), int> TrackIndexes { get; } = [];
+        public CancellationTokenSource? SubtitleLoad { get; set; }
         public ImmutableArray<ResolvedSubtitle> Subtitles { get; set; } = [];
     }
 }

@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Mambo.Core.Playback;
 
 namespace Mambo.Player.LibMpv;
 
@@ -35,17 +36,6 @@ internal struct MpvNode
 internal struct MpvNodeList { public int Count; public nint Values; public nint Keys; }
 [StructLayout(LayoutKind.Sequential)]
 internal struct MpvByteArray { public nint Data; public nuint Size; }
-
-// 只保存已经复制的托管值，绝不保存 mpv_wait_event 的借用指针。
-public abstract record MpvValue
-{
-    public sealed record Text(string Value) : MpvValue;
-    public sealed record WholeNumber(long Value) : MpvValue;
-    public sealed record Number(double Value) : MpvValue;
-    public sealed record Flag(bool Value) : MpvValue;
-    public sealed record Array(IReadOnlyList<MpvValue?> Values) : MpvValue;
-    public sealed record Map(IReadOnlyDictionary<string, MpvValue?> Values) : MpvValue;
-}
 
 public abstract record MpvMessage
 {

@@ -49,15 +49,17 @@ internal static partial class UiLabSmoke
         }
         finally
         {
-            var dialog = window.Shell.FindName("Dialogs").As<DialogHost>();
             using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            do
+            if (window.Shell.CreatedDialog is { } dialog)
             {
-                if (dialog.IsPresented) InvokeMotionButton(dialog.FindName("CancelButton").As<Button>());
-                await AwaitNextRenderingAsync(cleanup.Token);
-                await dialog.PendingTransition.WaitAsync(cleanup.Token);
-                await AwaitNextRenderingAsync(cleanup.Token);
-            } while (dialog.IsPresented || window.Services.GetRequiredService<DialogService>().IsOpen);
+                do
+                {
+                    if (dialog.IsPresented) InvokeMotionButton(dialog.FindName("CancelButton").As<Button>());
+                    await AwaitNextRenderingAsync(cleanup.Token);
+                    await dialog.PendingTransition.WaitAsync(cleanup.Token);
+                    await AwaitNextRenderingAsync(cleanup.Token);
+                } while (dialog.IsPresented || window.Services.GetRequiredService<DialogService>().IsOpen);
+            }
             var playback = window.Services.GetRequiredService<IPlaybackService>();
             if (playback.Current is { } session)
                 await session.CloseAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5), CancellationToken.None);
@@ -317,7 +319,7 @@ internal static partial class UiLabSmoke
             await Task.Delay(120, token);
 
             var subPanel = player.ShowMenuForSmoke(tracks: true);
-            await MotionUntilAsync(() => player.HasOpenMenu && subPanel.SubtitleControls.IsVisible, token);
+            await MotionUntilAsync(() => player.HasOpenMenu && subPanel.Editor is not null, token);
             await Task.Delay(260, token);
             await ShotAsync(window, directory, "player-light-subtitles", new UiLabReport(), token);
 
@@ -727,11 +729,11 @@ internal static partial class UiLabSmoke
         var services = window.Services;
         var navigation = services.GetRequiredService<Navigator>();
         report.Stage = "DialogQueue";
-        var dialog = window.Shell.FindName("Dialogs").As<DialogHost>();
         var dialogs = services.GetRequiredService<DialogService>();
         window.Shell.Sidebar.FocusNavigation();
         var priorFocus = FocusManager.GetFocusedElement(window.Shell.XamlRoot);
         var first = dialogs.ConfirmAsync(new ConfirmRequest("第一项确认", "本地呈现诊断", "确认"));
+        var dialog = window.Shell.CreatedDialog ?? throw new InvalidOperationException("首次确认没有创建对话框。");
         var second = dialogs.ConfirmAsync(new ConfirmRequest("第二项确认", "请求按队列呈现", "确认"));
         await dialog.PendingTransition.WaitAsync(token);
         await AwaitNextRenderingAsync(token);

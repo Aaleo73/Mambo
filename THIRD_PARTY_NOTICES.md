@@ -19,7 +19,7 @@ Mambo 使用下列第三方组件。本应用使用 **MiSans 字体**。各组�
 | MiSans Regular / Medium / Semibold / Bold | 本仓库 `src/Mambo.App/Assets/Fonts/`；[小米官方许可](https://hyperos.mi.com/font-download/MiSans%E5%AD%97%E4%BD%93%E7%9F%A5%E8%AF%86%E4%BA%A7%E6%9D%83%E8%AE%B8%E5%8F%AF%E5%8D%8F%E8%AE%AE.pdf) | 小米科技有限责任公司 MiSans 字体知识产权许可协议；完整官方 PDF 为 `MiSans-license.pdf`。字体随应用分发，未修改或独立销售 |
 | Feather Icons | 4.29.2；[上游图标库](https://github.com/feathericons/feather/tree/v4.29.2)；`Themes/Icons.xaml` 中的线性路径适配为 WinUI Geometry | MIT，© 2013–2023 Cole Bemis；完整许可 `Feather-4.29.2-LICENSE.txt` |
 
-Microsoft.Windows.CsWin32、xUnit、测试 SDK 等开发/测试工具不作为独立程序集随 Native AOT 应用分发。最终文件清单及哈希见发布目录 `release-manifest.json`。
+xUnit 和 Microsoft.Testing.Platform 仅用于测试。最终文件清单及哈希见发布目录 `release-manifest.json`。
 
 安装器由 Inno Setup 6.7.3 生成，© Jordan Russell / Martijn Laan，许可原文附 `Inno-Setup-license.txt`。简体中文语言资源原样取自 [官方仓库该版本的贡献翻译](https://github.com/jrsoftware/issrc/blob/is-6_7_3/Files/Languages/Unofficial/ChineseSimplified.isl)，保留 Zhenghan Yang 的来源声明；文件 SHA-256 为 `7d544b9bb1d142cfa11f2e5d3cc8abe2e55f8e066c5124e3772675aa236e1278`。编译器安装不自带此贡献翻译，仓库单独固定该文件，避免依赖本机额外语言配置。
 

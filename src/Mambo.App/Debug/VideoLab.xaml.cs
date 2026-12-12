@@ -8,10 +8,8 @@ using Mambo.App.Platform;
 using Mambo.App.Composition;
 using Mambo.Core.Playback;
 using Mambo.Player.LibMpv;
-using MpvValue = Mambo.Core.Playback.MpvValue;
 using Mambo.Core.Contracts;
 using Microsoft.Extensions.DependencyInjection;
-using HdrMode = Mambo.App.Video.HdrMode;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -435,7 +433,7 @@ public sealed partial class VideoLab : UserControl
         if (HdrBox.SelectedIndex < 0) return;
         hdr?.SetMode((HdrMode)HdrBox.SelectedIndex);
         if (backendServices is { } services)
-            await GuardAsync(() => services.GetRequiredService<ISettingsService>().UpdateAsync(value => value with { HdrMode = (Mambo.Core.Contracts.HdrMode)HdrBox.SelectedIndex }));
+            await GuardAsync(() => services.GetRequiredService<ISettingsService>().UpdateAsync(value => value with { HdrMode = (HdrMode)HdrBox.SelectedIndex }));
     }
     private void CursorChanged(object sender, RoutedEventArgs args) => Surface.HideCursor(((ToggleSwitch)sender).IsOn);
     private void FullscreenClicked(object sender, RoutedEventArgs args)
@@ -511,15 +509,7 @@ public sealed partial class VideoLab : UserControl
                 GC.Collect();
                 GC.WaitForPendingFinalizers();
                 GC.Collect();
-                using var process = Process.GetCurrentProcess();
-                process.Refresh();
-                measurements.Add(new LifecycleSample
-                {
-                    Cycle = i + 1, Handles = process.HandleCount,
-                    PrivateBytes = process.PrivateMemorySize64, WorkingSetBytes = process.WorkingSet64,
-                    Threads = process.Threads.Count,
-                    HandleTypes = HandleDiagnostics.Capture(),
-                });
+                measurements.Add(LifecycleSample.Capture(i + 1));
             }
             StatusText.Text = $"创建 / 销毁已完成 {i + 1} / {cycles} 次。";
         }
@@ -652,16 +642,7 @@ public sealed partial class VideoLab : UserControl
             GC.Collect();
             GC.WaitForPendingFinalizers();
             GC.Collect();
-            using (var process = Process.GetCurrentProcess())
-            {
-                process.Refresh();
-                report.Settled = new LifecycleSample
-                {
-                    Cycle = cycles, Handles = process.HandleCount, Threads = process.Threads.Count,
-                    PrivateBytes = process.PrivateMemorySize64, WorkingSetBytes = process.WorkingSet64,
-                    HandleTypes = HandleDiagnostics.Capture(),
-                };
-            }
+            report.Settled = LifecycleSample.Capture(cycles);
             report.PipelinePassed = report.Bound && report.ResizeMatched && report.FullscreenMatched && report.VideoQualityModesVerified;
             if (report.Lifecycle.Count > 0 && report.Settled is { } final)
             {
@@ -716,6 +697,17 @@ internal sealed class VideoLabReport
 
 internal sealed class LifecycleSample
 {
+    internal static LifecycleSample Capture(int cycle)
+    {
+        using var process = Process.GetCurrentProcess();
+        return new()
+        {
+            Cycle = cycle, Handles = process.HandleCount, Threads = process.Threads.Count,
+            PrivateBytes = process.PrivateMemorySize64, WorkingSetBytes = process.WorkingSet64,
+            HandleTypes = HandleDiagnostics.Capture(),
+        };
+    }
+
     public int Cycle { get; set; }
     public int Handles { get; set; }
     public int Threads { get; set; }

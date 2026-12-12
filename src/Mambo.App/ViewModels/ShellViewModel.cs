@@ -56,7 +56,7 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
     private readonly Navigator navigator;
     private IQuery<ImmutableArray<MediaLibrary>>? libraries;
     private CancellationTokenSource? accountScope;
-    private string? accountKey;
+    private (string ServerId, string UserId)? accountKey;
     private bool sessionKnown;
 
     public ShellViewModel(ISessionService session, ILibraryService library, Navigator navigator)
@@ -131,7 +131,7 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
         var current = session.Current;
         State = !sessionKnown && session.State == SessionState.LoggedOut ? SessionState.Restoring : session.State;
         IsLoggedIn = session.State == SessionState.LoggedIn || (current is not null && session.State == SessionState.Restoring);
-        var key = current is null ? null : current.ServerId + "|" + current.UserId;
+        (string, string)? key = current is null ? null : (current.ServerId, current.UserId);
         if (key == accountKey && !initial) return;
         var changed = key != accountKey;
         accountKey = key;
@@ -143,7 +143,11 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
             libraries.Updated += OnLibrariesUpdated;
             OnLibrariesUpdated(null, EventArgs.Empty);
         }
-        if (changed && !initial) AccountChanged?.Invoke(this, EventArgs.Empty);
+        if (changed && !initial)
+        {
+            SearchText = "";
+            AccountChanged?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     private void OnLibrariesUpdated(object? sender, EventArgs e)

@@ -13,7 +13,7 @@ namespace Mambo.App.Views.Controls;
 /// 分段选择：一条轨道里等宽排列几个 RadioButton，选中的那个下面垫一块滑块，切换时滑块滑过去。
 /// 轨道和滑块是面板自己加的前两个子元素，外观取自 SegmentTrackStyle / SegmentThumbStyle。
 /// </summary>
-public sealed partial class SegmentGroup : Panel
+public sealed partial class SegmentGroup : Panel, IMotionParticipant
 {
     private const double Inset = 3;
     private readonly Border track;
@@ -64,6 +64,8 @@ public sealed partial class SegmentGroup : Panel
     }
 
     private void OnChecked(object sender, RoutedEventArgs e) => Place(animate: true);
+
+    void IMotionParticipant.SettleMotion() => Place(animate: false);
 
     protected override Size MeasureOverride(Size availableSize)
     {

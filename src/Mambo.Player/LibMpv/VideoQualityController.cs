@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Mambo.Core.Contracts;
+using Mambo.Core.Playback;
 
 namespace Mambo.Player.LibMpv;
 
@@ -46,7 +47,7 @@ internal sealed class VideoQualityController : IAsyncDisposable
         }
         catch (Exception error) when (error is not (OperationCanceledException or AppException))
         {
-            throw Failure("画质资源无法加载，请修复安装后重试。");
+            throw Failure("画质资源无法加载，请修复安装后重试。", Diagnostic(error));
         }
         finally { writer.Release(); }
     }
@@ -93,9 +94,10 @@ internal sealed class VideoQualityController : IAsyncDisposable
                 catch { /* 引擎可能已关闭，不能用清理错误覆盖原始取消或失败。 */ }
             }
             if (previous != VideoQualityMode.Standard && confirmedMode == VideoQualityMode.Standard)
-                throw new AppException(new(AppErrorKind.Player, "player.video_quality_reset_to_standard", "画质效果无法恢复，已切回标准。", false));
+                throw new AppException(new(AppErrorKind.Player, "player.video_quality_reset_to_standard", "画质效果无法恢复，已切回标准。", false,
+                    DiagnosticId: Diagnostic(error)));
             if (error is OperationCanceledException) throw;
-            throw Failure("画质模式未能启用，已恢复可用画质。");
+            throw Failure("画质模式未能启用，已恢复可用画质。", Diagnostic(error));
         }
         finally { writer.Release(); }
     }
@@ -125,10 +127,11 @@ internal sealed class VideoQualityController : IAsyncDisposable
     private async Task SetPropertyAsync(string name, MpvValue value, CancellationToken token)
     {
         try { await core.SetPropertyAsync(name, value, token).ConfigureAwait(false); }
-        catch (InvalidOperationException)
+        catch (Exception error) when (error is InvalidOperationException or TimeoutException)
         {
+            var reason = error is TimeoutException ? "property_timeout." : "property_rejected.";
             throw new AppException(new(AppErrorKind.Player, "player.video_quality.parameter." + name,
-                "画质参数设置失败（" + name + "）。", false));
+                "画质参数设置失败（" + name + "）。", false, DiagnosticId: reason + name));
         }
     }
 
@@ -142,7 +145,7 @@ internal sealed class VideoQualityController : IAsyncDisposable
         while (rendering is null || rendering.Elapsed < TimeSpan.FromSeconds(20))
         {
             token.ThrowIfCancellationRequested();
-            if (core.ShaderFailureVersion != writtenFailures) throw Failure("画质着色器编译失败。");
+            if (core.ShaderFailureVersion != writtenFailures) throw Failure("画质着色器编译失败。", "shader_failure");
             foreach (var (kind, passes) in Passes(core.GetProperty("vo-passes")))
             {
                 // fresh/redraw 会分别保留上一帧的统计，只确认写入之后改变的一组。
@@ -152,13 +155,13 @@ internal sealed class VideoQualityController : IAsyncDisposable
                     !passes.Any(pass => pass.Description.Contains(other, StringComparison.Ordinal)))
                 {
                     await Task.Delay(60, token).ConfigureAwait(false);
-                    if (core.ShaderFailureVersion != writtenFailures) throw Failure("画质着色器编译失败。");
+                    if (core.ShaderFailureVersion != writtenFailures) throw Failure("画质着色器编译失败。", "shader_failure");
                     return;
                 }
             }
             await Task.Delay(40, token).ConfigureAwait(false);
         }
-        throw Failure("未能确认画质效果已渲染，请稍后重试。");
+        throw Failure("未能确认画质效果已渲染，请稍后重试。", "render_timeout");
     }
 
     // 事件线程上只排队；同一次失败的多行日志合并为一次检查。
@@ -198,10 +201,10 @@ internal sealed class VideoQualityController : IAsyncDisposable
         var name = mode == VideoQualityMode.Clear ? "Mambo_Clear.glsl" : "Mambo_Anime.glsl";
         var path = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "mpv", "shaders", name));
         using var expected = typeof(VideoQualityController).Assembly.GetManifestResourceStream("Mambo.Shaders." + name);
-        if (expected is null) throw Failure("画质资源缺失。");
+        if (expected is null) throw Failure("画质资源缺失。", "resource_missing");
         using var actual = File.OpenRead(path);
         if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(expected), SHA256.HashData(actual)))
-            throw Failure("画质资源校验失败。");
+            throw Failure("画质资源校验失败。", "resource_hash");
         return [path];
     }
 
@@ -248,7 +251,17 @@ internal sealed class VideoQualityController : IAsyncDisposable
         if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
     }
 
-    private static AppException Failure(string text) => new(new(AppErrorKind.Player, "player.video_quality_failed", text, false));
+    // 回退后的界面文案保持统一，诊断只传递固定分类，不保留原生异常或本地路径。
+    private static string Diagnostic(Exception error) => error switch
+    {
+        AppException { Error.DiagnosticId: { } id } => id,
+        FileNotFoundException or DirectoryNotFoundException => "resource_missing",
+        IOException or UnauthorizedAccessException => "resource_io",
+        _ => "other",
+    };
+
+    private static AppException Failure(string text, string diagnostic) =>
+        new(new(AppErrorKind.Player, "player.video_quality_failed", text, false, DiagnosticId: diagnostic));
 
     public async ValueTask DisposeAsync()
     {

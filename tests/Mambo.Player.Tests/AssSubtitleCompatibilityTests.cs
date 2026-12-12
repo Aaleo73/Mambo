@@ -1,8 +1,6 @@
 using Mambo.Core.Playback;
 using Mambo.Player.LibMpv;
 using Xunit;
-using NativeValue = Mambo.Player.LibMpv.MpvValue;
-using EngineValue = Mambo.Core.Playback.MpvValue;
 
 namespace Mambo.Player.Tests;
 
@@ -68,27 +66,27 @@ public sealed class AssSubtitleCompatibilityTests
             Assert.Equal(3, NativeSubtitleCount(engine));
             AssertProjectedTracks(exposed);
 
-            await engine.SetAsync("sid", new EngineValue.Text("2"), token);
+            await engine.SetAsync("sid", new MpvValue.Text("2"), token);
             await Until(() => SubtitleText(engine) == "正常字幕");
-            await engine.SetAsync("sid", new EngineValue.Text("1"), token);
+            await engine.SetAsync("sid", new MpvValue.Text("1"), token);
             await Until(() => SubtitleText(engine).Contains("English test", StringComparison.Ordinal));
             Assert.Equal(3, NativeSubtitleCount(engine));
             await UntilEvent(engine, exposed, value => value is EngineEvent.PropertyChanged
-                { Property: EngineProperty.SubtitleTrack, Value: EngineValue.WholeNumber { Value: 1 } });
-            await engine.Core.SetPropertyAsync("sid", new NativeValue.WholeNumber(1), token);
+                { Property: EngineProperty.SubtitleTrack, Value: MpvValue.WholeNumber { Value: 1 } });
+            await engine.Core.SetPropertyAsync("sid", new MpvValue.WholeNumber(1), token);
             await Until(() => SubtitleText(engine).Contains("English test", StringComparison.Ordinal) &&
-                engine.Core.GetProperty("sid") is NativeValue.WholeNumber { Value: 3 });
-            await engine.SetAsync("sid", new EngineValue.Text("auto"), token);
+                engine.Core.GetProperty("sid") is MpvValue.WholeNumber { Value: 3 });
+            await engine.SetAsync("sid", new MpvValue.Text("auto"), token);
             await Until(() => SubtitleText(engine).Contains("English test", StringComparison.Ordinal));
             Assert.Equal(3, NativeSubtitleCount(engine));
-            await engine.SetAsync("sub-delay", new EngineValue.Number(.4), token);
+            await engine.SetAsync("sub-delay", new MpvValue.Number(.4), token);
             await engine.CommandAsync(SeekToFourSeconds, token);
             await Until(() => SubtitleText(engine).Contains("English test", StringComparison.Ordinal));
-            Assert.Equal(.4, Assert.IsType<NativeValue.Number>(engine.Core.GetProperty("sub-delay")).Value, 5);
-            Assert.True(Assert.IsType<NativeValue.Flag>(engine.Core.GetProperty("pause")).Value);
-            await engine.SetAsync("sid", new EngineValue.Text("no"), token);
+            Assert.Equal(.4, Assert.IsType<MpvValue.Number>(engine.Core.GetProperty("sub-delay")).Value, 5);
+            Assert.True(Assert.IsType<MpvValue.Flag>(engine.Core.GetProperty("pause")).Value);
+            await engine.SetAsync("sid", new MpvValue.Text("no"), token);
             await Until(() => SubtitleText(engine).Length == 0);
-            await engine.SetAsync("sid", new EngineValue.WholeNumber(1), token);
+            await engine.SetAsync("sid", new MpvValue.WholeNumber(1), token);
             await Until(() => SubtitleText(engine).Contains("English test", StringComparison.Ordinal));
 
             await engine.LoadAsync(second, LoadMode.Append, [], token);
@@ -144,7 +142,7 @@ public sealed class AssSubtitleCompatibilityTests
             Assert.Equal(2, NativeSubtitleCount(engine));
             if (initial == "no") Assert.Empty(SubtitleText(engine));
             else await Until(() => SubtitleText(engine) == "正常字幕");
-            await engine.SetAsync("sid", new EngineValue.Text("1"), token);
+            await engine.SetAsync("sid", new MpvValue.Text("1"), token);
             await Until(() => SubtitleText(engine).Contains("Selected English", StringComparison.Ordinal));
             Assert.Equal(3, NativeSubtitleCount(engine));
         }
@@ -154,24 +152,24 @@ public sealed class AssSubtitleCompatibilityTests
     private static void AssertProjectedTracks(List<EngineEvent> exposed)
     {
         var lists = exposed.OfType<EngineEvent.PropertyChanged>().Where(value => value.Property == EngineProperty.TrackList)
-            .Select(value => Assert.IsType<EngineValue.Array>(value.Value)).ToArray();
+            .Select(value => Assert.IsType<MpvValue.Array>(value.Value)).ToArray();
         Assert.NotEmpty(lists);
         foreach (var list in lists)
         {
-            var tracks = list.Values.OfType<EngineValue.Map>().Where(track => track.Values.GetValueOrDefault("type") is EngineValue.Text { Value: "sub" }).ToArray();
+            var tracks = list.Values.OfType<MpvValue.Map>().Where(track => track.Values.GetValueOrDefault("type") is MpvValue.Text { Value: "sub" }).ToArray();
             if (tracks.Length == 0) continue;
             Assert.Equal(2, tracks.Length);
             Assert.All(tracks, track =>
             {
-                Assert.False(track.Values.GetValueOrDefault("external") is EngineValue.Flag { Value: true });
-                Assert.False(track.Values.GetValueOrDefault("external-filename") is EngineValue.Text text && text.Value.StartsWith("memory://", StringComparison.Ordinal));
+                Assert.False(track.Values.GetValueOrDefault("external") is MpvValue.Flag { Value: true });
+                Assert.False(track.Values.GetValueOrDefault("external-filename") is MpvValue.Text text && text.Value.StartsWith("memory://", StringComparison.Ordinal));
             });
         }
     }
 
-    private static string SubtitleText(LibMpvEngine engine) => (engine.Core.GetProperty("sub-text") as NativeValue.Text)?.Value ?? "";
-    private static int NativeSubtitleCount(LibMpvEngine engine) => ((NativeValue.Array)engine.Core.GetProperty("track-list")!).Values
-        .OfType<NativeValue.Map>().Count(track => track.Values.GetValueOrDefault("type") is NativeValue.Text { Value: "sub" });
+    private static string SubtitleText(LibMpvEngine engine) => (engine.Core.GetProperty("sub-text") as MpvValue.Text)?.Value ?? "";
+    private static int NativeSubtitleCount(LibMpvEngine engine) => ((MpvValue.Array)engine.Core.GetProperty("track-list")!).Values
+        .OfType<MpvValue.Map>().Count(track => track.Values.GetValueOrDefault("type") is MpvValue.Text { Value: "sub" });
 
     private static void RequireLibrary() => Assert.SkipUnless(OperatingSystem.IsWindows() &&
         File.Exists(Path.Combine(AppContext.BaseDirectory, "mpv", "libmpv-2.dll")), "没有 Windows libmpv DLL，跳过真实组件验证。");

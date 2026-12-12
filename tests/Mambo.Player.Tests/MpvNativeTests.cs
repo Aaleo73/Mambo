@@ -1,3 +1,4 @@
+using Mambo.Core.Playback;
 using Mambo.Player.LibMpv;
 using Xunit;
 
@@ -41,25 +42,62 @@ public sealed class MpvNativeTests
     }
 
     [Fact]
-    public async Task CreateDestroyTwentyTimesAndRejectCallsAfterDispose()
+    public void CopiedNodeValuesSurviveReleaseOfNativeStorage()
+    {
+        MpvValue? copy;
+        using (var owner = new MpvNodeBuilder())
+        {
+            var node = owner.Build(new MpvValue.Array([
+                new MpvValue.Map(new Dictionary<string, MpvValue?> { ["标题"] = new MpvValue.Text("演示"), ["空"] = null }),
+                new MpvValue.WholeNumber(9007199254740993L),
+            ]));
+            copy = MpvNodeReader.Read(node);
+        }
+        var values = Assert.IsType<MpvValue.Array>(copy).Values;
+        var map = Assert.IsType<MpvValue.Map>(values[0]).Values;
+        Assert.Equal(new MpvValue.Text("演示"), map["标题"]);
+        Assert.Null(map["空"]);
+        Assert.Equal(new MpvValue.WholeNumber(9007199254740993L), values[1]);
+    }
+
+    [Fact]
+    public async Task RepeatedDisposeIsSafeAndClosedPlayerRejectsCommands()
     {
         Assert.SkipUnless(HasLibrary, "没有 libmpv DLL，跳过真实组件验证。");
-        await using (var warm = new MpvCore(128, 72, headless: true)) { }
+        await CreateAndDisposeAsync();
+    }
+
+    private static async Task CreateAndDisposeAsync()
+    {
+        var player = new MpvCore(128, 72, headless: true);
+        await player.DisposeAsync();
+        await player.DisposeAsync();
+        Assert.Throws<ObjectDisposedException>(() => player.SetProperty("pause", true));
+    }
+
+    [Fact]
+    public async Task MeasuresHandlesOverTwentyNativeLifetimes()
+    {
+        Assert.SkipUnless(HasLibrary, "没有 libmpv DLL，跳过真实组件验证。");
+        var path = Environment.GetEnvironmentVariable("MAMBO_NATIVE_LIFECYCLE_REPORT");
+        Assert.SkipUnless(!string.IsNullOrWhiteSpace(path), "通过原生生命周期诊断采集句柄变化。");
+        await CreateAndDisposeAsync();
         var before = Mambo.App.Debug.HandleDiagnostics.Capture();
-        for (var i = 0; i < 20; i++)
-        {
-            var player = new MpvCore(128, 72, headless: true);
-            await player.DisposeAsync();
-            await player.DisposeAsync();
-            Assert.Throws<ObjectDisposedException>(() => player.SetProperty("pause", true));
-        }
+        for (var i = 0; i < 20; i++) await CreateAndDisposeAsync();
         GC.Collect();
         GC.WaitForPendingFinalizers();
         GC.Collect();
-        var after = Mambo.App.Debug.HandleDiagnostics.Capture();
-        var path = Environment.GetEnvironmentVariable("MAMBO_NATIVE_LIFECYCLE_REPORT");
-        if (!string.IsNullOrWhiteSpace(path))
-            await File.WriteAllLinesAsync(path, after.Select(pair => $"{pair.Key},{before.GetValueOrDefault(pair.Key)},{pair.Value}"),
-                TestContext.Current.CancellationToken);
+        var immediate = Mambo.App.Debug.HandleDiagnostics.Capture();
+        // 系统组件可能延迟关闭句柄，同时记录释放现场和空闲后的读数。
+        var token = TestContext.Current.CancellationToken;
+        await Task.Delay(TimeSpan.FromSeconds(6), token);
+        var settled = Mambo.App.Debug.HandleDiagnostics.Capture();
+        Assert.NotEmpty(before);
+        Assert.NotEmpty(immediate);
+        Assert.NotEmpty(settled);
+        var kinds = before.Keys.Union(immediate.Keys).Union(settled.Keys).Order(StringComparer.Ordinal);
+        var rows = kinds.Select(kind =>
+            $"{kind},{before.GetValueOrDefault(kind)},{immediate.GetValueOrDefault(kind)},{settled.GetValueOrDefault(kind)}");
+        await File.WriteAllLinesAsync(path, rows.Prepend("kind,before,immediate,after6s"), token);
     }
 }

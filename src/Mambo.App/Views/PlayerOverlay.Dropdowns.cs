@@ -45,12 +45,17 @@ public sealed partial class PlayerOverlay
         HideMenus(restoreFocus: false, animate: false);
         CompleteRetiringMenu();
         CloseVolume();
-        singleClick.Stop();
+        CancelSurfaceInput();
         Activity();
         FrameworkElement content;
         if (ReferenceEquals(button, VideoQualityButton)) { RefreshVideoQualityMenu(); content = VideoQualityPanel; }
         else if (ReferenceEquals(button, RateButton)) { RefreshRateMenu(); content = RatePanel; }
-        else if (ReferenceEquals(button, SubtitlesButton)) { RefreshSubtitlesMenu(); content = SubtitlesPanel; }
+        else if (ReferenceEquals(button, SubtitlesButton))
+        {
+            SubtitlesPanel.EnableSubtitleControls(session);
+            RefreshSubtitlesMenu();
+            content = SubtitlesPanel;
+        }
         else if (ReferenceEquals(button, AudioButton)) { RefreshAudioMenu(); content = AudioPanel; }
         else
         {

@@ -445,6 +445,68 @@ public sealed class BulletChatTests
     }
 
     [Fact]
+    public async Task CancelledManualMatchRestoresLastStableStateAndAllowsNewSelection()
+    {
+        var provider = new RecordingProvider();
+        var playback = new Playback();
+        using var service = new BulletChatService(playback, new StubSettings(), provider, new InlineScheduler(), _ => true);
+        var session = new Session();
+        session.Set(new() { Entry = new PlaybackEntry("one", "剧"), Phase = PlayerPhase.Playing });
+        playback.Start(session);
+        await Until(() => service.Current.Status == BulletChatStatus.NotMatched);
+        var episode = new BulletChatEpisode("123", "12", "剧", "第一集");
+        var before = service.Current;
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        var pending = new TaskCompletionSource<BulletChatResolution>(TaskCreationOptions.RunContinuationsAsynchronously);
+        provider.Select = ct => pending.Task.WaitAsync(ct);
+        var operation = service.SelectAsync(episode, cancellation.Token);
+        Assert.Equal(BulletChatStatus.Loading, service.Current.Status);
+        await cancellation.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => operation);
+        session.Set(session.Snapshot with { PositionTicks = 100 });
+        Assert.Same(before, service.Current);
+        provider.Select = _ => Task.FromResult(new BulletChatResolution(episode, []));
+        await service.SelectAsync(episode, Token);
+        Assert.Equal(episode, service.Current.Episode);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LateManualMatchCannotReplaceAnotherSelectionOrEpisode(bool changeEpisode)
+    {
+        var provider = new RecordingProvider();
+        var playback = new Playback();
+        using var service = new BulletChatService(playback, new StubSettings(), provider, new InlineScheduler(), _ => true);
+        var session = new Session();
+        session.Set(new() { Entry = new PlaybackEntry("one", "剧"), Phase = PlayerPhase.Playing });
+        playback.Start(session);
+        await Until(() => service.Current.Status == BulletChatStatus.NotMatched);
+        var first = new BulletChatEpisode("123", "12", "剧", "第一集");
+        var next = new BulletChatEpisode("124", "12", "剧", "第二集");
+        var pending = new TaskCompletionSource<BulletChatResolution>(TaskCreationOptions.RunContinuationsAsynchronously);
+        provider.Select = _ => pending.Task;
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        var operation = service.SelectAsync(first, cancellation.Token);
+        if (changeEpisode)
+        {
+            session.Set(session.Snapshot with { Entry = new PlaybackEntry("two", "剧") });
+            await Until(() => service.Current.Status == BulletChatStatus.NotMatched && service.Current.ItemId == "two");
+        }
+        else
+        {
+            provider.Select = _ => Task.FromResult(new BulletChatResolution(next, []));
+            await service.SelectAsync(next, Token);
+            Assert.Equal(next, service.Current.Episode);
+        }
+        var latest = service.Current;
+        await cancellation.CancelAsync();
+        pending.SetResult(new(first, []));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => operation);
+        Assert.Same(latest, service.Current);
+    }
+
+    [Fact]
     public async Task ServiceTellsProviderHowManyEpisodesTheSeasonHas()
     {
         var provider = new RecordingProvider();
@@ -525,7 +587,7 @@ public sealed class BulletChatTests
 
         // 缓存文件名不含片名或编号；清空后重新请求。
         Assert.All(Directory.EnumerateFiles(sandbox.Paths.BulletChatCache), file => Assert.DoesNotContain("188860003", Path.GetFileName(file)));
-        cache.Clear();
+        cache.Clear(Token);
         Assert.Empty(Directory.EnumerateFiles(sandbox.Paths.BulletChatCache));
         await client.CommentsAsync("188860003", Token);
         Assert.Equal(3, server.Requests.Count);
@@ -748,6 +810,21 @@ public sealed class BulletChatTests
     }
 
     [Fact]
+    public async Task FirstWriteLoadsExistingManualMatchBeforeAutomaticUpdate()
+    {
+        using var sandbox = new Sandbox();
+        using var history = new BulletChatHistory(sandbox.Paths);
+        var key = BulletChatHistory.ItemKey("scope", "item");
+        using (var existing = new BulletChatHistory(sandbox.Paths))
+            await existing.RememberAsync(key, new("1", "手动匹配", 0, true), Token);
+
+        await history.RememberAsync(key, new("2", "后台匹配", 0, false), Token);
+        Assert.True(history.Find(key)!.Manual);
+        using var reopened = new BulletChatHistory(sandbox.Paths);
+        Assert.Equal("1", reopened.Find(key)!.AnimeId);
+    }
+
+    [Fact]
     public async Task HistoryIgnoresCorruptFileAndCapsOffsets()
     {
         using var sandbox = new Sandbox();
@@ -907,7 +984,8 @@ public sealed class BulletChatTests
         }
         public Task<ImmutableArray<BulletChatAnime>> SearchAsync(string keyword, CancellationToken cancellationToken) => Task.FromResult(ImmutableArray<BulletChatAnime>.Empty);
         public Task<ImmutableArray<BulletChatEpisode>> GetEpisodesAsync(string animeId, CancellationToken cancellationToken) => Task.FromResult(ImmutableArray<BulletChatEpisode>.Empty);
-        public Task<BulletChatResolution> SelectAsync(PlaybackEntry entry, BulletChatEpisode episode, CancellationToken cancellationToken) => Task.FromResult(BulletChatResolution.NotMatched);
+        public Func<CancellationToken, Task<BulletChatResolution>> Select { get; set; } = _ => Task.FromResult(BulletChatResolution.NotMatched);
+        public Task<BulletChatResolution> SelectAsync(PlaybackEntry entry, BulletChatEpisode episode, CancellationToken cancellationToken) => Select(cancellationToken);
     }
 
     private sealed class InlineScheduler : IUiScheduler

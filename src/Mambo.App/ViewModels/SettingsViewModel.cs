@@ -55,7 +55,6 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             ApplySession();
             ApplySettings();
             ApplyTheme();
-            _ = RefreshCacheSizeAsync();
         }
         catch
         {
@@ -141,19 +140,16 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     public bool HasMpvError => MpvError.Length > 0;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HdrLabel))]
     public partial HdrMode Hdr { get; private set; }
 
     public string HdrLabel => Hdr switch { HdrMode.Always => "始终 HDR", HdrMode.Off => "关闭", _ => "自动" };
-    public bool IsHdrAuto => Hdr == HdrMode.Auto;
-    public bool IsHdrAlways => Hdr == HdrMode.Always;
-    public bool IsHdrOff => Hdr == HdrMode.Off;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(DecodingLabel), nameof(SoftwareDecoding))]
+    [NotifyPropertyChangedFor(nameof(DecodingLabel))]
     public partial bool HardwareDecoding { get; private set; }
 
     public string DecodingLabel => HardwareDecoding ? "硬解" : "软解";
-    public bool SoftwareDecoding => !HardwareDecoding;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(AudioLanguageLabel))]
@@ -288,13 +284,12 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     public async Task ClearCacheAsync()
     {
         if (disposed || IsClearingCache ||
-            !await dialogs.ConfirmAsync(new ConfirmRequest("清除缓存？", "登录信息和设置不受影响。", "清除"))) return;
+            !await dialogs.ConfirmAsync(new ConfirmRequest("清除缓存？",
+                "将清除当前账号的查询缓存、全部图片和弹幕缓存。登录信息、设置、字幕和着色器缓存会保留。", "清除"))) return;
         IsClearingCache = true;
         try
         {
             await settings.ClearCacheAsync(lifetime.Token);
-            Images.ImageLoader.Current?.ClearDecodedCache();
-            await RefreshCacheSizeAsync();
             toasts.Show(ToastKind.Success, "已清除缓存");
         }
         catch (AppException ex)
@@ -308,7 +303,12 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         }
         finally
         {
-            if (!disposed) IsClearingCache = false;
+            if (!disposed)
+            {
+                Images.ImageLoader.Current?.ClearDecodedCache();
+                await RefreshCacheSizeAsync();
+                IsClearingCache = false;
+            }
         }
     }
 
@@ -442,10 +442,6 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             PreferredAudioLanguage = current.PreferredAudioLanguage;
             PreferredSubtitleLanguage = current.PreferredSubtitleLanguage;
             ApplyMpvStatus();
-            OnPropertyChanged(nameof(HdrLabel));
-            OnPropertyChanged(nameof(IsHdrAuto));
-            OnPropertyChanged(nameof(IsHdrAlways));
-            OnPropertyChanged(nameof(IsHdrOff));
             OnPropertyChanged(nameof(LogDirectory));
             OnPropertyChanged(nameof(CanOpenLogs));
         }

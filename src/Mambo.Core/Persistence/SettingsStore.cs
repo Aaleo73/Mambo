@@ -26,6 +26,7 @@ public sealed class SettingsStore : ISettingsService, IDisposable
     private readonly IExternalPlayerValidator? externalPlayerValidator;
     private readonly SemaphoreSlim writer = new(1, 1);
     private SettingsDocument document;
+    private bool? allowBackup;
     private volatile bool disposed;
     private int externalPlayerStatus;
     private long validationGeneration;
@@ -34,12 +35,17 @@ public sealed class SettingsStore : ISettingsService, IDisposable
     {
         this.paths = paths; this.scheduler = scheduler;
         this.externalPlayerValidator = externalPlayerValidator;
-        var primary = Load(paths.Settings);
-        document = primary?.Document ?? Load(paths.Settings + ".bak")?.Document ?? new SettingsDocument();
-        // 恢复备份或首次生成设备标识后修复主文件；不能用损坏的主文件覆盖有效备份。
-        if (primary is null || primary.NeedsRewrite) AtomicFile.WriteAsync(paths.Settings, Serialize(document)).GetAwaiter().GetResult();
+        var primary = Load(paths.Settings, out var preserve);
+        var backup = primary is null ? LoadBackup() : null;
+        document = primary?.Document ?? backup?.Document ?? new SettingsDocument();
+        if (preserve || allowBackup == false)
+            StartupWarning = new(AppErrorKind.Persistence, ErrorCodes.PersistenceFailed,
+                "设置文件版本较新或暂时无法读取，已保留原件。本次设置更改仅在退出前有效。", false);
+        else if (primary is null || primary.NeedsRewrite)
+            AtomicFile.WriteAsync(paths.Settings, Serialize(document)).GetAwaiter().GetResult();
         externalPlayerStatus = (int)StatusFor(document.Settings);
     }
+    public AppError? StartupWarning { get; }
     public AppSettings Current => Volatile.Read(ref document).Settings;
     public ConnectionDefaults ConnectionDefaults => Volatile.Read(ref document).Connection;
     public ExternalPlayerStatus ExternalPlayerStatus => (ExternalPlayerStatus)Volatile.Read(ref externalPlayerStatus);
@@ -169,8 +175,10 @@ public sealed class SettingsStore : ISettingsService, IDisposable
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
-        return Task.Run(() => MeasureCache(cancellationToken), cancellationToken);
+        var scope = CacheScope?.Invoke();
+        return Task.Run(() => MeasureCache(scope, cancellationToken), cancellationToken);
     }
+    internal Func<string?>? CacheScope { get; set; }
     internal Func<CancellationToken, Task>? CacheClearer { get; set; }
     public Task ClearCacheAsync(CancellationToken cancellationToken = default)
     {
@@ -257,7 +265,12 @@ public sealed class SettingsStore : ISettingsService, IDisposable
     }
     private async Task SaveLockedAsync(SettingsDocument value, CancellationToken token)
     {
-        await AtomicFile.WriteAsync(paths.Settings, Serialize(value), true, token).ConfigureAwait(false);
+        if (StartupWarning is null)
+        {
+            // 主文件正常时，首次滚动备份前再检查旧备份，避免每次启动解析两份文档。
+            if (allowBackup is null) LoadBackup();
+            await AtomicFile.WriteAsync(paths.Settings, Serialize(value), allowBackup == true, token).ConfigureAwait(false);
+        }
         Volatile.Write(ref document, value);
     }
     private async Task RestoreStatusAsync(long generation, ExternalPlayerStatus previous)
@@ -281,17 +294,19 @@ public sealed class SettingsStore : ISettingsService, IDisposable
     }
     private void SetStatus(ExternalPlayerStatus status) => Volatile.Write(ref externalPlayerStatus, (int)status);
     private void Publish() => scheduler.TryEnqueue(() => { if (!disposed) Changed?.Invoke(this, EventArgs.Empty); });
-    private long MeasureCache(CancellationToken token)
+    private long MeasureCache(string? scope, CancellationToken token)
     {
         try
         {
             token.ThrowIfCancellationRequested();
-            // 不调用 AppPaths 的目录创建属性，也不扫描 outbox、日志或用户选择的目录。
-            if (!IsOrdinaryDirectory(paths.Root)) return 0;
-            var total = MeasureDirectory(Path.Combine(paths.Root, "cache"), token);
-            var mpvRoot = Path.Combine(paths.Root, "mpv");
-            if (IsOrdinaryDirectory(mpvRoot)) total = checked(total + MeasureDirectory(Path.Combine(mpvRoot, "shader-cache"), token));
-            token.ThrowIfCancellationRequested();
+            var files = paths.ImageFiles().Concat(paths.BulletChatFiles());
+            if (scope is not null) files = files.Concat(paths.QueryFiles(scope));
+            long total = 0;
+            foreach (var file in files)
+            {
+                token.ThrowIfCancellationRequested();
+                total = checked(total + file.Length);
+            }
             return total;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or OverflowException)
@@ -299,57 +314,29 @@ public sealed class SettingsStore : ISettingsService, IDisposable
             throw new AppException(new(AppErrorKind.Persistence, ErrorCodes.PersistenceFailed, "无法读取缓存占用，请稍后重试。", true));
         }
     }
-    private static long MeasureDirectory(string root, CancellationToken token)
-    {
-        if (!IsOrdinaryDirectory(root)) return 0;
-        var boundary = Path.GetFullPath(root) + Path.DirectorySeparatorChar;
-        var directories = new Stack<string>();
-        directories.Push(root);
-        long total = 0;
-        while (directories.TryPop(out var directory))
-        {
-            token.ThrowIfCancellationRequested();
-            if (!IsOrdinaryDirectory(directory)) continue;
-            try
-            {
-                foreach (var entry in Directory.EnumerateFileSystemEntries(directory))
-                {
-                    token.ThrowIfCancellationRequested();
-                    if (!Path.GetFullPath(entry).StartsWith(boundary, StringComparison.OrdinalIgnoreCase)) continue;
-                    try
-                    {
-                        var attributes = File.GetAttributes(entry);
-                        if ((attributes & FileAttributes.ReparsePoint) != 0) continue;
-                        if ((attributes & FileAttributes.Directory) != 0) directories.Push(entry);
-                        else total = checked(total + new FileInfo(entry).Length);
-                    }
-                    catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException) { }
-                }
-            }
-            catch (DirectoryNotFoundException) { }
-        }
-        return total;
-    }
-    private static bool IsOrdinaryDirectory(string path)
-    {
-        try
-        {
-            var attributes = File.GetAttributes(path);
-            return (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == FileAttributes.Directory;
-        }
-        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException) { return false; }
-    }
     private static ExternalPlayerStatus StatusFor(AppSettings value) => MatchesApproval(value) ? ExternalPlayerStatus.Approved :
         string.IsNullOrEmpty(value.ExternalMpvPath) ? ExternalPlayerStatus.UsingEmbedded : ExternalPlayerStatus.Invalid;
     private static byte[] Serialize(SettingsDocument value) => JsonSerializer.SerializeToUtf8Bytes(value, StorageJsonContext.Default.SettingsDocument);
-    private static SettingsMigrationResult? Load(string path)
+    private SettingsMigrationResult? LoadBackup()
     {
+        var backup = Load(paths.Settings + ".bak", out var preserve);
+        allowBackup = !preserve;
+        return backup;
+    }
+    private static SettingsMigrationResult? Load(string path, out bool preserve)
+    {
+        preserve = false;
         try
         {
             var bytes = AtomicFile.Read(path);
             return bytes is null ? null : SettingsMigrations.Apply(bytes);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or AppException) { return null; }
+        catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            preserve = true;
+            return null;
+        }
+        catch (Exception exception) when (exception is JsonException or AppException) { return null; }
     }
     private static AppException ApprovalRequired(string text) => new(new(AppErrorKind.Player, ErrorCodes.ExternalApprovalRequired, text, false));
     public void Dispose()
@@ -362,5 +349,6 @@ public sealed class SettingsStore : ISettingsService, IDisposable
         catch (ObjectDisposedException) { }
         Changed = null;
         CacheClearer = null;
+        CacheScope = null;
     }
 }

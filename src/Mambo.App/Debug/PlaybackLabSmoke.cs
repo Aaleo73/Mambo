@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
@@ -25,7 +26,9 @@ internal static class PlaybackLabSmoke
     public static async Task RunAsync(VideoSurface surface, string samplePath, DispatcherQueue dispatcherQueue, string reportPath)
     {
         var report = new PlaybackLabReport();
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(50));
+        var switches = Environment.GetEnvironmentVariable("MAMBO_PLAYBACK_LAB_STRESS") == "1" ? 200 : 0;
+        var expectedReports = 3 + switches;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(switches == 0 ? 50 : 330));
         var token = deadline.Token;
         var root = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(reportPath))!, "p3-playback-lab", Guid.NewGuid().ToString("N"));
         PlaybackCoordinator? coordinator = null;
@@ -56,9 +59,11 @@ internal static class PlaybackLabSmoke
                 api, outbox, settings, scheduler, new WeakReferenceMessenger(), TimeProvider.System);
 
             report.Stage = "打开真实播放会话";
+            var started = Stopwatch.GetTimestamp();
             session = await coordinator.PlayAsync(new(preparer.Entries[0].ItemId), token);
             await OnUiAsync(dispatcherQueue, () => { surface.Attach(session); return true; });
             await WaitPlayingAsync(session, 0, token);
+            report.FirstPlayingMilliseconds = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
             report.Playing = true;
             await WaitAsync(async () => await OnUiAsync(dispatcherQueue, () =>
                 surface.BufferSize.Width > 0 && surface.BufferSize.Height > 0 && surface.BufferSize == surface.PixelSize), token);
@@ -82,11 +87,47 @@ internal static class PlaybackLabSmoke
             report.Stage = "真实连播切集";
             await session.NextAsync(token);
             await WaitPlayingAsync(session, 1, token);
-            await WaitAsync(() => Task.FromResult(handler.Snapshot().Count(value => value.Kind == "Playing") == 2), token);
+            await WaitAsync(() => Task.FromResult(handler.PlayingCount == 2), token);
             report.Next = true;
 
-            report.Stage = "引擎退出后重试画面";
             var exited = ((PlaybackSession)session).Engine as LibMpvEngine ?? throw new InvalidOperationException("未找到真实内置播放器。");
+            if (switches > 0)
+            {
+                // 同一会话交替走替换、预载两条路径。只在第二集稳定后采样，不触发 GC。
+                long? preloadedId = null;
+                for (var i = 0; i <= switches; i++)
+                {
+                    report.Stage = $"同一引擎连续切集 {i}";
+                    using var step = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    step.CancelAfter(TimeSpan.FromSeconds(10));
+                    var index = i % 2 == 0 ? 1 : 0;
+                    var generation = session.Snapshot.EntryGeneration;
+                    if (i > 0)
+                    {
+                        if (index == 0) await session.PreviousAsync(step.Token);
+                        else await session.NextAsync(step.Token);
+                        await WaitPlayingAsync(session, index, step.Token);
+                        if (session.Snapshot.EntryGeneration <= generation)
+                            throw new InvalidOperationException("切集后仍在使用上一集。");
+                    }
+                    await WaitAsync(() => Task.FromResult(handler.PlayingCount == i + 2 &&
+                        exited.Core.GetProperty("playlist-count") is MpvValue.WholeNumber count && count.Value == 2 - index), step.Token);
+                    if (!ReferenceEquals(coordinator.Current, session) || !ReferenceEquals(((PlaybackSession)session).Engine, exited))
+                        throw new InvalidOperationException("切集期间更换了会话或引擎。");
+                    if (index == 0)
+                        preloadedId = (exited.Core.GetProperty("playlist/1/id") as MpvValue.WholeNumber)?.Value
+                            ?? throw new InvalidOperationException("未找到预载项目。");
+                    else if (i > 0 && (exited.Core.GetProperty("playlist/0/id") as MpvValue.WholeNumber)?.Value != preloadedId)
+                        throw new InvalidOperationException("没有使用原生预载项目。");
+                    report.CompletedSwitches = i;
+                    if (i == 10 || i % 50 == 0)
+                    {
+                        await Task.Delay(200, step.Token);
+                        report.SwitchResources.Add(LifecycleSample.Capture(i));
+                    }
+                }
+            }
+            report.Stage = "引擎退出后重试画面";
             // quit 的回复可能被 SHUTDOWN 中止；以下验证由真实会话 Failed 事件决定。
             try { await exited.Core.CommandAsync(QuitCommand.AsMemory(), token); }
             catch (InvalidOperationException) when (!token.IsCancellationRequested) { }
@@ -98,7 +139,7 @@ internal static class PlaybackLabSmoke
             await WaitPlayingAsync(session, 1, token);
             await WaitAsync(async () => await OnUiAsync(dispatcherQueue, () =>
                 surface.BufferSize.Width > 0 && surface.BufferSize.Height > 0 && surface.BufferSize == surface.PixelSize), token);
-            await WaitAsync(() => Task.FromResult(handler.Snapshot().Count(value => value.Kind == "Playing") == 3), token);
+            await WaitAsync(() => Task.FromResult(handler.PlayingCount == expectedReports), token);
             report.Retried = !ReferenceEquals(((PlaybackSession)session).Engine, exited) && ReferenceEquals(coordinator.Current, session);
 
             report.Stage = "停止和画面解绑";
@@ -110,8 +151,8 @@ internal static class PlaybackLabSmoke
             var received = handler.Snapshot();
             report.ReportSequence = received.Select(value => value.Kind).ToArray();
             report.StoppedRates = received.Where(value => value.Kind == "Stopped").Select(value => value.PlaybackRate).ToArray();
-            report.ReportsOrdered = ValidateReports(received);
-            report.Stopped = received.Count(value => value.Kind == "Stopped") == 3 &&
+            report.ReportsOrdered = ValidateReports(received, expectedReports);
+            report.Stopped = received.Count(value => value.Kind == "Stopped") == expectedReports &&
                 received.Where(value => value.Kind == "Stopped").All(value => value.PlaybackRate == 1.5);
             report.Passed = report.Playing && report.Bound && report.SizeMatched && report.Paused && report.Rate && report.Seek &&
                 report.Next && report.Retried && report.Closed && report.Detached && report.OutboxEmpty && report.ReportsOrdered && report.Stopped;
@@ -146,7 +187,7 @@ internal static class PlaybackLabSmoke
         }
     }
 
-    private static bool ValidateReports(ReportObservation[] reports)
+    private static bool ValidateReports(ReportObservation[] reports, int expected)
     {
         var active = false; var playing = 0; var stopped = 0;
         foreach (var item in reports)
@@ -155,7 +196,7 @@ internal static class PlaybackLabSmoke
             else if (item.Kind == "Progress") { if (!active) return false; }
             else if (item.Kind == "Stopped") { if (!active) return false; active = false; stopped++; }
         }
-        return !active && playing == 3 && stopped == 3;
+        return !active && playing == expected && stopped == expected;
     }
 
     private static Task WaitPlayingAsync(IPlaybackSession session, int index, CancellationToken token) => WaitAsync(() =>
@@ -209,8 +250,8 @@ internal static class PlaybackLabSmoke
             return Task.FromResult(new ResolvedCandidate(entry.Candidates[candidateIndex], new(sample, new Dictionary<string, string>(), 0),
                 options.ToImmutable()));
         }
-        public Task<ImmutableArray<ResolvedSubtitle>> ResolveSubtitlesAsync(AccountSession account, PreparedEntry entry, ResolvedCandidate selectedCandidate, CancellationToken cancellationToken)
-            => Task.FromResult(ImmutableArray<ResolvedSubtitle>.Empty);
+        public IAsyncEnumerable<ResolvedSubtitle> ResolveSubtitlesAsync(AccountSession account, PreparedEntry entry,
+            ResolvedCandidate selectedCandidate, CancellationToken cancellationToken) => AsyncEnumerable.Empty<ResolvedSubtitle>();
         public Task ReleaseSubtitlesAsync(ImmutableArray<ResolvedSubtitle> subtitles) => Task.CompletedTask;
     }
 
@@ -219,6 +260,7 @@ internal static class PlaybackLabSmoke
     {
         private readonly ConcurrentQueue<ReportObservation> received = new();
         public ReportObservation[] Snapshot() => received.ToArray();
+        public int PlayingCount => received.Count(value => value.Kind == "Playing");
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri!.AbsolutePath;
@@ -237,6 +279,7 @@ internal sealed class PlaybackLabReport
     public string ErrorStack { get; set; } = "";
     public bool Passed { get; set; }
     public bool Playing { get; set; }
+    public double FirstPlayingMilliseconds { get; set; }
     public bool Bound { get; set; }
     public bool SizeMatched { get; set; }
     public int BufferWidth { get; set; }
@@ -245,6 +288,8 @@ internal sealed class PlaybackLabReport
     public bool Rate { get; set; }
     public bool Seek { get; set; }
     public bool Next { get; set; }
+    public int CompletedSwitches { get; set; }
+    public List<LifecycleSample> SwitchResources { get; } = [];
     public bool Retried { get; set; }
     public bool Closed { get; set; }
     public bool Detached { get; set; }

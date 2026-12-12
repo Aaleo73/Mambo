@@ -11,8 +11,8 @@ $handoffMpv = [IO.Path]::GetFullPath($MpvPath)
 if (Test-Path -LiteralPath $handoffMpv -PathType Container) { $handoffMpv = Join-Path $handoffMpv 'mpv.exe' }
 $handoffSample = [IO.Path]::GetFullPath($SamplePath)
 if (-not (Test-Path -LiteralPath $handoffMpv -PathType Leaf) -or -not (Test-Path -LiteralPath $handoffSample -PathType Leaf)) { throw 'MPV 或本地片源不存在。' }
-if (-not $AppDirectory) { $AppDirectory = Join-Path $handoffRepo 'src/Mambo.App/bin/x64/Debug/net10.0-windows10.0.26100.0/win-x64' }
-$handoffExecutable = Join-Path ([IO.Path]::GetFullPath($AppDirectory)) 'Mambo.exe'
+. (Join-Path $PSScriptRoot 'resolve-app-dir.ps1')
+$handoffExecutable = Join-Path (Resolve-MamboAppDirectory -AppDirectory $AppDirectory) 'Mambo.exe'
 $handoffRoot = Join-Path $handoffRepo ('artifacts/external-handoff/' + [Guid]::NewGuid().ToString('N'))
 $null = [IO.Directory]::CreateDirectory($handoffRoot)
 $handoffReport = Join-Path $handoffRoot 'result.json'
@@ -23,7 +23,7 @@ try {
     $env:MAMBO_EXTERNAL_MPV_PATH = $handoffMpv
     $env:MAMBO_EXTERNAL_SAMPLE = $handoffSample
     $env:MAMBO_EXTERNAL_REPORT = $handoffReport
-    $handoffProcess = Start-Process -FilePath $handoffExecutable -ArgumentList '--external-handoff-smoke' -WorkingDirectory $handoffRepo -WindowStyle Hidden -PassThru
+    $handoffProcess = Start-Process -FilePath $handoffExecutable -ArgumentList @('--external-handoff-smoke', '--fake') -WorkingDirectory $handoffRepo -WindowStyle Hidden -PassThru
     $null = $handoffProcess.Handle
     if (-not $handoffProcess.WaitForExit(100000)) { throw '外置接管验证超时。' }
     if (-not (Test-Path -LiteralPath $handoffReport -PathType Leaf)) { throw "外置接管验证未写出报告，退出码 $($handoffProcess.ExitCode)。" }

@@ -1,9 +1,12 @@
 using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using System.Text.Json;
 using CommunityToolkit.Mvvm.Messaging;
 using Mambo.Core.Contracts;
+using Mambo.Core.Data;
 using Mambo.Core.Images;
 using Mambo.Core.Persistence;
+using Mambo.Core.Playback;
 using Mambo.Core.Session;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -202,26 +205,60 @@ public sealed class SettingsPreferenceTests
         await Assert.ThrowsAsync<AppException>(() => settings.UpdateAsync(value => value with { DeviceId = Guid.NewGuid() }, TestContext.Current.CancellationToken));
     }
 
-    [Fact]
-    public async Task SettingsRecoverTheBackupWhenTheMainDocumentIsCorrupt()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task NewerOrLockedSettingsSurviveStartupAndAutomaticWrites(bool newer)
     {
+        var token = TestContext.Current.CancellationToken;
         using var directory = new SettingsDirectory();
+        var path = directory.Paths.Settings;
         var scheduler = new PreferenceScheduler();
-        Guid deviceId;
+        Guid id;
         using (var settings = new SettingsStore(directory.Paths, scheduler))
         {
-            deviceId = settings.Current.DeviceId;
-            await settings.UpdateAsync(value => value with { Volume = 25 }, TestContext.Current.CancellationToken);
-            await settings.UpdateAsync(value => value with { Volume = 50 }, TestContext.Current.CancellationToken);
+            id = settings.Current.DeviceId;
+            await settings.UpdateAsync(value => value with { Volume = 25 }, token);
+            await settings.UpdateAsync(value => value with { Volume = 50 }, token);
         }
-        await File.WriteAllTextAsync(directory.Paths.Settings, "{", TestContext.Current.CancellationToken);
+        if (newer) await File.WriteAllTextAsync(path, """{"vErSiOn":2,"Settings":[]}""", token);
+        var original = await File.ReadAllBytesAsync(path, token);
+        var backup = await File.ReadAllBytesAsync(path + ".bak", token);
+        using var locked = newer ? null : File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None);
         using var restored = new SettingsStore(directory.Paths, scheduler);
-        Assert.Equal(deviceId, restored.Current.DeviceId);
+        locked?.Dispose();
+        Assert.Equal(AppErrorKind.Persistence, restored.StartupWarning?.Kind);
+        Assert.Equal(id, restored.Current.DeviceId);
         Assert.Equal(25, restored.Current.Volume);
+        await restored.UpdateAsync(value => value with { Volume = 75 }, token);
+        Assert.Equal(75, restored.Current.Volume);
+        Assert.Equal(original, await File.ReadAllBytesAsync(path, token));
+        Assert.Equal(backup, await File.ReadAllBytesAsync(path + ".bak", token));
+        using var reopened = new SettingsStore(directory.Paths, scheduler);
+        Assert.Equal(newer ? 25 : 50, reopened.Current.Volume);
+        Assert.Equal(id, reopened.Current.DeviceId);
     }
 
     [Fact]
-    public async Task NullSettingsRecoverAndRepairPrimaryWithoutOverwritingTheGoodBackup()
+    public async Task NewerBackupSurvivesNormalSettingsUpdates()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var directory = new SettingsDirectory();
+        const string newer = """{"Version":2,"Settings":[]}""";
+        var backup = directory.Paths.Settings + ".bak";
+        using (var initial = new SettingsStore(directory.Paths, new PreferenceScheduler())) { }
+        await File.WriteAllTextAsync(backup, newer, token);
+        using (var store = new SettingsStore(directory.Paths, new PreferenceScheduler()))
+            await store.UpdateAsync(value => value with { Volume = 37 }, token);
+        Assert.Equal(newer, await File.ReadAllTextAsync(backup, token));
+        using var reopened = new SettingsStore(directory.Paths, new PreferenceScheduler());
+        Assert.Equal(37, reopened.Current.Volume);
+    }
+
+    [Theory]
+    [InlineData("{")]
+    [InlineData("{\"Version\":1,\"Settings\":null}")]
+    public async Task DamagedSettingsRecoverAndRepairPrimaryWithoutOverwritingTheGoodBackup(string damaged)
     {
         using var directory = new SettingsDirectory();
         var scheduler = new PreferenceScheduler();
@@ -233,7 +270,7 @@ public sealed class SettingsPreferenceTests
             await settings.UpdateAsync(value => value with { Volume = 50 }, TestContext.Current.CancellationToken);
         }
         var backup = await File.ReadAllTextAsync(directory.Paths.Settings + ".bak", TestContext.Current.CancellationToken);
-        await File.WriteAllTextAsync(directory.Paths.Settings, "{\"Version\":1,\"Settings\":null}", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(directory.Paths.Settings, damaged, TestContext.Current.CancellationToken);
         using (var restored = new SettingsStore(directory.Paths, scheduler))
         {
             Assert.Equal(deviceId, restored.Current.DeviceId);
@@ -336,8 +373,7 @@ public sealed class SettingsPreferenceTests
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "此文件删除共享权限验证需要 Windows。");
         using var directory = new SettingsDirectory();
-        using var runtime = new BackendRuntime(directory.Paths, new EmptySecretStore(), new PreferenceScheduler(),
-            new WeakReferenceMessenger(), new FakeTimeProvider());
+        using var runtime = CreateRuntime(directory.Paths, new FakeTimeProvider());
         var key = new ImageRequestKey(Guid.NewGuid().ToString("N"), "demo-item", ImageKind.Primary, "version-1", 160);
         await runtime.ImageCache.StoreAsync(key, new byte[] { 1, 2, 3 }, cancellationToken: TestContext.Current.CancellationToken);
         var image = Assert.Single(Directory.GetFiles(directory.Paths.Images, "*.img", SearchOption.AllDirectories));
@@ -355,11 +391,69 @@ public sealed class SettingsPreferenceTests
     }
 
     [Fact]
+    public async Task CacheClearWithoutLoginKeepsAllAccountQueries()
+    {
+        using var directory = new SettingsDirectory();
+        using var runtime = CreateRuntime(directory.Paths, new FakeTimeProvider());
+        using var account = new AccountSession(Secret());
+        var query = Path.Combine(directory.Paths.QueryCache, account.Scope + ".json");
+        var token = TestContext.Current.CancellationToken;
+        await File.WriteAllTextAsync(query, "{}", token);
+        Assert.Equal(0, await runtime.Settings.GetCacheSizeAsync(token));
+        await runtime.Settings.ClearCacheAsync(token);
+        Assert.True(File.Exists(query));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task CacheSizeAndClearShareScopeAndRefreshLiveLibraries(int lockedBytes)
+    {
+        if (lockedBytes != 0) Assert.SkipUnless(OperatingSystem.IsWindows(), "文件共享删除权限验证需要 Windows。");
+        var token = TestContext.Current.CancellationToken;
+        using var directory = new SettingsDirectory();
+        var paths = directory.Paths;
+        using var runtime = CreateRuntime(paths, new FakeTimeProvider());
+        var current = new AccountSession(Secret());
+        runtime.Accounts.Set(current);
+        using var other = new AccountSession(Secret());
+        var query = Path.Combine(paths.QueryCache, current.Scope + ".json");
+        var chat = Path.Combine(paths.BulletChatCache, "response.json");
+        var image = Path.Combine(Directory.CreateDirectory(Path.Combine(paths.Images, "ab")).FullName, "poster.img");
+        var preserved = new[] { Path.Combine(paths.QueryCache, other.Scope + ".json"), Path.Combine(paths.ShaderCache, "shader.bin"),
+            Path.Combine(paths.Images, "partial.img.tmp"), paths.BulletChatHistory };
+        foreach (var file in preserved) await File.WriteAllBytesAsync(file, new byte[8], token);
+        await File.WriteAllBytesAsync(query, new byte[1], token);
+        await File.WriteAllBytesAsync(chat, new byte[2], token);
+        await File.WriteAllBytesAsync(image, new byte[4], token);
+        Assert.Equal(7, await runtime.Settings.GetCacheSizeAsync(token));
+        var loads = 0;
+        using var live = runtime.QueryCache.Observe(new QueryKey(current.Scope, "libraries"), current,
+            _ => Task.FromResult<ImmutableArray<MediaLibrary>>([new("library", ++loads == 1 ? "旧库" : "新库", LibraryKind.Movies)]), scopeToken: token);
+        Assert.Equal("旧库", Assert.Single(live.Current).Name);
+        if (lockedBytes == 0) await runtime.Settings.ClearCacheAsync(token);
+        else
+        {
+            using var file = File.Open(lockedBytes == 1 ? query : chat, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var failure = await Assert.ThrowsAsync<AppException>(() => runtime.Settings.ClearCacheAsync(token));
+            Assert.Equal(AppErrorKind.Persistence, failure.Error.Kind);
+            Assert.DoesNotContain(paths.Root, failure.Message);
+        }
+        Assert.Equal("新库", Assert.Single(live.Current).Name);
+        Assert.Equal(2, loads);
+        Assert.Equal(lockedBytes, await runtime.Settings.GetCacheSizeAsync(token));
+        Assert.Equal(lockedBytes == 1, File.Exists(query));
+        Assert.Equal(lockedBytes == 2, File.Exists(chat));
+        Assert.False(File.Exists(image));
+        Assert.All(preserved, path => Assert.True(File.Exists(path)));
+    }
+
+    [Fact]
     public async Task SettingsCacheCleanupPreservesSubtitlesBesideExecutable()
     {
         using var directory = new SettingsDirectory();
-        using var runtime = new BackendRuntime(directory.Paths, new EmptySecretStore(), new PreferenceScheduler(),
-            new WeakReferenceMessenger(), new FakeTimeProvider());
+        using var runtime = CreateRuntime(directory.Paths, new FakeTimeProvider());
         var subtitleDirectory = Path.Combine(AppContext.BaseDirectory, "Subtitles", "test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(subtitleDirectory);
         var subtitleFile = Path.Combine(subtitleDirectory, "preserved.srt");
@@ -375,6 +469,243 @@ public sealed class SettingsPreferenceTests
             Directory.Delete(subtitleDirectory);
         }
     }
+
+    [Fact]
+    public async Task BackendCanStartWithAnInaccessibleStopDirectory()
+    {
+        using var directory = new SettingsDirectory();
+        var blocked = Path.Combine(directory.Paths.Root, "outbox");
+        await File.WriteAllTextAsync(blocked, "occupied", TestContext.Current.CancellationToken);
+        using var runtime = CreateRuntime(directory.Paths);
+        Assert.Equal(AppErrorKind.Persistence, runtime.Outbox.StartupWarning?.Kind);
+        await runtime.Session.RestoreAsync(TestContext.Current.CancellationToken);
+        Assert.Null(runtime.Accounts.Current);
+        Assert.Equal("occupied", await File.ReadAllTextAsync(blocked, TestContext.Current.CancellationToken));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LogoutCleanupFailureCannotSharePostersBetweenUsers(bool lockImage)
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "文件共享删除权限验证需要 Windows。");
+        var token = TestContext.Current.CancellationToken;
+        using var directory = new SettingsDirectory();
+        using var handler = new PosterHandler();
+        await using var runtime = new BackendRuntime(directory.Paths, new EmptySecretStore(), new PreferenceScheduler(),
+            new WeakReferenceMessenger(), UnexpectedPlayback, apiHandler: handler, imageHandler: handler);
+        var first = new AccountSession(Secret());
+        runtime.Accounts.Set(first);
+        var poster = new ImageRef("same-item", ImageKind.Primary, "tag");
+        var original = await runtime.Images.FetchAsync(poster, 160, cancellationToken: token);
+        await runtime.ImageCache.WaitForPendingWritesAsync().WaitAsync(token);
+        var image = Assert.Single(Directory.GetFiles(directory.Paths.Images, "*.img", SearchOption.AllDirectories));
+        var query = Path.Combine(directory.Paths.QueryCache, first.Scope + ".json");
+        await File.WriteAllTextAsync(query, "{}", token);
+        using (var file = File.Open(lockImage ? image : query, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            var failure = await Assert.ThrowsAsync<AppException>(() => runtime.Session.LogoutAsync(token));
+            Assert.Equal(AppErrorKind.Persistence, failure.Error.Kind);
+        }
+        Assert.Null(runtime.Accounts.Current);
+        Assert.Equal(lockImage, File.Exists(image));
+        Assert.Equal(!lockImage, File.Exists(query));
+        runtime.Accounts.Set(new AccountSession(first.Secret with { UserId = Guid.NewGuid().ToString("N") }));
+        var other = await runtime.Images.FetchAsync(poster, 160, cancellationToken: token);
+        Assert.Equal(1, original.Span[0]);
+        Assert.Equal(2, other.Span[0]);
+    }
+
+    private sealed class PosterHandler : HttpMessageHandler
+    {
+        private int downloads;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK);
+            if (request.Method == HttpMethod.Get)
+                response.Content = new ByteArrayContent([(byte)Interlocked.Increment(ref downloads)]);
+            return Task.FromResult(response);
+        }
+    }
+
+    [Fact]
+    public async Task ClosingBeforePreviewStartedKeepsStoredVolume()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var directory = new SettingsDirectory();
+        var scheduler = new PreferenceScheduler();
+        await using var runtime = CreateRuntime(directory.Paths, new FakeTimeProvider(), scheduler);
+        await runtime.Settings.UpdateAsync(value => value with { Volume = 37 }, token);
+        await runtime.Playback.PreviewAsync(token);
+        var close = runtime.CloseAsync();
+        await DrainUntilAsync(scheduler, () => close.IsCompleted);
+        await close;
+        Assert.Equal(37, runtime.Settings.Current.Volume);
+    }
+
+    [Fact]
+    public async Task VolumeBurstPersistsOnlyLastValueAndCloseCapturesUndeliveredChange()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var directory = new SettingsDirectory();
+        var scheduler = new PreferenceScheduler();
+        var clock = new FakeTimeProvider();
+        await using var runtime = CreateRuntime(directory.Paths, clock, scheduler);
+        var session = await runtime.Playback.PreviewAsync(token);
+        scheduler.Drain();
+        var writes = 0;
+        runtime.Settings.Changed += (_, _) => writes++;
+        try
+        {
+            for (var value = 1; value <= 20; value++)
+            {
+                await session.SetVolumeAsync(value, token);
+                scheduler.Drain();
+            }
+            clock.Advance(TimeSpan.FromSeconds(1));
+            await DrainUntilAsync(scheduler, () => runtime.Settings.Current.Volume == 20 && writes > 0);
+            Assert.Equal(1, writes);
+            await runtime.Settings.UpdateAsync(value => value with { UseEpisodeGrid = false }, token);
+            await session.SetVolumeAsync(61, token);
+        }
+        finally
+        {
+            var close = runtime.CloseAsync();
+            await DrainUntilAsync(scheduler, () => close.IsCompleted);
+            await close;
+        }
+        using var reopened = new SettingsStore(directory.Paths, scheduler);
+        Assert.Equal(61, reopened.Current.Volume);
+        Assert.False(reopened.Current.UseEpisodeGrid);
+    }
+
+    [Fact]
+    public async Task RestoringTheAccountLoadsSnapshotsBeforeTheFirstUiObservation()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var directory = new SettingsDirectory();
+        var secret = Secret();
+        using var account = new AccountSession(secret);
+        var persistence = new QueryPersistence(directory.Paths);
+        await persistence.SaveAsync(account.Scope, new(StringComparer.Ordinal)
+        {
+            ["libraries|"] = new() { Kind = "libraries", UpdatedAt = DateTimeOffset.UtcNow,
+                Libraries = [new("restored", "已缓存", LibraryKind.Movies)] },
+        }, token);
+        await using var runtime = new BackendRuntime(directory.Paths, new EmptySecretStore { Saved = secret },
+            new PreferenceScheduler(), new WeakReferenceMessenger(), UnexpectedPlayback, apiHandler: new OfflineOnceHandler());
+        await runtime.Session.RestoreAsync(token);
+        File.Delete(Path.Combine(directory.Paths.QueryCache, account.Scope + ".json"));
+        using var libraries = runtime.QueryCache.Observe(new(account.Scope, "libraries"), runtime.Accounts.Current!,
+            _ => Task.FromResult(ImmutableArray<MediaLibrary>.Empty), scopeToken: token);
+        Assert.Equal("restored", Assert.Single(libraries.Current).Id);
+    }
+
+    [Fact]
+    public async Task UnavailableImageCacheDirectoryDoesNotPreventStartupOrMemoryHits()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var directory = new SettingsDirectory();
+        var blocked = Path.Combine(directory.Paths.Root, "cache");
+        await File.WriteAllTextAsync(blocked, "occupied", token);
+        await using var runtime = CreateRuntime(directory.Paths);
+        var key = new ImageRequestKey("scope", "item", ImageKind.Primary, "tag", 160);
+        await runtime.ImageCache.StoreAsync(key, new byte[] { 1, 2 }, cancellationToken: token);
+        await runtime.ImageCache.WaitForPendingWritesAsync().WaitAsync(token);
+        Assert.Equal(2, (await runtime.ImageCache.TryGetAsync(key, token))?.Length);
+        Assert.Equal("occupied", await File.ReadAllTextAsync(blocked, token));
+    }
+
+    [Fact]
+    public async Task FailedPlaybackCloseStillSavesPendingHomeSnapshot()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var directory = new SettingsDirectory();
+        using var runtime = CreateRuntime(directory.Paths, new FakeTimeProvider(), new InlineScheduler());
+        var account = new AccountSession(Secret());
+        runtime.Accounts.Set(account);
+        using var query = runtime.QueryCache.Observe(new QueryKey(account.Scope, "libraries"), account,
+            _ => Task.FromResult<ImmutableArray<MediaLibrary>>([new("library", "测试库", LibraryKind.Movies)]), scopeToken: token);
+        var path = Path.Combine(directory.Paths.QueryCache, account.Scope + ".json");
+        Assert.False(File.Exists(path));
+        var session = await runtime.Playback.PreviewAsync(token);
+        var failure = new InvalidOperationException("模拟播放结束回调失败。");
+        runtime.Playback.SessionEnded += (_, _) => throw failure;
+        var close = runtime.CloseAsync();
+        Assert.Same(failure, await Assert.ThrowsAsync<InvalidOperationException>(() => close.WaitAsync(token)));
+        Assert.Equal(PlayerPhase.Closed, session.Snapshot.Phase);
+        Assert.True(File.Exists(path));
+        Assert.Same(close, runtime.CloseAsync());
+    }
+
+    private sealed class InlineScheduler : IUiScheduler
+    {
+        public bool TryEnqueue(Action callback) { callback(); return true; }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StopNotifiesOnceUnlessRedeliveredAfterLiveReportEnds(bool retryDuringCleanup)
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var directory = new SettingsDirectory();
+        var scheduler = new PreferenceScheduler();
+        var messenger = new WeakReferenceMessenger();
+        var messages = new List<PlaybackStopped>();
+        messenger.Register<List<PlaybackStopped>, PlaybackStopped>(messages, static (list, message) => list.Add(message));
+        var clock = new FakeTimeProvider();
+        var handler = new OfflineOnceHandler();
+        await using var runtime = new BackendRuntime(directory.Paths, new EmptySecretStore(), scheduler, messenger,
+            UnexpectedPlayback, clock, apiHandler: handler);
+        var account = new AccountSession(Secret());
+        runtime.Accounts.Set(account);
+        Assert.False(runtime.Playback.HasPreviewPlayer);
+        await using var reporter = new PlaybackReporter(account, runtime.Api, runtime.Outbox, scheduler, messenger, clock);
+        if (retryDuringCleanup)
+            handler.OnCleanup = () => runtime.Outbox.FlushAsync(account, TimeSpan.FromSeconds(3), token);
+        Task StopAsync(string id) => reporter.StoppedAsync(Guid.NewGuid().ToString("N"),
+            new(id, "测试单集") { SeriesId = "show", SeasonId = "season" },
+            new() { ItemId = id, PlaybackStartTimeTicks = 100, PositionTicks = 200, PlaySessionId = "session" },
+            retryDuringCleanup, TimeSpan.FromSeconds(3));
+
+        await StopAsync("offline").WaitAsync(token);
+        scheduler.Drain();
+        Assert.Equal(new PlaybackStopped("offline", "show", "season") { IsConfirmed = retryDuringCleanup }, Assert.Single(messages));
+        if (retryDuringCleanup)
+        {
+            Assert.Empty(runtime.Outbox.Snapshot);
+            return;
+        }
+        Assert.Single(runtime.Outbox.Snapshot);
+        messages.Clear();
+        await StopAsync("live").WaitAsync(token);
+        scheduler.Drain();
+        Assert.Empty(runtime.Outbox.Snapshot);
+        Assert.Equal([new PlaybackStopped("offline") { RefreshMissingParents = true }, new PlaybackStopped("live", "show", "season")], messages);
+    }
+
+    private sealed class OfflineOnceHandler : HttpMessageHandler
+    {
+        public Func<Task>? OnCleanup { get; set; }
+        private bool first = true;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (first && request.RequestUri!.AbsolutePath.EndsWith("/Stopped", StringComparison.Ordinal))
+            {
+                first = false;
+                return new(System.Net.HttpStatusCode.ServiceUnavailable);
+            }
+            if (request.Method == HttpMethod.Delete && OnCleanup is { } cleanup) await cleanup();
+            return new(System.Net.HttpStatusCode.OK);
+        }
+    }
+
+    private static BackendRuntime CreateRuntime(AppPaths paths, TimeProvider? clock = null, IUiScheduler? scheduler = null) =>
+        new(paths, new EmptySecretStore(), scheduler ?? new PreferenceScheduler(), new WeakReferenceMessenger(), UnexpectedPlayback, clock);
+
+    private static Task<IPlayerEngine> UnexpectedPlayback(CancellationToken _) =>
+        throw new InvalidOperationException("设置测试不应启动播放器。");
 
     private static SessionSecret Secret()
     {
@@ -414,7 +745,8 @@ public sealed class SettingsPreferenceTests
 
     private sealed class EmptySecretStore : ISecretStore
     {
-        public Task<SessionSecret?> ReadAsync(CancellationToken cancellationToken = default) => Task.FromResult<SessionSecret?>(null);
+        public SessionSecret? Saved { get; init; }
+        public Task<SessionSecret?> ReadAsync(CancellationToken cancellationToken = default) => Task.FromResult(Saved);
         public Task WriteAsync(SessionSecret secret, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task DeleteAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
     }

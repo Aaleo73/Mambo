@@ -3,6 +3,7 @@
 param(
     [switch]$Aot,
     [switch]$KeyboardInput,
+    [switch]$PointerInput,
     [string]$AppDirectory,
     [ValidateRange(30, 600)][int]$TimeoutSeconds = 180
 )
@@ -22,7 +23,7 @@ try {
     $controlsStart = [Diagnostics.ProcessStartInfo]::new($controlsExecutable)
     $controlsStart.UseShellExecute = $false
     $controlsStart.CreateNoWindow = $true
-    $controlsStart.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
+    if (-not ($KeyboardInput -or $PointerInput)) { $controlsStart.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden }
     $controlsStart.WorkingDirectory = $controlsRunRoot
     $controlsStart.ArgumentList.Add('--player-controls-smoke')
     foreach ($controlsEnvironmentName in @('MAMBO_UI_LAB_REPORT', 'MAMBO_STARTUP_REPORT', 'MAMBO_BULLET_CHAT_REPORT', 'MAMBO_VIDEO_QUALITY_UI_REPORT', 'MAMBO_FAKE_LIFETIME_REPORT_DIR')) {
@@ -31,6 +32,7 @@ try {
     $controlsStart.Environment['MAMBO_FAKE'] = '1'
     $controlsStart.Environment['MAMBO_PLAYER_CONTROLS_REPORT'] = $controlsReportPath
     $controlsStart.Environment['MAMBO_PLAYER_KEYBOARD_INPUT'] = if ($KeyboardInput) { '1' } else { '0' }
+    $controlsStart.Environment['MAMBO_PLAYER_POINTER_INPUT'] = if ($PointerInput) { '1' } else { '0' }
     $controlsStart.Environment['MAMBO_FAKE_DELAY_MS'] = '10'
     $controlsStart.Environment['MAMBO_FAKE_FAILURE_RATE'] = '0'
     $controlsProcess = [Diagnostics.Process]::Start($controlsStart)

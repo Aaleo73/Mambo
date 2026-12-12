@@ -3,10 +3,9 @@
 param([switch]$Aot,[switch]$EnvironmentMode, [string]$AppDirectory)
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path $PSScriptRoot -Parent
-$outputRoot = if ($Aot) { Join-Path $repoRoot 'publish/aot' } else { Join-Path $repoRoot 'src/Mambo.App/bin/x64/Debug/net10.0-windows10.0.26100.0/win-x64' }
-if ($AppDirectory) { $outputRoot = [IO.Path]::GetFullPath($AppDirectory) }
+. (Join-Path $PSScriptRoot 'resolve-app-dir.ps1')
+$outputRoot = Resolve-MamboAppDirectory -AppDirectory $AppDirectory -Aot:$Aot
 $executable = Join-Path $outputRoot 'Mambo.exe'
-if (-not (Test-Path -LiteralPath $executable)) { throw '程序尚未构建或发布。' }
 $kind = if ($Aot) { 'aot' } else { 'debug' }
 if ($AppDirectory) { $kind = 'release' }
 if ($EnvironmentMode) { $kind += '-environment' }

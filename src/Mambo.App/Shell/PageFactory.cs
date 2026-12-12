@@ -9,9 +9,15 @@ namespace Mambo.App.Shell;
 /// <summary>按路由创建页面；页面和视图模型都是瞬时的，由 PageHost 决定保留多久。</summary>
 public sealed class PageFactory(IServiceProvider services)
 {
+#if MAMBO_DIAGNOSTICS
+    internal int HomePagesCreated { get; private set; }
+#endif
     public FrameworkElement Create(Route route)
     {
         ArgumentNullException.ThrowIfNull(route);
+#if MAMBO_DIAGNOSTICS
+        if (route.Kind == PageKind.Home) HomePagesCreated++;
+#endif
         return route.Kind switch
         {
             PageKind.Home => new HomePage(Get<ShellViewModel>(), Get<ISessionService>(), Get<ILibraryService>(), Get<Navigator>(),

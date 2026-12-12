@@ -14,19 +14,24 @@ public sealed partial class HeroInfoPanel : UserControl
     private ImageSource? logo;
     private bool highContrast;
     private bool presented;
+    private bool shadowsAttached;
 
     public HeroInfoPanel()
     {
         InitializeComponent();
-        SoftShadow.AttachDrop(TitleShadow, TitleText, HeroArt.TitleShadowBlur, 2, HeroArt.TitleShadowOpacity);
-        SoftShadow.AttachDrop(MetaShadow, MetaRow, HeroArt.TextShadowBlur, 1, HeroArt.TextShadowOpacity);
-        SoftShadow.AttachDrop(OverviewShadow, OverviewText, HeroArt.TextShadowBlur, 1, HeroArt.TextShadowOpacity);
         Loaded += (_, _) => ApplyAccessibility(this, presented);
     }
 
     internal HeroSlideViewModel? Slide { get; private set; }
     internal void Show(HeroSlideViewModel slide, ImageSource? image, bool contrast)
     {
+        if (!shadowsAttached)
+        {
+            SoftShadow.AttachDrop(TitleShadow, TitleText, HeroArt.TitleShadowBlur, 2, HeroArt.TitleShadowOpacity);
+            SoftShadow.AttachDrop(MetaShadow, MetaRow, HeroArt.TextShadowBlur, 1, HeroArt.TextShadowOpacity);
+            SoftShadow.AttachDrop(OverviewShadow, OverviewText, HeroArt.TextShadowBlur, 1, HeroArt.TextShadowOpacity);
+            shadowsAttached = true;
+        }
         Slide = slide;
         highContrast = contrast;
         logo = image;

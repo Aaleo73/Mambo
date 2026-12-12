@@ -32,7 +32,7 @@ internal static class ExternalIpcLabSmoke
             report.Stage = "初始化 IPC";
             engine = await ExternalMpvEngine.CreateForTestingAsync(stream, expectedServerProcessId: Environment.ProcessId,
                 cancellationToken: token);
-            report.Initialized = report.ObservedProperties == 21;
+            report.Initialized = report.ObservedProperties == 23;
             report.Stage = "加载文件与事件";
             var id = await engine.LoadAsync("https://" + Guid.NewGuid().ToString("N") + ".invalid/video",
                 LoadMode.Replace, [new("force-media-title", "测试🎬"), new("http-header-fields", "")], token);

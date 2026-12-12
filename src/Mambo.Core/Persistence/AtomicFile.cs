@@ -42,11 +42,15 @@ public static class AtomicFile
     }
     public static byte[]? Read(string path, int maxBytes = 20 * 1024 * 1024)
     {
-        if (!File.Exists(path)) return null;
-        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-        if (file.Length > maxBytes) throw new IOException("本地文件超出大小限制。");
-        var bytes = new byte[(int)file.Length];
-        file.ReadExactly(bytes);
-        return bytes;
+        // File.Exists 在没有读取权限时也会返回 false，不能据此认定可从空文件开始。
+        try
+        {
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            if (file.Length > maxBytes) throw new IOException("本地文件超出大小限制。");
+            var bytes = new byte[(int)file.Length];
+            file.ReadExactly(bytes);
+            return bytes;
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { return null; }
     }
 }

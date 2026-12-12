@@ -13,6 +13,7 @@ public sealed class FakeSettingsService(FakeOperation operation, IUiScheduler sc
     private bool lifetimeCancelled;
     private int activeCommands;
     private long revision;
+    private long cacheBytes = 312L * 1024 * 1024;
     private AppSettings current = new() { DeviceId = new Guid("77a0bcd7-6d18-4f44-a6d2-8c0943d3c4a1") };
     private ConnectionDefaults connectionDefaults = new();
     private ExternalPlayerStatus externalPlayerStatus = ExternalPlayerStatus.UsingEmbedded;
@@ -116,6 +117,7 @@ public sealed class FakeSettingsService(FakeOperation operation, IUiScheduler sc
         lock (gate)
         {
             ThrowIfStopped(token);
+            cacheBytes = 0;
             PublishLocked();
         }
     }, cancellationToken);
@@ -126,7 +128,7 @@ public sealed class FakeSettingsService(FakeOperation operation, IUiScheduler sc
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             cancellationToken.ThrowIfCancellationRequested();
-            return Task.FromResult(312L * 1024 * 1024);
+            return Task.FromResult(cacheBytes);
         }
     }
 

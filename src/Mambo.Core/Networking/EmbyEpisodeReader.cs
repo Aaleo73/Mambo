@@ -29,27 +29,26 @@ internal sealed class EmbyEpisodeReader(EmbyApi api, RequestScheduler? scheduler
             var rows = response.Items ?? [];
             if (rows.Length > PageSize || response.TotalRecordCount < 0 || offset > int.MaxValue - rows.Length)
                 throw InvalidResponse();
-            if (rows.Length == 0)
-            {
-                if (response.TotalRecordCount is { } total && offset < total) throw InvalidResponse();
-                break;
-            }
-
             var progressed = false;
             foreach (var row in rows)
                 if (EmbyMapper.Identity(row?.Id) is { } id && seen.Add(id)) progressed = true;
-            // 兼容忽略 StartIndex 的响应，避免反复请求同一页；声称还有数据时不把残缺列表当作完整计划。
-            if (offset > 0 && !progressed)
-            {
-                if (response.TotalRecordCount is { } total && offset < total) throw InvalidResponse();
-                break;
-            }
-            items.AddRange(rows);
+            var more = HasMore(offset, rows.Length, response.TotalRecordCount, progressed);
+            if (progressed) items.AddRange(rows);
             offset += rows.Length;
-            if (response.TotalRecordCount is { } count && offset >= count) break;
-            // 未提供总数时继续探测至空页，不能把服务器限制的短页误认为末页。
+            if (!more) break;
         }
         return items.ToArray();
+    }
+
+    // 服务端可限制实际页长。无总数时探测至空页或重复页，有总数却无法前进时保留原游标重试。
+    internal static bool HasMore(int offset, int received, int? total, bool progressed)
+    {
+        if (!progressed)
+        {
+            if (offset < total || (offset == 0 && received > 0)) throw InvalidResponse();
+            return false;
+        }
+        return total is null || offset + received < total;
     }
 
     private static AppException InvalidResponse() => new(ErrorText.InvalidResponse("加载剧集"));

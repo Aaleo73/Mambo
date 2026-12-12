@@ -19,6 +19,7 @@ public sealed class SessionManager : ISessionService, IDisposable
     private readonly TimeProvider clock;
     private readonly Func<AccountSession, CancellationToken, Task>? flush;
     private readonly Func<string, Task>? clear;
+    private readonly Action<string>? restoreQueries;
     private readonly object gate = new();
     private readonly SemaphoreSlim commands = new(1, 1);
     private readonly CancellationTokenSource lifetime = new();
@@ -33,7 +34,8 @@ public sealed class SessionManager : ISessionService, IDisposable
 
     public SessionManager(EmbyApi api, ISecretStore secrets, AccountContext accounts, IUiScheduler scheduler,
         IMessenger messenger, IPlaybackService? playback = null, TimeProvider? clock = null,
-        Func<AccountSession, CancellationToken, Task>? flush = null, Func<string, Task>? clear = null)
+        Func<AccountSession, CancellationToken, Task>? flush = null, Func<string, Task>? clear = null,
+        Action<string>? restoreQueries = null)
     {
         this.api = api;
         this.secrets = secrets;
@@ -44,6 +46,7 @@ public sealed class SessionManager : ISessionService, IDisposable
         this.clock = clock ?? TimeProvider.System;
         this.flush = flush;
         this.clear = clear;
+        this.restoreQueries = restoreQueries;
         api.AuthenticationExpired += OnAuthenticationExpired;
     }
 
@@ -103,6 +106,9 @@ public sealed class SessionManager : ISessionService, IDisposable
         {
             if (account is null)
             {
+                // 凭据管理器和缓存反序列化都是同步工作。持有会话命令后再切换线程，保留登录顺序。
+                await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+                EnsureActive(token);
                 var secret = await secrets.ReadAsync(token).ConfigureAwait(false);
                 EnsureActive(token);
                 if (secret is null)
@@ -113,7 +119,8 @@ public sealed class SessionManager : ISessionService, IDisposable
                 ValidateSecret(secret);
                 account = new AccountSession(secret);
                 InstallAccount(account, token);
-                // 网络验证之前就安装账号，让账号作用域缓存可以恢复。
+                // 首次发布账号前备好快照，首页无需等待网络验证或在界面线程读文件。
+                restoreQueries?.Invoke(account.Scope);
                 SetState(SessionState.Restoring, account, null, token);
             }
 

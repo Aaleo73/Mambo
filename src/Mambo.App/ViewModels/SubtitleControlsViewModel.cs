@@ -18,7 +18,9 @@ public sealed partial class SubtitleControlsViewModel : ObservableObject, IDispo
     private (double Value, long Generation, string? Track)? pendingDelay;
     private (SubtitleStyleSettings Value, long Generation)? pendingStyle;
     private long delayRevision, styleRevision;
-    private (long Generation, string Font)? attemptedFontFallback;
+    private bool fontEnumerationFailed;
+    private string? checkedFont;
+    private string fontNote = "";
 
     public SubtitleControlsViewModel()
     {
@@ -33,10 +35,11 @@ public sealed partial class SubtitleControlsViewModel : ObservableObject, IDispo
         styleTimer.Tick += OnStyleTimer;
     }
 
-    public List<string> Fonts { get; private set; } = ["MiSans"];
-    [ObservableProperty] public partial bool IsVisible { get; private set; }
+    public List<string> Fonts { get; private set; } = [];
+    public bool CanChooseFont => CanEditStyle && Fonts.Count > 0;
     [ObservableProperty] public partial bool CanAdjustDelay { get; private set; }
-    [ObservableProperty] public partial bool CanEditStyle { get; private set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanChooseFont))]
+    public partial bool CanEditStyle { get; private set; }
     [ObservableProperty] public partial bool CanOverrideAss { get; private set; }
     [ObservableProperty] public partial bool CanResetStyle { get; private set; }
     [ObservableProperty] public partial string StyleNote { get; private set; } = "";
@@ -50,16 +53,48 @@ public sealed partial class SubtitleControlsViewModel : ObservableObject, IDispo
     [ObservableProperty] public partial string MarginText { get; set; } = "34";
     [ObservableProperty] public partial bool OverrideAssStyle { get; set; }
 
+    internal static List<string> ReadFonts(Func<IEnumerable<string>> read, out bool failed)
+    {
+        try
+        {
+            failed = false;
+            return ["MiSans", .. read().Where(font => !font.Equals("MiSans", StringComparison.OrdinalIgnoreCase))
+                .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.CurrentCultureIgnoreCase)];
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            failed = true;
+            return ["MiSans"];
+        }
+    }
+
+    internal static string FontForSave(List<string> fonts, string selection, string saved) =>
+        fonts.Contains(selection, StringComparer.OrdinalIgnoreCase) ? selection : saved;
+
     public void Attach(IPlaybackSession value)
     {
         if (session is not null) throw new InvalidOperationException("字幕控件已经连接到播放会话。");
         session = value;
-        try { Fonts = ["MiSans", .. CanvasTextFormat.GetSystemFontFamilies().Where(font => !font.Equals("MiSans", StringComparison.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.CurrentCultureIgnoreCase)]; }
-        catch (System.Runtime.InteropServices.COMException) { Fonts = ["MiSans"]; }
-        OnPropertyChanged(nameof(Fonts));
-        IsVisible = true;
         session.SnapshotChanged += OnSnapshotChanged;
         ApplySnapshot();
+        _ = LoadFontsAsync();
+    }
+
+    private async Task LoadFontsAsync()
+    {
+        // 只在后台读取和排序字体名称。回到窗口线程后，仅更新选项和提示，不回填正在编辑的文本。
+        var result = await Task.Run(static () =>
+        {
+            var fonts = ReadFonts(static () => CanvasTextFormat.GetSystemFontFamilies(), out var failed);
+            return (fonts, failed);
+        });
+        if (disposed) return;
+        Fonts = result.fonts;
+        fontEnumerationFailed = result.failed;
+        OnPropertyChanged(nameof(Fonts));
+        OnPropertyChanged(nameof(CanChooseFont));
+        checkedFont = null;
+        UpdateStyleNote(snapshot);
     }
 
     private void OnSnapshotChanged(object? sender, EventArgs args) => ApplySnapshot();
@@ -68,6 +103,11 @@ public sealed partial class SubtitleControlsViewModel : ObservableObject, IDispo
     {
         if (disposed || session is null) return;
         var next = session.Snapshot;
+        if (!forceDelay && !forceStyle && checkedFont is not null && snapshot.EntryGeneration == next.EntryGeneration &&
+            snapshot.SelectedSubtitleTrackId == next.SelectedSubtitleTrackId && snapshot.Phase == next.Phase &&
+            snapshot.EngineKind == next.EngineKind && snapshot.CanAdjustSubtitleDelay == next.CanAdjustSubtitleDelay &&
+            snapshot.SubtitleStyleKind == next.SubtitleStyleKind && snapshot.SubtitleDelaySeconds == next.SubtitleDelaySeconds &&
+            snapshot.SubtitleStyle == next.SubtitleStyle) return;
         var changedEntry = snapshot.EntryGeneration != next.EntryGeneration;
         var changedTrack = changedEntry || snapshot.SelectedSubtitleTrackId != next.SelectedSubtitleTrackId;
         if (changedTrack)
@@ -91,15 +131,7 @@ public sealed partial class SubtitleControlsViewModel : ObservableObject, IDispo
         CanOverrideAss = playable && next.SubtitleStyleKind == SubtitleStyleKind.Ass;
         CanEditStyle = playable && (next.SubtitleStyleKind is SubtitleStyleKind.None or SubtitleStyleKind.Text ||
             next.SubtitleStyleKind == SubtitleStyleKind.Ass && next.SubtitleStyle.OverrideAssStyle);
-        StyleNote = next.SubtitleStyleKind switch
-        {
-            SubtitleStyleKind.None => "未选择字幕，样式将用于后续文本字幕",
-            SubtitleStyleKind.Ass when !next.SubtitleStyle.OverrideAssStyle => "当前字幕使用自带样式",
-            SubtitleStyleKind.Ass => "可能影响字幕特效与排版",
-            SubtitleStyleKind.Bitmap => "图片字幕不支持文字样式",
-            SubtitleStyleKind.Unknown => "暂无法调整此字幕的样式",
-            _ => "",
-        };
+        UpdateStyleNote(next);
         applying = true;
         try
         {
@@ -109,21 +141,32 @@ public sealed partial class SubtitleControlsViewModel : ObservableObject, IDispo
                 ApplyStyleFields(next.SubtitleStyle);
         }
         finally { applying = false; }
-        if (CanEditStyle && !styleRunning && pendingStyle is null &&
-            !Fonts.Contains(next.SubtitleStyle.FontFamily, StringComparer.OrdinalIgnoreCase) &&
-            attemptedFontFallback != (next.EntryGeneration, next.SubtitleStyle.FontFamily))
+    }
+
+    private void UpdateStyleNote(SessionSnapshot next)
+    {
+        if (checkedFont != next.SubtitleStyle.FontFamily)
         {
-            // 本机字体卸载后只修复字体字段；初始化字段绑定不得触发循环保存。
-            attemptedFontFallback = (next.EntryGeneration, next.SubtitleStyle.FontFamily);
-            styleRevision++;
-            pendingStyle = (next.SubtitleStyle with { FontFamily = "MiSans" }, next.EntryGeneration);
-            styleTimer.Start();
+            checkedFont = next.SubtitleStyle.FontFamily;
+            fontNote = Fonts.Count == 0 ? "正在读取系统字体" :
+                fontEnumerationFailed ? "暂时无法读取系统字体，已保留原设置" :
+                Fonts.Contains(checkedFont, StringComparer.OrdinalIgnoreCase) ? "" : "原字体当前不可用，可选择其他字体";
         }
+        StyleNote = next.SubtitleStyleKind switch
+        {
+            SubtitleStyleKind.None => "未选择字幕，样式将用于后续文本字幕",
+            SubtitleStyleKind.Ass when !next.SubtitleStyle.OverrideAssStyle => "当前字幕使用自带样式",
+            SubtitleStyleKind.Ass => "可能影响字幕特效与排版",
+            SubtitleStyleKind.Bitmap => "图片字幕不支持文字样式",
+            SubtitleStyleKind.Unknown => "暂无法调整此字幕的样式",
+            _ => fontNote,
+        };
     }
 
     private void ApplyStyleFields(SubtitleStyleSettings style)
     {
-        FontFamily = Fonts.Contains(style.FontFamily, StringComparer.OrdinalIgnoreCase) ? style.FontFamily : "MiSans";
+        // 字体枚举可能暂时失败。保留用户选择，只有明确选字体或重置时才修改。
+        FontFamily = style.FontFamily;
         FontSizeText = style.FontSize.ToString("0.##", CultureInfo.InvariantCulture);
         TextColor = style.TextColor;
         OutlineText = style.OutlineSize.ToString("0.##", CultureInfo.InvariantCulture);
@@ -163,7 +206,7 @@ public sealed partial class SubtitleControlsViewModel : ObservableObject, IDispo
         var color = TextColor.Trim();
         if (color.Length != 7 || color[0] != '#' || !uint.TryParse(color.AsSpan(1), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out _))
         { StyleError = "请输入 #RRGGBB 格式的文字颜色"; return; }
-        var font = Fonts.Contains(FontFamily, StringComparer.OrdinalIgnoreCase) ? FontFamily : "MiSans";
+        var font = FontForSave(Fonts, FontFamily, snapshot.SubtitleStyle.FontFamily);
         StyleError = "";
         pendingStyle = (new() { FontFamily = font, FontSize = size, TextColor = color.ToUpperInvariant(), OutlineSize = outline,
             BottomMargin = margin, OverrideAssStyle = OverrideAssStyle }, snapshot.EntryGeneration);

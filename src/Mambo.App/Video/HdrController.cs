@@ -1,12 +1,11 @@
 using System.Globalization;
+using Mambo.Core.Contracts;
 using Mambo.Player.LibMpv;
 using Microsoft.Graphics.Display;
 using Microsoft.UI;
 using Microsoft.UI.Dispatching;
 
 namespace Mambo.App.Video;
-
-public enum HdrMode { Auto, Always, Off }
 
 internal sealed class HdrController : IDisposable
 {

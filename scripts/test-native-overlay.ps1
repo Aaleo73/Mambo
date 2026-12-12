@@ -143,6 +143,7 @@ try {
     $overlayStart.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
     $overlayStart.WorkingDirectory = $overlayRepository
     $overlayStart.ArgumentList.Add('--native-overlay-smoke')
+    $overlayStart.ArgumentList.Add('--fake')
     $null = $overlayStart.Environment.Remove('MAMBO_FAKE')
     $null = $overlayStart.Environment.Remove('MAMBO_UI_LAB_REPORT')
     $null = $overlayStart.Environment.Remove('MAMBO_STARTUP_REPORT')

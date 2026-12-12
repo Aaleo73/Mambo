@@ -2,8 +2,6 @@ using System.Collections.Concurrent;
 using CommunityToolkit.Mvvm.Messaging;
 using Mambo.Core.Contracts;
 using Mambo.Core.Fakes;
-using Mambo.Core.Playback;
-using Mambo.Core.Session;
 using Xunit;
 
 namespace Mambo.Core.Tests;
@@ -91,24 +89,6 @@ public sealed class ReviewedContractTests
         Assert.False((await logout).RemoteLogoutFailed);
         Assert.Equal(PlaybackEndReason.Logout, reason);
         Assert.Null(identity.Current); Assert.Null(harness.Player.Current);
-    }
-    [Fact]
-    public async Task RealServiceRejectsAuthenticationButReportsPendingEngineThroughSession()
-    {
-        using var accounts = new AccountContext();
-        var queue = new QueueScheduler();
-        using var service = new DeferredPlaybackService(accounts, queue, new WeakReferenceMessenger(), TimeProvider.System);
-        var id = Guid.NewGuid().ToString("N");
-        Assert.Equal(ErrorCodes.NotLoggedIn, (await Assert.ThrowsAsync<AppException>(() => service.PlayAsync(new PlayRequest(id), Token))).Error.Code);
-        accounts.Set(new AccountSession(new SessionSecret("https://" + Guid.NewGuid().ToString("N") + ".invalid", Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"), "测试用户", Guid.NewGuid().ToString("N"))));
-        var session = await service.PlayAsync(new PlayRequest(id), Token);
-        Assert.Equal(PlayerPhase.Preparing, session.Snapshot.Phase);
-        queue.Drain();
-        Assert.Equal(PlayerPhase.Failed, session.Snapshot.Phase);
-        Assert.Same(session, await service.PlayAsync(new PlayRequest(id, 100), Token));
-        Assert.Equal(ErrorCodes.ReplaceConfirmationRequired, (await Assert.ThrowsAsync<AppException>(() => service.PreviewAsync(Token))).Error.Code);
-        var closed = session.CloseAsync(Token); queue.Drain(); await closed;
-        Assert.Equal(ErrorCodes.SessionClosed, (await Assert.ThrowsAsync<AppException>(() => session.RetryAsync(Token))).Error.Code);
     }
     [Fact]
     public async Task CancelledPlayDoesNotCreateSession()

@@ -34,6 +34,20 @@ internal static unsafe class SwapChainPanelInterop
         finally { Marshal.Release(native); }
     }
 
+    /// <summary>IDXGISwapChain::GetLastPresentCount，用于在暂停时区分合成变换和视频重新提交。</summary>
+    public static uint LastPresentCount(nint swapChain)
+    {
+        Marshal.ThrowExceptionForHR(Marshal.QueryInterface(swapChain, in SwapChainInterface, out var native));
+        try
+        {
+            uint count;
+            var call = (delegate* unmanaged[MemberFunction]<nint, uint*, int>)(*(nint**)native)[17];
+            Marshal.ThrowExceptionForHR(call(native, &count));
+            return count;
+        }
+        finally { Marshal.Release(native); }
+    }
+
     public static (int Width, int Height) BufferSize(nint swapChain)
     {
         if (swapChain == 0) return (0, 0);

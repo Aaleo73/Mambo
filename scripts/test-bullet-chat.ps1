@@ -67,6 +67,7 @@ try {
     $start.UseShellExecute = $false
     $start.WorkingDirectory = $repository
     $start.ArgumentList.Add('--bullet-chat-smoke')
+    $start.ArgumentList.Add('--fake')
     foreach ($name in @('MAMBO_FAKE', 'MAMBO_UI_LAB_REPORT', 'MAMBO_STARTUP_REPORT', 'MAMBO_FAKE_LIFETIME_REPORT_DIR')) { $null = $start.Environment.Remove($name) }
     $start.Environment['MAMBO_BULLET_CHAT_REPORT'] = $reportPath
     if ($Screenshot) { $start.Environment['MAMBO_BULLET_CHAT_HOLD_MS'] = '4000' }

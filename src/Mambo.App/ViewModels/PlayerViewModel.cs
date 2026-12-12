@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Mambo.App.Shell;
 using Microsoft.UI.Xaml;
 using Mambo.Core.Contracts;
 
@@ -10,22 +11,40 @@ namespace Mambo.App.ViewModels;
 public sealed partial class PlayerViewModel : ObservableObject, IDisposable
 {
     private readonly IPlaybackSession session;
+    private readonly bool episodicHint;
+    private readonly PlaybackEntry? previewEntry;
+    private readonly string? previewItemId;
     private SessionSnapshot snapshot;
     private long sampleTime;
     private long? seekPreview;
     private long seekHoldUntil;
     private string? entryKey;
     private bool upNextDismissed;
+    private bool authoritativePlanReceived;
     private long openingSince;
     private bool slowOpeningNotified;
     private bool disposed;
 
-    public PlayerViewModel(IPlaybackSession session)
+    public PlayerViewModel(IPlaybackSession session, PlaybackLaunchHint? launchHint = null)
     {
         this.session = session;
+        episodicHint = launchHint?.IsEpisodic == true;
+        previewEntry = launchHint?.Entry;
+        previewItemId = launchHint?.ItemId;
         snapshot = session.Snapshot;
+        if (!HasAuthoritativePlan(snapshot) && launchHint?.PreviewEntries is { IsDefaultOrEmpty: false, Length: > 1 } preview)
+        {
+            for (var i = 0; i < preview.Length; i++)
+            {
+                Episodes.Add(new(preview[i], i)
+                {
+                    IsCurrent = preview[i].ItemId == launchHint.ItemId,
+                    CanSelect = false,
+                });
+            }
+        }
         session.SnapshotChanged += OnSnapshotChanged;
-        ApplySnapshot();
+        ApplySnapshot(null);
     }
 
     internal SessionSnapshot Snapshot => snapshot;
@@ -48,7 +67,10 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
     public bool CanPrevious => CanControl && snapshot.CanPrevious;
     public bool CanNext => CanControl && snapshot.CanNext;
     public bool HasEpisodes => Episodes.Count > 1;
+    public bool IsEpisodesPending => !authoritativePlanReceived && episodicHint && Episodes.Count <= 1 && !IsFailed;
+    public bool ShowEpisodePanelSlot => HasEpisodes || IsEpisodesPending;
     public string EpisodeCountText => Episodes.Count > 0 ? $"{Episodes.Count} 集" : "";
+    public string ActiveEpisodeId => authoritativePlanReceived ? snapshot.Entry?.ItemId ?? "" : previewItemId ?? snapshot.Entry?.ItemId ?? "";
     public bool IsPaused => snapshot.IsPaused && CanControl;
     public string PauseGlyph => (string)Application.Current.Resources[snapshot.IsPaused ? "IconPlay" : "IconPause"];
     public string PauseAccessibleName => snapshot.IsPaused ? "继续播放" : "暂停播放";
@@ -61,17 +83,19 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
     public double Volume => Math.Clamp(snapshot.Volume, 0, 100);
     public string VolumeText => Math.Round(Volume).ToString("0", CultureInfo.InvariantCulture);
     public string ErrorText => snapshot.Error?.Message ?? "这部片子暂时打不开";
-    public string Title => snapshot.Entry is { SeriesName: { Length: > 0 } seriesName } ? seriesName : snapshot.Entry?.Title ?? "播放";
-    public string Subtitle => snapshot.Entry is { } entry && !string.IsNullOrEmpty(entry.SeriesName)
+    private PlaybackEntry? DisplayEntry => authoritativePlanReceived || snapshot.Entry is { Title: not "正在准备播放" }
+        ? snapshot.Entry
+        : previewEntry ?? snapshot.Entry;
+    public string Title => DisplayEntry is { SeriesName: { Length: > 0 } seriesName } ? seriesName : DisplayEntry?.Title ?? "播放";
+    public string Subtitle => DisplayEntry is { } entry && !string.IsNullOrEmpty(entry.SeriesName)
         ? $"第 {entry.SeasonNumber?.ToString(CultureInfo.InvariantCulture) ?? "?"} 季 · 第 {entry.EpisodeNumber?.ToString(CultureInfo.InvariantCulture) ?? "?"} 集 · {entry.EpisodeName ?? entry.Title}"
         : "";
-    public string ShellTitle => string.IsNullOrEmpty(Subtitle) ? Title : Title + " · " + (snapshot.Entry?.EpisodeLabel ?? Subtitle);
+    public string ShellTitle => string.IsNullOrEmpty(Subtitle) ? Title : Title + " · " + (DisplayEntry?.EpisodeLabel ?? Subtitle);
     public string NextTitle => snapshot.CanNext ? snapshot.Entries[snapshot.CurrentEntryIndex + 1].Title : "";
     public string RemainingText => FormatTicks(Math.Max(0, snapshot.DurationTicks - DisplayPositionTicks));
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(PositionText))]
-    [NotifyPropertyChangedFor(nameof(RemainingText))]
+    [NotifyPropertyChangedFor(nameof(PositionSeconds))]
     public partial long DisplayPositionTicks { get; private set; }
 
     public string PositionText => FormatTicks(DisplayPositionTicks);
@@ -84,7 +108,9 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(CanChangeVideoQuality))]
     public partial bool IsVideoQualityCommandPending { get; set; }
 
-    public void Tick()
+    public void Tick() => Tick(snapshot.DurationTicks);
+
+    private void Tick(long previousDuration)
     {
         if (disposed) return;
         if (IsSlowOpening != slowOpeningNotified)
@@ -103,8 +129,12 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
             var elapsed = Math.Max(0, Environment.TickCount64 - sampleTime);
             ticks += (long)(elapsed * TimeSpan.TicksPerMillisecond * snapshot.PlaybackRate);
         }
+        var before = DisplayPositionTicks;
         DisplayPositionTicks = ClampPosition(ticks);
-        OnPropertyChanged(nameof(PositionSeconds));
+        const long second = TimeSpan.TicksPerSecond;
+        if (before / second != DisplayPositionTicks / second) OnPropertyChanged(nameof(PositionText));
+        if (Math.Max(0, previousDuration - before) / second != Math.Max(0, snapshot.DurationTicks - DisplayPositionTicks) / second)
+            OnPropertyChanged(nameof(RemainingText));
         ShowUpNext = CanControl && !upNextDismissed && snapshot.CanNext && snapshot.DurationTicks > 0
             && snapshot.DurationTicks - DisplayPositionTicks is > 0 and <= 20 * TimeSpan.TicksPerSecond;
     }
@@ -144,18 +174,19 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
     private void OnSnapshotChanged(object? sender, EventArgs e)
     {
         if (disposed) return;
+        var previous = snapshot;
         snapshot = session.Snapshot;
-        ApplySnapshot();
+        ApplySnapshot(previous);
     }
 
-    private void ApplySnapshot()
+    private void ApplySnapshot(SessionSnapshot? previous)
     {
         var now = Environment.TickCount64;
         var publicationDelay = snapshot.CapturedAtUtc == default ? 0 : Math.Clamp((DateTimeOffset.UtcNow - snapshot.CapturedAtUtc).TotalMilliseconds, 0, 2000);
         sampleTime = now - (long)publicationDelay;
         if (IsOpening) { if (openingSince == 0) openingSince = now; }
         else openingSince = 0;
-        var changedEntry = entryKey != snapshot.Entry?.ItemId;
+        var changedEntry = entryKey != snapshot.Entry?.ItemId || previous?.EntryGeneration != snapshot.EntryGeneration;
         if (changedEntry)
         {
             entryKey = snapshot.Entry?.ItemId;
@@ -168,24 +199,67 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
             seekPreview = null;
             seekHoldUntil = 0;
         }
-        if (!Episodes.Select(e => e.ItemId).SequenceEqual(snapshot.Entries.Select(e => e.ItemId)))
+        var authoritative = HasAuthoritativePlan(snapshot);
+        var planChanged = previous is null || previous.Entries != snapshot.Entries || authoritative != HasAuthoritativePlan(previous);
+        var phaseChanged = previous?.Phase != snapshot.Phase;
+        if (authoritative && planChanged)
         {
+            authoritativePlanReceived = true;
             Episodes.Clear();
-            for (var i = 0; i < snapshot.Entries.Length; i++) Episodes.Add(new(snapshot.Entries[i], i));
+            for (var i = 0; i < snapshot.Entries.Length; i++)
+                Episodes.Add(new(snapshot.Entries[i], i));
         }
-        foreach (var episode in Episodes)
+        if (planChanged || phaseChanged || changedEntry || previous?.CurrentEntryIndex != snapshot.CurrentEntryIndex)
         {
-            episode.IsCurrent = episode.ItemId == snapshot.Entry?.ItemId;
-            episode.CanSelect = CanControl;
+            var current = ActiveEpisodeId;
+            foreach (var episode in Episodes)
+            {
+                episode.IsCurrent = episode.ItemId == current;
+                episode.CanSelect = authoritative && CanControl;
+            }
         }
-        foreach (var property in ProjectionProperties) OnPropertyChanged(property);
-        Tick();
+        if (previous is not null) NotifyChanges(previous, phaseChanged, planChanged);
+        Tick(previous?.DurationTicks ?? snapshot.DurationTicks);
     }
 
-    private static readonly string[] ProjectionProperties =
-    [nameof(Snapshot), nameof(CanControl), nameof(CanChangeVideoQuality), nameof(VideoQualityMode), nameof(VideoQualityText), nameof(VideoQualityAccessibleName), nameof(IsOpening), nameof(IsFailed), nameof(IsExternal), nameof(IsSlowOpening), nameof(IsBuffering),
-        nameof(CanPrevious), nameof(CanNext), nameof(HasEpisodes), nameof(EpisodeCountText), nameof(IsPaused), nameof(PauseGlyph), nameof(PauseAccessibleName), nameof(MuteAccessibleName), nameof(VolumeGlyph), nameof(RateAccessibleName), nameof(RateToolTip),
-        nameof(DurationText), nameof(DurationSeconds), nameof(Volume), nameof(VolumeText), nameof(ErrorText), nameof(Title), nameof(Subtitle), nameof(ShellTitle), nameof(NextTitle)];
+    private void NotifyChanges(SessionSnapshot old, bool phaseChanged, bool planChanged)
+    {
+        OnPropertyChanged(nameof(Snapshot));
+        if (phaseChanged)
+            Notify(nameof(CanControl), nameof(IsOpening), nameof(IsFailed));
+        if (old.EngineKind != snapshot.EngineKind) OnPropertyChanged(nameof(IsExternal));
+        if (phaseChanged || old.EngineKind != snapshot.EngineKind || old.IsVideoQualityChanging != snapshot.IsVideoQualityChanging)
+            OnPropertyChanged(nameof(CanChangeVideoQuality));
+        if (old.VideoQualityMode != snapshot.VideoQualityMode)
+            Notify(nameof(VideoQualityMode), nameof(VideoQualityText), nameof(VideoQualityAccessibleName));
+        if (phaseChanged || old.IsBuffering != snapshot.IsBuffering) OnPropertyChanged(nameof(IsBuffering));
+        if (phaseChanged || old.IsPaused != snapshot.IsPaused)
+            Notify(nameof(IsPaused), nameof(PauseGlyph), nameof(PauseAccessibleName));
+        if (old.Volume != snapshot.Volume)
+            Notify(nameof(Volume), nameof(VolumeText));
+        if (old.IsMuted != snapshot.IsMuted) OnPropertyChanged(nameof(MuteAccessibleName));
+        if (old.IsMuted != snapshot.IsMuted || old.Volume != snapshot.Volume) OnPropertyChanged(nameof(VolumeGlyph));
+        if (old.PlaybackRate != snapshot.PlaybackRate)
+            Notify(nameof(RateAccessibleName), nameof(RateToolTip));
+        if (old.DurationTicks != snapshot.DurationTicks)
+            Notify(nameof(DurationText), nameof(DurationSeconds));
+        if (old.Error != snapshot.Error) OnPropertyChanged(nameof(ErrorText));
+        if (planChanged || old.Entry != snapshot.Entry)
+            Notify(nameof(Title), nameof(Subtitle), nameof(ShellTitle));
+        if (planChanged || phaseChanged)
+            Notify(nameof(HasEpisodes), nameof(IsEpisodesPending), nameof(ShowEpisodePanelSlot), nameof(EpisodeCountText));
+        if (phaseChanged || planChanged || old.CurrentEntryIndex != snapshot.CurrentEntryIndex)
+            Notify(nameof(CanPrevious), nameof(CanNext), nameof(NextTitle));
+    }
+
+    private void Notify(params ReadOnlySpan<string> properties)
+    {
+        foreach (var property in properties) OnPropertyChanged(property);
+    }
+
+    private static bool HasAuthoritativePlan(SessionSnapshot value) =>
+        value.Entries.Length > 1 ||
+        (value.Entries.Length == 1 && (value.Phase != PlayerPhase.Preparing || value.Entry?.Title != "正在准备播放"));
 
     public static string FormatTicks(long ticks)
     {
@@ -212,8 +286,9 @@ public sealed partial class PlayerEpisodeViewModel : ObservableObject
     public string PaddedNumber { get; }
     public string AccessibleName => $"第 {Number} 集，{Title}" + (IsCurrent ? "，正在播放" : "");
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(AccessibleName))]
+    [NotifyPropertyChangedFor(nameof(AccessibleName), nameof(HighlightOpacity))]
     public partial bool IsCurrent { get; set; }
+    public double HighlightOpacity => IsCurrent ? 1 : 0;
     [ObservableProperty]
     public partial bool CanSelect { get; set; }
 

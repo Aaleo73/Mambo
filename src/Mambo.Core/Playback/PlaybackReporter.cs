@@ -53,6 +53,7 @@ public sealed class PlaybackReporter : IAsyncDisposable
             if (activeId == id) activeNetwork?.Cancel();
         }
         // 不在网络队列中排队等待，先保证最终位置可以在进程退出后恢复。
+        var afterClear = outbox.BeginLiveReport(account, id, entry.ItemId);
         var saved = outbox.QueueAsync(new(account.Secret.ServerId, account.Address.Uri.AbsoluteUri,
             account.Secret.UserId, id, entry.ItemId, payload.PlaybackStartTimeTicks, payload.PositionTicks)
         {
@@ -63,12 +64,20 @@ public sealed class PlaybackReporter : IAsyncDisposable
             AudioStreamIndex = payload.AudioStreamIndex, SubtitleStreamIndex = payload.SubtitleStreamIndex,
         });
         // 立即占据顺序位置；下一集 Playing 不能越过这次异步磁盘写入。
-        return Enqueue(new(id, payload, "Stopped", clock.GetUtcNow(), entry, transcode, budget, saved));
+        return Enqueue(new(id, payload, "Stopped", clock.GetUtcNow(), entry, transcode, budget, saved, afterClear));
     }
 
     private Task Enqueue(ReportWork work)
     {
-        if (!queue.Writer.TryWrite(work)) work.Completion.TrySetException(new ObjectDisposedException(nameof(PlaybackReporter)));
+        if (!queue.Writer.TryWrite(work))
+        {
+            if (work.Entry is not null)
+            {
+                lock (gate) stopping.Remove(work.Id);
+                outbox.EndLiveReport(account, work.Id);
+            }
+            work.Completion.TrySetException(new ObjectDisposedException(nameof(PlaybackReporter)));
+        }
         return work.Completion.Task;
     }
     private async Task RunAsync()
@@ -77,7 +86,9 @@ public sealed class PlaybackReporter : IAsyncDisposable
         {
             try
             {
-                if (work.Saved is { } saved) await saved.ConfigureAwait(false);
+                // 等落盘结束再计算剩余网络预算，避免退出抢先取消还没开始的转码清理。
+                // 保存结果在下方带清理的 try/finally 中读取，失败仍由调用方感知。
+                if (work.Saved is { } pending) await pending.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
                 var budget = work.Budget ?? TimeSpan.FromSeconds(3);
                 CancellationTokenSource deadline;
                 CancellationTokenSource network;
@@ -102,13 +113,15 @@ public sealed class PlaybackReporter : IAsyncDisposable
                     {
                         try
                         {
+                            if (work.Saved is { } saved) await saved.ConfigureAwait(false);
+                            if (work.AfterClear is { } clear) await clear.WaitAsync(network.Token).ConfigureAwait(false);
                             if (!playingSucceeded.Contains(work.Id)) await TryPlayingAsync(work, network.Token).ConfigureAwait(false);
+                            outbox.ReadyToSend(account, work.Id);
                             await outbox.FlushAsync(account, budget, network.Token).ConfigureAwait(false);
                         }
                         finally
                         {
                             await CleanupCoreAsync(work, network.Token).ConfigureAwait(false);
-                            NotifyStopped(work.Entry);
                         }
                     }
                     else if (work.Kind.Length == 0) await TryPlayingAsync(work, network.Token).ConfigureAwait(false);
@@ -119,7 +132,18 @@ public sealed class PlaybackReporter : IAsyncDisposable
                             await api.ReportAsync(account, "Progress", work.Payload, network.Token).ConfigureAwait(false);
                     }
                 }
-                finally { lock (gate) { activeNetwork = null; activeId = null; } }
+                finally
+                {
+                    lock (gate) { activeNetwork = null; activeId = null; }
+                    if (work.Entry is not null)
+                    {
+                        playingSucceeded.Remove(work.Id);
+                        lock (gate) stopping.Remove(work.Id);
+                        // 清理转码期间，定时补发仍可能确认本条记录。
+                        var confirmed = outbox.EndLiveReport(account, work.Id);
+                        NotifyStopped(work.Entry, confirmed);
+                    }
+                }
                 work.Completion.TrySetResult();
             }
             catch (AppException error) { log?.Invoke(error.Error); work.Completion.TrySetException(error); }
@@ -135,8 +159,11 @@ public sealed class PlaybackReporter : IAsyncDisposable
         catch (AppException error) { log?.Invoke(error.Error); }
         catch (OperationCanceledException) { }
     }
-    private void NotifyStopped(PlaybackEntry entry)
-        => scheduler.TryEnqueue(() => { if (isCurrentAccount()) messenger.Send(new PlaybackStopped(entry.ItemId, entry.SeriesId, entry.SeasonId)); });
+    private void NotifyStopped(PlaybackEntry entry, bool confirmed)
+        => scheduler.TryEnqueue(() =>
+        {
+            if (isCurrentAccount()) messenger.Send(new PlaybackStopped(entry) { IsConfirmed = confirmed });
+        });
     private async Task TryPlayingAsync(ReportWork work, CancellationToken cancellationToken)
     {
         try
@@ -149,6 +176,6 @@ public sealed class PlaybackReporter : IAsyncDisposable
     }
     public async ValueTask DisposeAsync() { queue.Writer.TryComplete(); await worker.ConfigureAwait(false); }
     private sealed record ReportWork(string Id, PlaybackReport Payload, string Kind, DateTimeOffset QueuedAt,
-        PlaybackEntry? Entry = null, bool Transcode = false, TimeSpan? Budget = null, Task? Saved = null)
+        PlaybackEntry? Entry = null, bool Transcode = false, TimeSpan? Budget = null, Task? Saved = null, Task? AfterClear = null)
     { public TaskCompletionSource Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously); }
 }

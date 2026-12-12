@@ -5,7 +5,8 @@ using Mambo.Core.Contracts;
 namespace Mambo.Core.Fakes;
 
 /// <summary>仅内存的演示会话，不连接服务器或保存登录请求中的地址与密码。</summary>
-public sealed class FakeSessionService(FakeOperation operation, IUiScheduler scheduler, IMessenger messenger, IPlaybackService? playback = null) : ISessionService, IDisposable
+public sealed class FakeSessionService(FakeOperation operation, IUiScheduler scheduler, IMessenger messenger,
+    IPlaybackService? playback = null, bool startLoggedOut = false) : ISessionService, IDisposable
 {
     private readonly object gate = new();
     private readonly SemaphoreSlim commands = new(1, 1);
@@ -14,8 +15,8 @@ public sealed class FakeSessionService(FakeOperation operation, IUiScheduler sch
     private bool lifetimeCancelled;
     private int activeCommands;
     private long revision;
-    private SessionInfo? current = DemoIdentity;
-    private SessionState state = SessionState.LoggedIn;
+    private SessionInfo? current = startLoggedOut ? null : DemoIdentity;
+    private SessionState state = startLoggedOut ? SessionState.LoggedOut : SessionState.LoggedIn;
     private AppError? error;
 
     public SessionInfo? Current { get { lock (gate) return current; } }

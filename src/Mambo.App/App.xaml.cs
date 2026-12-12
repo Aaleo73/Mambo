@@ -1,4 +1,5 @@
 using Mambo.App.Composition;
+using Mambo.App.Shell;
 using Mambo.App.Windowing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Dispatching;
@@ -10,21 +11,16 @@ public sealed partial class App : Application
 {
     private Window? window;
 
-    public App()
-    {
-#if MAMBO_DIAGNOSTICS
-        Debug.StartupTimeline.Mark("AppConstructor");
-#endif
-        InitializeComponent();
-#if MAMBO_DIAGNOSTICS
-        Debug.StartupTimeline.Mark("AppResourcesLoaded");
-#endif
-    }
+    public App() => InitializeComponent();
+
+    private static ServiceProvider BuildServices(bool fake) => new ServiceCollection()
+        .AddBackendServices(fake, new UiScheduler(DispatcherQueue.GetForCurrentThread()))
+        .AddUiServices()
+        .BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
 #if MAMBO_DIAGNOSTICS
-        Debug.StartupTimeline.Mark("OnLaunched");
         var videoQualityUiSmoke = Program.Arguments.Contains(Debug.VideoQualityUiSmoke.Argument, StringComparer.Ordinal);
         var playerControlsSmoke = Program.Arguments.Contains(Debug.PlayerControlsSmoke.Argument, StringComparer.Ordinal);
         if (!videoQualityUiSmoke && !playerControlsSmoke && LabWindow.IsRequested(Program.Arguments))
@@ -44,43 +40,28 @@ public sealed partial class App : Application
             Environment.SetEnvironmentVariable("MAMBO_FAKE_DELAY_MS", "10");
             Environment.SetEnvironmentVariable("MAMBO_FAKE_FAILURE_RATE", "0");
         }
-        if (fake && Debug.FakeLifetimeProbe.IsActive)
-            UnhandledException += (_, failure) => Debug.FakeLifetimeProbe.Record(failure.Exception);
+        if (Debug.LifetimeProbe.IsActive)
+            UnhandledException += (_, failure) => Debug.LifetimeProbe.Record(failure.Exception);
         var services = externalHandoffSmoke
             ? Debug.ExternalHandoffSmoke.CreateServices(DispatcherQueue.GetForCurrentThread())
             : nativeOverlaySmoke
             ? Debug.NativeOverlaySmoke.CreateServices(DispatcherQueue.GetForCurrentThread())
-            : new ServiceCollection()
-                .AddBackendServices(fake, new UiScheduler(DispatcherQueue.GetForCurrentThread()))
-                .AddUiServices()
-                .BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
-        Debug.StartupTimeline.Mark("ServicesBuilt");
+            : BuildServices(fake);
 #else
-        var fake = BackendServices.IsFakeMode(Program.Arguments, Environment.GetEnvironmentVariable("MAMBO_FAKE"));
-        var services = new ServiceCollection()
-            .AddBackendServices(fake, new UiScheduler(DispatcherQueue.GetForCurrentThread()))
-            .AddUiServices()
-            .BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
+        var services = BuildServices(BackendServices.IsFakeMode(Program.Arguments, Environment.GetEnvironmentVariable("MAMBO_FAKE")));
 #endif
         // 先解析退出协调器：它同时挂接 WinUI 异常日志。
-        _ = services.GetRequiredService<AppShutdownCoordinator>();
-#if MAMBO_DIAGNOSTICS
-        Debug.StartupTimeline.Mark("BackendResolved");
-#endif
+        var lifecycle = services.GetRequiredService<AppShutdownCoordinator>();
         var main = new MainWindow(services);
-#if MAMBO_DIAGNOSTICS
-        Debug.StartupTimeline.Mark("MainWindowCreated");
-#endif
         window = main;
 #if MAMBO_DIAGNOSTICS
-        // 仅在显式启动/界面诊断模式下采集首页首帧时间线，避免常规启动进行 10ms 轮询与视觉树遍历。
-        if (startupSmoke || uiSmoke) _ = Debug.StartupTimeline.ObserveAsync(main);
+        if (startupSmoke)
+            _ = Debug.StartupTimeline.RunProbeAsync(main, Environment.GetEnvironmentVariable("MAMBO_STARTUP_REPORT") ?? "");
 #endif
         main.Activate();
-#if MAMBO_DIAGNOSTICS
-        Debug.StartupTimeline.Mark("Activated");
-#endif
-        main.StartSession();
+        foreach (var warning in lifecycle.StartupWarnings)
+            services.GetRequiredService<ToastService>().Show(ToastKind.Warning, warning.Message, duration: TimeSpan.FromSeconds(8));
+        _ = services.GetRequiredService<ViewModels.AppUpdateViewModel>().CheckOnStartupAsync();
 #if MAMBO_DIAGNOSTICS
         if (playerControlsSmoke)
         {
@@ -105,8 +86,6 @@ public sealed partial class App : Application
             _ = Debug.UiLabSmoke.RunAsync(main, Environment.GetEnvironmentVariable("MAMBO_UI_LAB_REPORT") ?? "");
         else if (bulletChatSmoke)
             _ = Debug.BulletChatSmoke.RunAsync(main, Environment.GetEnvironmentVariable("MAMBO_BULLET_CHAT_REPORT") ?? "");
-        else if (startupSmoke)
-            _ = Debug.StartupTimeline.RunProbeAsync(main, Environment.GetEnvironmentVariable("MAMBO_STARTUP_REPORT") ?? "");
 #endif
     }
 }

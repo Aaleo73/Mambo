@@ -27,8 +27,7 @@ public sealed partial class RealPlaybackSessionTests
             }
             return TimelineJson("""{"Chapters":[null,{"StartPositionTicks":45,"Name":"正片","ImageTag":"chapter-art"},{"StartPositionTicks":-2},{"Name":"无时间"},{"StartPositionTicks":0,"Name":"  "},{"StartPositionTicks":45,"Name":"重复"}]}""");
         };
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         await UntilAsync(() => !session.Snapshot.Timeline.Chapters.IsEmpty && queries.Count == 2 && harness.Engine.Loads.Count == 2);
         Assert.Contains("/Users/" + harness.Account.Secret.UserId + "/Items/entry-0?Fields=Chapters", queries);
         Assert.Contains("/Items/entry-0/ThumbnailSet?Width=320&MediaSourceId=source%2F1", queries);
@@ -40,7 +39,8 @@ public sealed partial class RealPlaybackSessionTests
         Assert.Empty(session.Snapshot.Timeline.Thumbnails);
         var token = TestContext.Current.CancellationToken;
         await session.SeekAsync(TimeSpan.FromSeconds(3), token);
-        Assert.Equal(TimeSpan.FromSeconds(3).Ticks, session.Snapshot.PositionTicks);
+        harness.Engine.Emit(new EngineEvent.PropertyChanged(EngineProperty.TimePosition, new MpvValue.Number(3)));
+        await UntilAsync(() => session.Snapshot.PositionTicks == TimeSpan.FromSeconds(3).Ticks);
         releaseFrames.SetResult();
         await UntilAsync(() => !session.Snapshot.Timeline.Thumbnails.IsEmpty);
         var timeline = session.Snapshot.Timeline;
@@ -72,8 +72,7 @@ public sealed partial class RealPlaybackSessionTests
             return Task.FromResult(chapterQuery ? TimelineJson("""{"Chapters":[{"StartPositionTicks":0,"Name":"片头"}]}""") :
                 TimelineJson("""{"Thumbnails":[{"PositionTicks":36,"ImageTag":"valid"}]}"""));
         };
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         await unavailable.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         await UntilAsync(() => session.Snapshot.Timeline != PlaybackTimeline.Empty);
         var timeline = session.Snapshot.Timeline;
@@ -207,8 +206,7 @@ public sealed partial class RealPlaybackSessionTests
         await using var harness = new Harness(engineKind: EngineKind.External);
         var requests = 0;
         harness.TimelineResponse = (_, _) => { Interlocked.Increment(ref requests); return Task.FromResult(TimelineJson("{}")); };
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         Assert.Equal(EngineKind.External, session.Snapshot.EngineKind);
         await session.CloseAsync(TestContext.Current.CancellationToken);
         Assert.Equal(0, Volatile.Read(ref requests));

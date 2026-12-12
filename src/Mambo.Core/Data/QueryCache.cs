@@ -24,10 +24,6 @@ public sealed class QueryCache(IUiScheduler scheduler, QueryPersistence persiste
     private readonly HashSet<Task> writes = [];
     private bool disposed;
     private Task? disposal;
-    private int restoredSnapshotCount;
-
-    /// <summary>本进程从持久化快照成功初始化的查询数；诊断仅计数，不公开账号或数据。</summary>
-    public int RestoredSnapshotCount { get { lock (gate) return restoredSnapshotCount; } }
 
     /// <summary>当前可见首页卡片中仍来自磁盘快照的对象数；仅按引用去重，不公开身份或内容。</summary>
     public int CountRestoredHomeItems(IEnumerable<MediaItem> visibleItems)
@@ -50,9 +46,12 @@ public sealed class QueryCache(IUiScheduler scheduler, QueryPersistence persiste
 
     public IQuery<T> Observe<T>(QueryKey key, AccountSession account, Func<CancellationToken, Task<T>> fetch,
         TimeSpan? staleAfter = null, bool updateFetcher = true, CancellationToken scopeToken = default)
+        => Subscribe(key, account, fetch, staleAfter, updateFetcher, autoRefresh: true, scopeToken, out _);
+
+    private Entry<T>.Observation Subscribe<T>(QueryKey key, AccountSession account, Func<CancellationToken, Task<T>> fetch,
+        TimeSpan? staleAfter, bool updateFetcher, bool autoRefresh, CancellationToken scopeToken, out bool refresh)
     {
         Entry<T>.Observation observation;
-        bool refresh;
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
@@ -65,10 +64,10 @@ public sealed class QueryCache(IUiScheduler scheduler, QueryPersistence persiste
             {
                 found?.Dispose();
                 entry = new Entry<T>(account, fetch, clock, staleAfter ?? TimeSpan.FromSeconds(60),
-                    (origin, generation, value) => SaveValue(key, origin, generation, value),
+                    (origin, generation) => SaveValue(key, origin, generation),
                     origin => MarkIdle(key, origin));
-                var persistedOrigin = scope.PersistedKeys.Contains(key.LocalKey);
-                if (scope.Values.TryGetValue(key.LocalKey, out var snapshot) && entry.Seed(snapshot, persistedOrigin) && persistedOrigin) restoredSnapshotCount++;
+                if (scope.Values.TryGetValue(key.LocalKey, out var snapshot))
+                    entry.Seed(snapshot, scope.PersistedKeys.Contains(key.LocalKey));
                 entries[key] = entry;
             }
             else
@@ -79,8 +78,18 @@ public sealed class QueryCache(IUiScheduler scheduler, QueryPersistence persiste
             observation = entry.Subscribe(scheduler, scopeToken, out refresh);
             idleEntries.Remove(key);
         }
-        observation.Activate(refresh);
+        observation.Activate(autoRefresh && refresh);
         return observation;
+    }
+
+    // 将停播后的权威回读与现有详情订阅共享。先作废旧 GET，再显式等待一次读取，避免同步返回时二次取数。
+    internal async Task<MediaItem?> ReloadDetailAsync(AccountSession account, string id,
+        Func<CancellationToken, Task<MediaItem>> fetch, Func<CancellationToken, Task<MediaItem>> reload, CancellationToken token)
+    {
+        var key = new QueryKey(account.Scope, "detail", id);
+        using var query = Subscribe(key, account, fetch, null, true, autoRefresh: false, token, out _);
+        await query.ReloadAsync(reload).ConfigureAwait(false);
+        return query.Error is null && query.Current?.Id == id ? query.Current : null;
     }
 
     private void MarkIdle<T>(QueryKey key, Entry<T> origin)
@@ -101,22 +110,98 @@ public sealed class QueryCache(IUiScheduler scheduler, QueryPersistence persiste
     public async Task<T> FetchAsync<T>(QueryKey key, AccountSession account, Func<CancellationToken, Task<T>> fetch,
         CancellationToken token, bool refresh = false, bool updateFetcher = true)
     {
-        using var query = Observe(key, account, fetch, updateFetcher: updateFetcher, scopeToken: token);
+        using var query = Subscribe(key, account, fetch, null, updateFetcher, autoRefresh: false, token, out var stale);
         if (refresh || !query.IsInitialized) await query.RefreshAsync(token).ConfigureAwait(false);
+        else if (stale) _ = Entry<T>.Start(query);
         if (query.Error is { } error) throw new AppException(error);
         return query.Current!;
     }
 
-    public void Invalidate(Func<QueryKey, bool> predicate)
+    public void Invalidate(Func<QueryKey, bool> predicate) => Invalidate(predicate, refresh: true);
+    internal void Invalidate(Func<QueryKey, bool> predicate, bool refresh)
     {
         IEntry[] targets;
         lock (gate) targets = entries.Where(pair => predicate(pair.Key)).Select(pair => pair.Value).ToArray();
-        foreach (var entry in targets) entry.Invalidate();
+        foreach (var entry in targets) entry.Invalidate(refresh);
     }
 
-    // 兼容同步调用；应用注销和清缓存应 await 异步版本。
-    public void Clear(string scope) => ClearAsync(scope).GetAwaiter().GetResult();
-    public void Reset(string scope) => ResetAsync(scope).GetAwaiter().GetResult();
+    internal MediaItem? FindItem(AccountSession account, string itemId)
+    {
+        lock (gate)
+        {
+            if (disposed || account.Token.IsCancellationRequested) return null;
+            foreach (var entry in entries.Values)
+            {
+                if (!ReferenceEquals(entry.Account, account)) continue;
+                var match = entry switch
+                {
+                    Entry<MediaItem> detail when detail.Current?.Id == itemId => detail.Current,
+                    Entry<ImmutableArray<MediaItem>> list when !list.Current.IsDefault => list.Current.FirstOrDefault(item => item.Id == itemId),
+                    Entry<QueryPage<MediaItem>> page => page.Current?.Items.FirstOrDefault(item => item.Id == itemId),
+                    _ => null,
+                };
+                if (match is not null) return match;
+            }
+            return GetScope(account.Scope).Values.Values.SelectMany(snapshot => snapshot.Items).FirstOrDefault(item => item.Id == itemId);
+        }
+    }
+
+    internal void UpdateProgress(AccountSession account, MediaProgress progress)
+    {
+        lock (gate)
+        {
+            if (disposed || account.Token.IsCancellationRequested) return;
+            var scope = GetScope(account.Scope);
+            if (scope.Clearing || ReferenceEquals(scope.ClearedAccount, account)) return;
+            foreach (var (key, entry) in entries)
+            {
+                if (!ReferenceEquals(entry.Account, account)) continue;
+                switch (entry)
+                {
+                    case Entry<ImmutableArray<MediaItem>> list when key.Kind is "latest" or "hero":
+                        list.Update(progress.Apply);
+                        break;
+                    case Entry<QueryPage<MediaItem>> page when key.Kind is "library-first" or "library" or "search" or "episodes":
+                        page.Update(progress.Apply);
+                        break;
+                    case Entry<MediaItem> detail when key.Kind == "detail" && key.Args == progress.ItemId:
+                        detail.Update(progress.Apply);
+                        break;
+                }
+            }
+            // 包括尚未订阅或已被 LRU 淘汰的首屏。局部修改不能延长整行的网络新鲜期。
+            var changed = false;
+            foreach (var (key, snapshot) in scope.Values)
+            {
+                if (key == "continue|") continue;
+                var items = progress.Apply(snapshot.Items);
+                if (items == snapshot.Items) continue;
+                scope.Values[key] = snapshot with { Items = items };
+                scope.PersistedKeys.Remove(key);
+                changed = true;
+            }
+            if (changed) ScheduleWrite(scope);
+        }
+    }
+
+    internal void InvalidateResume(AccountSession account)
+    {
+        lock (gate)
+        {
+            if (disposed || account.Token.IsCancellationRequested) return;
+            var scope = GetScope(account.Scope);
+            // 先取消旧请求。与快照移除共用锁，避免正在结束的 GET 在两步之间回写。
+            foreach (var (key, entry) in entries)
+                if (ReferenceEquals(entry.Account, account) && key.Kind is "continue" or "recent") entry.Invalidate(false);
+            // 继续观看的成员和次序都可能改变，退出时不得再写出已失效的旧行。
+            if (scope.Values.Remove("continue|"))
+            {
+                scope.PersistedKeys.Remove("continue|");
+                ScheduleWrite(scope);
+            }
+        }
+    }
+
     public Task ClearAsync(string scope, CancellationToken cancellationToken = default) => Remove(scope, true, cancellationToken);
     public Task ResetAsync(string scope, CancellationToken cancellationToken = default) => Remove(scope, false, cancellationToken);
 
@@ -129,6 +214,7 @@ public sealed class QueryCache(IUiScheduler scheduler, QueryPersistence persiste
             var scope = GetScope(name);
             var generation = ++scope.Generation;
             scope.Values.Clear();
+            scope.WrittenRevision = scope.Revision;
             scope.PersistedKeys.Clear();
             scope.Pending?.Cancel();
             scope.Pending = null;
@@ -166,12 +252,24 @@ public sealed class QueryCache(IUiScheduler scheduler, QueryPersistence persiste
         {
             lock (gate) if (scope.Generation == generation) scope.Clearing = false;
             barrier.TrySetResult();
+            // Reset 已清空活跃页面，即使快照文件被占用也要让它们重新取数。
+            if (!clear)
+            {
+                bool current;
+                lock (gate) current = !disposed && scope.Generation == generation;
+                if (current) foreach (var entry in affected) entry.Invalidate();
+            }
         }
-        if (!clear)
+    }
+
+    internal void Preload(string scope)
+    {
+        lock (gate) if (disposed || scopes.ContainsKey(scope)) return;
+        var values = persistence.Load(scope);
+        // 读取期间可能已有观察或清理创建了作用域，不能用旧快照覆盖它。
+        lock (gate)
         {
-            bool current;
-            lock (gate) current = !disposed && scope.Generation == generation;
-            if (current) foreach (var entry in affected) entry.Invalidate();
+            if (!disposed && !scopes.ContainsKey(scope)) scopes.Add(scope, new(scope, values));
         }
     }
 
@@ -182,29 +280,36 @@ public sealed class QueryCache(IUiScheduler scheduler, QueryPersistence persiste
         return state;
     }
 
-    private void SaveValue<T>(QueryKey key, Entry<T> origin, long requestGeneration, T value)
+    private void SaveValue<T>(QueryKey key, Entry<T> origin, long requestGeneration)
     {
         if (!key.Persist) return;
-        var snapshot = value switch
-        {
-            ImmutableArray<MediaLibrary> libraries => new QuerySnapshot { Kind = "libraries", Libraries = libraries, UpdatedAt = clock.GetUtcNow() },
-            ImmutableArray<MediaItem> items => new QuerySnapshot { Kind = "items", Items = items, UpdatedAt = clock.GetUtcNow() },
-            QueryPage<MediaItem> page => new QuerySnapshot { Kind = "page", Items = page.Items, TotalCount = page.TotalCount, HasMore = page.HasMore, NextOffset = page.NextOffset, UpdatedAt = clock.GetUtcNow() },
-            _ => null,
-        };
-        if (snapshot is null) return;
         lock (gate)
         {
-            if (disposed || !entries.TryGetValue(key, out var entry) || !ReferenceEquals(entry, origin) || !origin.CanPublish(requestGeneration)) return;
+            // 网络返回到进入持久化锁之间，进度可能已更新。始终取本次请求目前可发布的值。
+            if (disposed || !entries.TryGetValue(key, out var entry) || !ReferenceEquals(entry, origin) ||
+                !origin.TryGetValue(requestGeneration, out var value)) return;
+            var snapshot = value switch
+            {
+                ImmutableArray<MediaLibrary> libraries => new QuerySnapshot { Kind = "libraries", Libraries = libraries, UpdatedAt = clock.GetUtcNow() },
+                ImmutableArray<MediaItem> items => new QuerySnapshot { Kind = "items", Items = items, UpdatedAt = clock.GetUtcNow() },
+                QueryPage<MediaItem> page => new QuerySnapshot { Kind = "page", Items = page.Items, TotalCount = page.TotalCount, HasMore = page.HasMore, NextOffset = page.NextOffset, UpdatedAt = clock.GetUtcNow() },
+                _ => null,
+            };
+            if (snapshot is null) return;
             var scope = GetScope(key.Scope);
             scope.Values[key.LocalKey] = snapshot;
             scope.PersistedKeys.Remove(key.LocalKey);
-            scope.Pending?.Cancel();
-            var cancellation = new CancellationTokenSource();
-            scope.Pending = cancellation;
-            var token = cancellation.Token;
-            Track(WriteLaterAsync(scope, scope.Generation, cancellation, token));
+            ScheduleWrite(scope);
         }
+    }
+
+    private void ScheduleWrite(ScopeState scope)
+    {
+        scope.Revision++;
+        scope.Pending?.Cancel();
+        var cancellation = new CancellationTokenSource();
+        scope.Pending = cancellation;
+        Track(WriteLaterAsync(scope, scope.Generation, cancellation, cancellation.Token));
     }
 
     private async Task WriteLaterAsync(ScopeState scope, long generation, CancellationTokenSource cancellation, CancellationToken token)
@@ -237,12 +342,16 @@ public sealed class QueryCache(IUiScheduler scheduler, QueryPersistence persiste
         try
         {
             Dictionary<string, QuerySnapshot> values;
+            long revision;
             lock (gate)
             {
-                if (disposed || scope.Generation != generation) return;
+                if (disposed || scope.Generation != generation || !scope.NeedsWrite) return;
+                revision = scope.Revision;
                 values = new(scope.Values, StringComparer.Ordinal);
             }
             await writer(scope.Name, values, token).ConfigureAwait(false);
+            // 只确认本次写出的版本，写入过程中收到的新结果仍需保存。
+            lock (gate) if (scope.Generation == generation) scope.WrittenRevision = revision;
         }
         finally { scope.Io.Release(); }
     }
@@ -252,7 +361,7 @@ public sealed class QueryCache(IUiScheduler scheduler, QueryPersistence persiste
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
-            var saved = scopes.Values.Where(scope => scope.Values.Count != 0).Select(scope => (scope, scope.Generation)).ToArray();
+            var saved = scopes.Values.Where(scope => scope.NeedsWrite).Select(scope => (scope, scope.Generation)).ToArray();
             var operation = FlushCoreAsync(saved, token);
             Track(operation);
             return operation;
@@ -304,6 +413,9 @@ public sealed class QueryCache(IUiScheduler scheduler, QueryPersistence persiste
         public HashSet<string> PersistedKeys { get; } = new(values.Keys, StringComparer.Ordinal);
         public SemaphoreSlim Io { get; } = new(1, 1);
         public long Generation { get; set; }
+        public long Revision { get; set; }
+        public long WrittenRevision { get; set; }
+        public bool NeedsWrite => Revision != WrittenRevision;
         public CancellationTokenSource? Pending { get; set; }
         public Task Barrier { get; set; } = Task.CompletedTask;
         public AccountSession? Account { get; set; }
@@ -316,11 +428,11 @@ public sealed class QueryCache(IUiScheduler scheduler, QueryPersistence persiste
     {
         AccountSession Account { get; }
         ImmutableArray<MediaItem> PersistedHomeItems { get; }
-        void Invalidate();
+        void Invalidate(bool refresh = true);
         void Reset();
     }
     private sealed class Entry<T>(AccountSession account, Func<CancellationToken, Task<T>> fetch, TimeProvider clock,
-        TimeSpan staleAfter, Action<Entry<T>, long, T> save, Action<Entry<T>> markIdle) : IEntry
+        TimeSpan staleAfter, Action<Entry<T>, long> save, Action<Entry<T>> markIdle) : IEntry
     {
         private readonly object sync = new();
         private readonly List<Observation> observers = [];
@@ -333,6 +445,7 @@ public sealed class QueryCache(IUiScheduler scheduler, QueryPersistence persiste
         private long generation;
         private Func<CancellationToken, Task<T>> loader = fetch;
         public AccountSession Account => account;
+        public T? Current { get { lock (sync) return value; } }
         public bool IsIdle { get { lock (sync) return !ended && observers.Count == 0; } }
         public ImmutableArray<MediaItem> PersistedHomeItems
         {
@@ -344,14 +457,34 @@ public sealed class QueryCache(IUiScheduler scheduler, QueryPersistence persiste
             }
         }
         public void SetFetcher(Func<CancellationToken, Task<T>> next) { lock (sync) loader = next; }
-        public bool CanPublish(long expected)
-        { lock (sync) return !ended && active is { } operation && operation.Generation == expected && !operation.Token.IsCancellationRequested; }
-        public bool Seed(QuerySnapshot snapshot, bool persisted)
+        public bool TryGetValue(long expected, out T? result)
+        {
+            lock (sync)
+            {
+                result = value;
+                return !ended && active is { } operation && operation.Generation == expected && !operation.Token.IsCancellationRequested;
+            }
+        }
+
+        public void Update(Func<T, T> change)
+        {
+            lock (sync)
+            {
+                if (ended || accountToken.IsCancellationRequested) return;
+                if (active is { } pending) (pending.Updates ??= []).Add(change);
+                if (!initialized || value is null) return;
+                var updatedValue = change(value);
+                if (EqualityComparer<T>.Default.Equals(value, updatedValue)) return;
+                value = updatedValue;
+                persistedOrigin = false;
+            }
+            Notify();
+        }
+        public void Seed(QuerySnapshot snapshot, bool persisted)
         {
             object? seed = snapshot.Kind switch { "libraries" => snapshot.Libraries, "items" => snapshot.Items, "page" => new QueryPage<MediaItem>(snapshot.Items, snapshot.TotalCount, snapshot.HasMore) { NextOffset = snapshot.NextOffset }, _ => null };
-            if (seed is not T typed) return false;
+            if (seed is not T typed) return;
             lock (sync) { value = typed; initialized = true; updated = snapshot.UpdatedAt; persistedOrigin = persisted; }
-            return true;
         }
         public Observation Subscribe(IUiScheduler scheduler, CancellationToken scope, out bool refresh)
         {
@@ -364,9 +497,10 @@ public sealed class QueryCache(IUiScheduler scheduler, QueryPersistence persiste
                 return query;
             }
         }
-        private static async Task Start(Observation query)
+        public static async Task Start(Observation query)
         { try { await query.RefreshAsync().ConfigureAwait(false); } catch (OperationCanceledException) { } catch (ObjectDisposedException) { } }
-        public Task RefreshAsync(CancellationToken token)
+        public Task RefreshAsync(CancellationToken token) => RefreshAsync(null, token);
+        private Task RefreshAsync(Func<CancellationToken, Task<T>>? replace, CancellationToken token)
         {
             Flight operation;
             var start = false;
@@ -374,10 +508,11 @@ public sealed class QueryCache(IUiScheduler scheduler, QueryPersistence persiste
             {
                 token.ThrowIfCancellationRequested();
                 if (ended || accountToken.IsCancellationRequested) throw new OperationCanceledException(accountToken);
-                if (active is null || active.Token.IsCancellationRequested)
+                if (replace is not null || active is null || active.Token.IsCancellationRequested)
                 {
                     StopLocked();
-                    active = new(++generation, loader, accountToken);
+                    if (replace is not null) updated = DateTimeOffset.MinValue;
+                    active = new(++generation, replace ?? loader, accountToken);
                     start = true;
                 }
                 operation = active;
@@ -396,9 +531,11 @@ public sealed class QueryCache(IUiScheduler scheduler, QueryPersistence persiste
                 {
                     if (ended || !ReferenceEquals(active, operation) || operation.Token.IsCancellationRequested)
                         throw new OperationCanceledException(operation.Token);
+                    if (operation.Updates is not null && result is not null)
+                        foreach (var change in operation.Updates) result = change(result);
                     value = result; initialized = true; error = null; updated = clock.GetUtcNow(); persistedOrigin = false;
                 }
-                save(this, operation.Generation, result);
+                save(this, operation.Generation);
             }
             catch (OperationCanceledException) when (operation.Token.IsCancellationRequested || accountToken.IsCancellationRequested)
             { cancelled = true; }
@@ -440,7 +577,7 @@ public sealed class QueryCache(IUiScheduler scheduler, QueryPersistence persiste
             }
             markIdle(this);
         }
-        public void Invalidate()
+        public void Invalidate(bool refresh)
         {
             Observation[] all;
             lock (sync)
@@ -448,7 +585,7 @@ public sealed class QueryCache(IUiScheduler scheduler, QueryPersistence persiste
                 if (ended) return;
                 StopLocked();
                 updated = DateTimeOffset.MinValue;
-                all = observers.ToArray();
+                all = refresh ? observers.ToArray() : [];
             }
             foreach (var observer in all) _ = Start(observer);
         }
@@ -470,6 +607,7 @@ public sealed class QueryCache(IUiScheduler scheduler, QueryPersistence persiste
             public CancellationToken Token { get; }
             public TaskCompletionSource Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
             public Func<CancellationToken, Task<T>> Loader { get; }
+            public List<Func<T, T>>? Updates { get; set; }
             public Flight(long generation, Func<CancellationToken, Task<T>> loader, CancellationToken account)
             { Generation = generation; Cancellation = CancellationTokenSource.CreateLinkedTokenSource(account); Token = Cancellation.Token; Loader = loader; }
             public void Dispose() => Cancellation.Dispose();
@@ -495,6 +633,7 @@ public sealed class QueryCache(IUiScheduler scheduler, QueryPersistence persiste
             public AppError? Error { get { lock (entry.sync) return entry.error; } }
             public bool IsRefreshing { get { lock (entry.sync) return entry.active is not null; } }
             public event EventHandler? Updated;
+            public Task ReloadAsync(Func<CancellationToken, Task<T>> fetch) => entry.RefreshAsync(fetch, token);
             public Task RefreshAsync(CancellationToken cancellationToken = default)
             {
                 ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);

@@ -22,6 +22,7 @@ public sealed class BulletChatService : IBulletChatService, IDisposable
     private string? entryKey;
     private long generation;
     private BulletChatState current = new();
+    private BulletChatState? lastCompleted;
     private bool disposed;
 
     /// <param name="eligible">哪些引擎显示弹幕；真实服务只对内置引擎生效，外置 mpv 不介入。</param>
@@ -57,13 +58,16 @@ public sealed class BulletChatService : IBulletChatService, IDisposable
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         ArgumentNullException.ThrowIfNull(episode);
+        cancellationToken.ThrowIfCancellationRequested();
         PlaybackEntry target;
+        BulletChatState previous;
         long mine;
         CancellationTokenSource cancellation;
         lock (gate)
         {
             if (entry is null || entryKey is null) throw Invalid("当前没有可以匹配弹幕的播放条目。");
             target = entry;
+            previous = lastCompleted ?? new() { Status = BulletChatStatus.NotMatched, ItemId = target.ItemId };
             (mine, cancellation) = BeginLocked(target);
         }
         Publish();
@@ -71,9 +75,15 @@ public sealed class BulletChatService : IBulletChatService, IDisposable
         try
         {
             var resolution = await provider.SelectAsync(target, episode, linked.Token).ConfigureAwait(false);
+            linked.Token.ThrowIfCancellationRequested();
             Complete(mine, Loaded(target, resolution));
         }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested && !cancellationToken.IsCancellationRequested) { /* 已切集或关闭。 */ }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            Complete(mine, previous);
+            throw;
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { /* 已切集或关闭。 */ }
         catch (AppException failure)
         {
             Complete(mine, new() { Status = BulletChatStatus.Failed, ItemId = target.ItemId, Error = failure.Error });
@@ -141,6 +151,7 @@ public sealed class BulletChatService : IBulletChatService, IDisposable
                 var key = KeyOf(wanted);
                 if (key == entryKey) { entry = wanted; return; }
                 entry = wanted; entryKey = key;
+                lastCompleted = null;
                 // 选集列表就是这一季的全部剧集；集数是区分同名各季的一个线索。
                 int? seasonEpisodes = wanted.SeriesId is null || snapshot!.Entries.IsDefaultOrEmpty ? null
                     : snapshot.Entries.Count(other => other.SeriesId == wanted.SeriesId && other.SeasonNumber == wanted.SeasonNumber);
@@ -158,6 +169,7 @@ public sealed class BulletChatService : IBulletChatService, IDisposable
         loading?.Cancel();
         loading = null;
         entry = null; entryKey = null;
+        lastCompleted = null;
         generation++;
         current = new();
         return true;
@@ -197,7 +209,7 @@ public sealed class BulletChatService : IBulletChatService, IDisposable
         lock (gate)
         {
             if (disposed || mine != generation) return;
-            current = state;
+            current = lastCompleted = state;
         }
         Publish();
     }

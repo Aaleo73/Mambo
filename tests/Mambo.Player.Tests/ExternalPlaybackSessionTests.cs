@@ -33,6 +33,11 @@ public sealed class ExternalPlaybackSessionTests
         {
             var command = request.GetProperty("command");
             var name = command[0].GetString();
+            if (name == "get_property" && command[1].GetString() == "time-pos")
+            {
+                await host.Server.ReplyAsync(request, "7.1");
+                return true;
+            }
             if (name == "playlist-remove") Interlocked.Increment(ref removals);
             if (name == "loadfile")
             {
@@ -61,7 +66,12 @@ public sealed class ExternalPlaybackSessionTests
         await session.SetRateAsync(1.5, host.Token);
         await session.TogglePauseAsync(host.Token);
         await session.SeekAsync(TimeSpan.FromSeconds(7), host.Token);
+        await host.Server.SendAsync("{\"event\":\"seek\"}");
+        await host.Server.SendAsync("{\"event\":\"property-change\",\"name\":\"time-pos\",\"data\":7}");
+        await host.Server.SendAsync("{\"event\":\"playback-restart\"}");
+        // 暂停时不再发出新位置，依靠 restart 后的回读纠正临时目标。
         await host.WaitAsync(() => host.Reports.Any(report => report.Kind == "Progress" && report.Rate == 1.5 && report.Position >= 7 * TimeSpan.TicksPerSecond));
+        Assert.DoesNotContain(host.Reports, report => report.Position == 7 * TimeSpan.TicksPerSecond);
         await session.TogglePauseAsync(host.Token);
         await session.NextAsync(host.Token);
         await host.WaitAsync(() => session.Snapshot.Phase == PlayerPhase.Playing && session.Snapshot.CurrentEntryIndex == 1);
@@ -284,7 +294,8 @@ public sealed class ExternalPlaybackSessionTests
             var candidate = entry.Candidates[candidateIndex];
             return Task.FromResult(new ResolvedCandidate(candidate, new(candidate.Address, candidate.RequiredHeaders, 0), [new("http-header-fields", "")]));
         }
-        public Task<ImmutableArray<ResolvedSubtitle>> ResolveSubtitlesAsync(AccountSession account, PreparedEntry entry, ResolvedCandidate selectedCandidate, CancellationToken cancellationToken) => Task.FromResult(ImmutableArray<ResolvedSubtitle>.Empty);
+        public IAsyncEnumerable<ResolvedSubtitle> ResolveSubtitlesAsync(AccountSession account, PreparedEntry entry,
+            ResolvedCandidate selectedCandidate, CancellationToken cancellationToken) => AsyncEnumerable.Empty<ResolvedSubtitle>();
         public Task ReleaseSubtitlesAsync(ImmutableArray<ResolvedSubtitle> subtitles) => Task.CompletedTask;
     }
     private sealed class Host : IAsyncDisposable

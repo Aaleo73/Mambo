@@ -5,8 +5,9 @@ param(
     [string]$AppDirectory,
     [string]$ReportPath,
     [ValidateRange(1, 5)][int]$MaxAttempts = 3,
-    [ValidateSet('All', 'InputCaret', 'LibraryFilters', 'Performance', 'HomeScroll')][string]$Focus = 'All',
+    [ValidateSet('All', 'InputCaret', 'LibraryFilters', 'PlaybackRefresh', 'Performance', 'HomeScroll', 'Shutdown')][string]$Focus = 'All',
     [switch]$FromStartup,
+    [switch]$InjectShutdownFailure,
     [switch]$NoBuild
 )
 $ErrorActionPreference = 'Stop'
@@ -19,15 +20,21 @@ if ($Focus -ne 'All' -and -not $AppDirectory -and -not $Aot -and -not $NoBuild) 
 }
 $outputRoot = Resolve-MamboAppDirectory -AppDirectory $AppDirectory -Aot:$Aot
 $kind = if ($AppDirectory) { 'release' } elseif ($Aot) { 'aot' } else { 'debug' }
-$launch = @{ ArgumentList = @('--ui-smoke'); WorkingDirectory = $repoRoot; PassThru = $true }
+$launch = @{ ArgumentList = @('--ui-smoke', '--fake'); WorkingDirectory = $repoRoot; PassThru = $true }
+if ($InjectShutdownFailure) {
+    if ($Focus -ne 'Shutdown') { throw '仅退出专项可注入释放故障。' }
+    $launch.ArgumentList += '--fail-dispose'
+}
 $timeout = 330000
 $effectiveReportPath = Join-Path $repoRoot "artifacts/ui-$kind.json"
 if ($Focus -ne 'All') {
     $probe = switch ($Focus) {
         'InputCaret' { 'input-caret' }
         'LibraryFilters' { 'library-filters' }
+        'PlaybackRefresh' { 'playback-refresh' }
         'Performance' { 'perf-probe' }
         'HomeScroll' { 'home-scroll' }
+        'Shutdown' { 'shutdown' }
     }
     $launch.ArgumentList += "--$probe-only"
     if ($Focus -eq 'Performance' -and $FromStartup) { $launch.ArgumentList += '--perf-from-startup' }
@@ -35,7 +42,7 @@ if ($Focus -ne 'All') {
     $null = [IO.Directory]::CreateDirectory($launch.WorkingDirectory)
     $effectiveReportPath = Join-Path $launch.WorkingDirectory 'report.json'
     $timeout = if ($Focus -eq 'InputCaret') { 200000 } else { 90000 }
-    if ($Focus -eq 'LibraryFilters') { $launch.WindowStyle = 'Hidden' }
+    if ($Focus -in @('LibraryFilters','PlaybackRefresh','Shutdown')) { $launch.WindowStyle = 'Hidden' }
 }
 if ($ReportPath) { $effectiveReportPath = [IO.Path]::GetFullPath($ReportPath) }
 $oldReport = $env:MAMBO_UI_LAB_REPORT
@@ -107,7 +114,7 @@ function Test-UiOnlyRetainedFailure($Report, [DateTimeOffset]$ProcessStartUtc) {
 
 try {
     $env:MAMBO_UI_LAB_REPORT = $effectiveReportPath
-    $env:MAMBO_FAKE_DELAY_MS = '10'
+    $env:MAMBO_FAKE_DELAY_MS = if ($Focus -eq 'Shutdown') { '100' } else { '10' }
     $env:MAMBO_FAKE_FAILURE_RATE = '0'
     $report = $null
     for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
@@ -121,6 +128,20 @@ try {
         if ($process.ExitCode -ne 0) { throw "界面验证退出码 $($process.ExitCode)。" }
         if (-not (Test-Path -LiteralPath $effectiveReportPath) -or (Get-Item -LiteralPath $effectiveReportPath).LastWriteTimeUtc -le $stamp) { throw '界面验证没有写出新报告。' }
         $report = Get-Content -LiteralPath $effectiveReportPath -Raw | ConvertFrom-Json
+        if ($Focus -eq 'Shutdown') {
+            $expected = if ($InjectShutdownFailure) {
+                -not $report.Passed -and $report.InjectedFailureObserved -and $report.ShutdownErrorKind -eq 'InvalidOperationException'
+            } else { $report.Passed -and -not $report.ShutdownErrorKind }
+            if (-not ($expected -and -not $report.ErrorKind -and $report.PageFailures.Count -eq 0 -and
+                $report.OnboardingShown -and $report.ToastReleasedOnUi -and $report.HomeRestoredAfterLogout -and
+                $report.CaptionCloseCancelled -and $report.CaptionCloseReentryIgnored -and
+                $report.CaptionCloseConfirmed -and $report.CaptionCloseCleanupCompleted)) {
+                throw "关闭专项未通过（$($report.FailureStage)，$($report.ErrorKind)，$($report.ShutdownErrorKind)）。报告 $effectiveReportPath"
+            }
+            if ($InjectShutdownFailure) { Write-Host "已捕获注入的容器释放故障，进程仍正常退出。报告 $effectiveReportPath" }
+            else { Write-Host "登录引导、通知释放、首页刷新时注销和重新登录、播放中取消与确认退出通过。报告 $effectiveReportPath" }
+            return
+        }
         if ($Focus -eq 'HomeScroll') {
             if (-not $report.Passed) { throw "首页滚动专项未完成（$($report.FailureStage)，$($report.ErrorKind)）。报告：$effectiveReportPath" }
             Write-Host "首页滚动专项完成，首屏已加载 $($report.HomeRailsLoadedAtStart)/$($report.HomeRailCount) 行。报告：$effectiveReportPath"

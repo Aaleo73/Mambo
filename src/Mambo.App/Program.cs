@@ -7,19 +7,29 @@ namespace Mambo.App;
 public static class Program
 {
     internal static Platform.SingleInstanceLifetime? Instance { get; private set; }
-    internal static readonly Stopwatch Startup = Stopwatch.StartNew();
+    internal static string[] Arguments { get; private set; } = [];
+#if MAMBO_DIAGNOSTICS
+    private static readonly Stopwatch Startup = Stopwatch.StartNew();
     private static readonly long ProcessAgeAtEntryMilliseconds = ReadProcessAge();
     internal static long UptimeMilliseconds => ProcessAgeAtEntryMilliseconds + Startup.ElapsedMilliseconds;
-    internal static string[] Arguments { get; private set; } = [];
     private static long ReadProcessAge()
     {
         using var process = Process.GetCurrentProcess();
         return Math.Max(0, (long)(DateTime.UtcNow - process.StartTime.ToUniversalTime()).TotalMilliseconds - Startup.ElapsedMilliseconds);
     }
+#endif
 
     [STAThread]
     private static void Main(string[] args)
     {
+#if !MAMBO_DIAGNOSTICS
+        // 正式版只支持 --fake。诊断入口被裁剪后，不能继续启动普通会话或激活已有窗口。
+        if (Array.Exists(args, static arg => arg.StartsWith("--", StringComparison.Ordinal) && arg != "--fake"))
+        {
+            Environment.ExitCode = 2;
+            return;
+        }
+#endif
         Arguments = args;
 #if MAMBO_DIAGNOSTICS
         if (args.Contains(Debug.PagedCardProbe.Argument, StringComparer.Ordinal))
@@ -38,7 +48,7 @@ public static class Program
                 ? Debug.NativeUiaProbe.RunHelperAsync().GetAwaiter().GetResult() : 2;
             return;
         }
-        Debug.FakeLifetimeProbe.Initialize(args);
+        Debug.LifetimeProbe.Initialize(args);
 #endif
         WinRT.ComWrappersSupport.InitializeComWrappers();
         using var instance = Platform.SingleInstanceLifetime.Register(args);
@@ -51,7 +61,7 @@ public static class Program
             _ = new App();
         });
 #if MAMBO_DIAGNOSTICS
-        Debug.FakeLifetimeProbe.Mark("ApplicationStartReturned");
+        Debug.LifetimeProbe.Mark("ApplicationStartReturned");
 #endif
         Instance = null;
     }

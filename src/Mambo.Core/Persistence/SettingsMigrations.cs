@@ -21,6 +21,11 @@ internal static class SettingsMigrations
     {
         // ImmutableArray 是值类型；JSON null 在反序列化时就会失败，先修复这类可选筛选数组。
         var root = JsonNode.Parse(bytes);
+        // 新版本的字段结构可能完全不同，必须在任何旧版修复或反序列化之前判断。
+        if (root is JsonObject header && header.Any(static pair =>
+            pair.Key.Equals(nameof(SettingsDocument.Version), StringComparison.OrdinalIgnoreCase) &&
+            pair.Value is JsonValue raw && raw.TryGetValue<long>(out var version) && version > 1))
+            throw new InvalidDataException();
         var arraysRepaired = RepairNullPreferenceArrays(root);
         var qualityJsonRepaired = RepairVideoQualityJson(root);
         var tracksJsonRepaired = RepairTrackJson(root);

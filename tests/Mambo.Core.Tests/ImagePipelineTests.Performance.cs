@@ -78,7 +78,7 @@ public sealed partial class ImagePipelineTests
         Assert.Equal(trim ? 1 : 0, evictions);
         Assert.InRange(timing.EndOfBody, requestStart, returned);
         using var reopened = new ImageByteCache(sandbox.Paths, clock);
-        var key = new ImageRequestKey(accounts.Current!.Address.Uri.AbsoluteUri, cover.ItemId, cover.Kind, cover.Tag, 160);
+        var key = new ImageRequestKey(accounts.Current!.Scope, cover.ItemId, cover.Kind, cover.Tag, 160);
         var readStart = Stopwatch.GetTimestamp();
         var disk = await reopened.TryGetAsync(key, ct);
         var diskMs = Stopwatch.GetElapsedTime(readStart).TotalMilliseconds;

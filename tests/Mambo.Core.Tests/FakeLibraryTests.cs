@@ -45,6 +45,34 @@ public sealed class FakeLibraryTests
     }
 
     [Fact]
+    public async Task ClearingProgressPreservesTheLoadedLibraryAndSearchPages()
+    {
+        var service = Create();
+        var token = TestContext.Current.CancellationToken;
+        using var library = service.ObserveLibrary(DemoCatalog.MoviesLibraryId,
+            new LibraryQuery { Sort = LibrarySort.Name, Direction = SortDirection.Ascending }, 500, token);
+        using var search = service.ObserveSearch("电影", 500, token);
+        foreach (var page in new[] { library, search })
+        {
+            await page.LoadMoreAsync(token);
+            while (page.HasMore) await page.LoadMoreAsync(token);
+            Assert.Equal(5000, page.Items.Length);
+            Assert.Equal("demo-movie-5000", page.Items[^1].Id);
+        }
+        var before = library.Items;
+        var target = before[4899];
+        Assert.True(target.UserData.PlaybackPositionTicks > 0);
+        await service.RemoveFromRecentAsync(target.Id, token);
+        foreach (var page in new[] { library, search })
+        {
+            Assert.Equal(before.Select(row => row.Id), page.Items.Select(row => row.Id));
+            Assert.False(page.HasMore);
+            Assert.Same(before[0], page.Items[0]);
+            Assert.Equal(0, page.Items[4899].UserData.PlaybackPositionTicks);
+        }
+    }
+
+    [Fact]
     public async Task FilterGroupsUseOrWithinGroupAndAndAcrossGroups()
     {
         var catalog = new DemoCatalog();
@@ -152,18 +180,13 @@ public sealed class FakeLibraryTests
     }
 
     [Fact]
-    public async Task SearchNormalizesFullWidthTextAndFoldsEpisodeMatchesIntoSeries()
+    public async Task SearchNormalizesFullWidthTextAndIgnoresPunctuationOnlyQueries()
     {
         var service = Create();
         using var movie = service.ObserveSearch(" 电，影０００１！ ",
             scopeToken: TestContext.Current.CancellationToken);
         await movie.LoadMoreAsync(TestContext.Current.CancellationToken);
         Assert.Equal("demo-movie-0001", Assert.Single(movie.Items).Id);
-        using var episodes = service.ObserveSearch("第 ０１ 集",
-            scopeToken: TestContext.Current.CancellationToken);
-        await episodes.LoadMoreAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(3, episodes.Items.Length);
-        Assert.All(episodes.Items, item => Assert.Equal(MediaKind.Series, item.Kind));
         using var empty = service.ObserveSearch("!@#$",
             scopeToken: TestContext.Current.CancellationToken);
         await empty.LoadMoreAsync(TestContext.Current.CancellationToken);
@@ -218,16 +241,6 @@ public sealed class FakeLibraryTests
         await query.RefreshAsync(TestContext.Current.CancellationToken);
         Assert.Equal(AppErrorKind.Network, query.Error?.Kind);
         Assert.False(query.IsInitialized);
-    }
-
-    [Theory]
-    [InlineData(0)]
-    [InlineData(501)]
-    public void InvalidPageSizesAreRejected(int pageSize)
-    {
-        var service = Create();
-        Assert.Throws<ArgumentOutOfRangeException>(() => service.ObserveLibrary(DemoCatalog.MoviesLibraryId, new(), pageSize,
-            TestContext.Current.CancellationToken));
     }
 
     private static FakeLibraryService Create(DemoCatalog? catalog = null, FakeOptions? options = null) =>

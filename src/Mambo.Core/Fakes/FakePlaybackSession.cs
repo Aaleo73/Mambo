@@ -482,7 +482,7 @@ public sealed class FakePlaybackSession : IPlaybackSession, ILocalPlaybackImages
                     try
                     {
                         SnapshotChanged?.Invoke(this, EventArgs.Empty);
-                        if (entry is not null) messenger.Send(new PlaybackStopped(entry.ItemId, entry.SeriesId, entry.SeasonId));
+                        if (entry is not null) messenger.Send(new PlaybackStopped(entry));
                         onClosed(this, reason);
                     }
                     finally
@@ -513,7 +513,7 @@ public sealed class FakePlaybackSession : IPlaybackSession, ILocalPlaybackImages
     private void SendStopped(PlaybackEntry? entry)
     {
         if (entry is not null && confirmed)
-            Enqueue(() => messenger.Send(new PlaybackStopped(entry.ItemId, entry.SeriesId, entry.SeasonId)), retainUntilClose: true);
+            Enqueue(() => messenger.Send(new PlaybackStopped(entry)), retainUntilClose: true);
     }
 
     private void Enqueue(Action action, bool retainUntilClose = false)

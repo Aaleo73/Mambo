@@ -46,6 +46,9 @@ public sealed class PlaybackReporterTests
         Assert.Equal(900, Assert.Single(harness.Outbox.Snapshot).PositionTicks);
         Assert.True(File.Exists(harness.Paths.Outbox));
         Assert.False(stopped.IsCompleted);
+        // 其他发送轮次不能越过进行中的 Playing 补报，尤其不能抢先确认本条停止记录。
+        await harness.Outbox.FlushAsync(harness.Account, TimeSpan.FromSeconds(1), Token);
+        Assert.Equal(0, Assert.Single(harness.Outbox.Snapshot).AttemptCount);
         harness.Clock.Advance(TimeSpan.FromSeconds(1.5));
         await AwaitAsync(stopped);
         await AwaitAsync(Task.WhenAll(progress.Append(playing)));
@@ -137,9 +140,53 @@ public sealed class PlaybackReporterTests
         harness.Scheduler.Drain();
         Assert.Equal(900, Assert.Single(observedPositions));
         var message = Assert.Single(harness.Messages);
+        Assert.True(message.IsConfirmed);
         Assert.Equal(harness.Entry.ItemId, message.ItemId);
         Assert.Equal(harness.Entry.SeriesId, message.SeriesId);
         Assert.Equal(harness.Entry.SeasonId, message.SeasonId);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest, 0)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, 1)]
+    public async Task RejectedReportsNeverAnnounceServerConfirmation(HttpStatusCode status, int queued)
+    {
+        await using var harness = new Harness((request, _) => Task.FromResult(
+            request.RequestUri!.AbsolutePath.EndsWith("/Stopped", StringComparison.Ordinal)
+                ? new HttpResponseMessage(status) : Ok()));
+        await AwaitAsync(harness.Reporter.StoppedAsync(harness.ReportId, harness.Entry,
+            harness.Report, false, TimeSpan.FromSeconds(3)));
+        harness.Scheduler.Drain();
+        Assert.False(Assert.Single(harness.Messages).IsConfirmed);
+        Assert.Equal(queued, harness.Outbox.Snapshot.Length);
+    }
+
+    [Fact]
+    public async Task NewStopDuringClearPersistsImmediatelyAndSendsAfterClear()
+    {
+        var calls = new ConcurrentQueue<string>();
+        await using var harness = new Harness((request, _) =>
+        {
+            calls.Enqueue(request.RequestUri!.AbsolutePath.Split('/')[^1]);
+            return Task.FromResult(Ok());
+        });
+        Task? stop = null;
+        await harness.Outbox.ClearResumeAsync(harness.Account, harness.Entry.ItemId, async ct =>
+        {
+            stop = harness.Reporter.StoppedAsync(harness.ReportId, harness.Entry, harness.Report, false, TimeSpan.FromSeconds(3));
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            while (harness.Outbox.Snapshot.IsEmpty) await Task.Delay(10, timeout.Token);
+            Assert.Equal(harness.ReportId, Assert.Single(harness.Outbox.Snapshot).IdempotencyId);
+            await harness.Outbox.FlushAsync(harness.Account, TimeSpan.FromSeconds(3), ct);
+            Assert.Empty(calls);
+            Assert.False(stop.IsCompleted);
+        }, Token);
+        await AwaitAsync(stop!);
+        harness.Scheduler.Drain();
+        Assert.Equal(["Playing", "Stopped"], calls);
+        Assert.True(Assert.Single(harness.Messages).IsConfirmed);
+        Assert.Empty(harness.Outbox.Snapshot);
     }
 
     [Fact]
@@ -177,6 +224,29 @@ public sealed class PlaybackReporterTests
         await AwaitAsync(stopped);
         Assert.Equal(1, cleanupCalls);
         Assert.Single(harness.Outbox.Snapshot);
+    }
+
+    [Fact]
+    public async Task FailedStopWriteStillCleansTranscodeAndNotifiesWithoutSendingUnpersistedProgress()
+    {
+        var calls = new ConcurrentQueue<(HttpMethod Method, string Path)>();
+        await using var harness = new Harness((request, _) =>
+        {
+            calls.Enqueue((request.Method, request.RequestUri!.AbsolutePath));
+            return Task.FromResult(Ok());
+        });
+        Directory.CreateDirectory(harness.Paths.Outbox);
+        var failure = await Assert.ThrowsAsync<AppException>(() => harness.Reporter.StoppedAsync(
+            harness.ReportId, harness.Entry, harness.Report with { PlayMethod = "Transcode" }, true, TimeSpan.FromSeconds(3)));
+        Assert.Equal(AppErrorKind.Persistence, failure.Error.Kind);
+        var cleanup = Assert.Single(calls);
+        Assert.Equal(HttpMethod.Delete, cleanup.Method);
+        Assert.EndsWith("/ActiveEncodings", cleanup.Path, StringComparison.Ordinal);
+        Assert.Empty(harness.Outbox.Snapshot);
+        harness.Scheduler.Drain();
+        var message = Assert.Single(harness.Messages);
+        Assert.Equal(harness.Entry.ItemId, message.ItemId);
+        Assert.False(message.IsConfirmed);
     }
 
     [Fact]

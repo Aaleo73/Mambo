@@ -19,7 +19,10 @@ internal static class PagedCardProbe
             VerifyUpdates();
             VerifyLargeLibrary();
             VerifyRecentRollback();
-            Console.WriteLine("5,000 项增量分页和最近播放移除回滚通过，追加期间已有卡片遍历次数为 0。");
+            VerifyPlaybackRetries();
+            PlayerControlsSmoke.VerifyEpisodeProjection();
+            VerifySeasonAndSubtitlePreferences();
+            Console.WriteLine("5,000 项增量分页、最近播放回滚、播放重试、切季和字幕字体检查通过，追加期间已有卡片遍历次数为 0。");
             return 0;
         }
         catch (Exception error)
@@ -28,6 +31,50 @@ internal static class PagedCardProbe
             Console.Error.WriteLine($"卡片分页检查失败（{error.GetType().Name}）：{error.Message}");
             return 1;
         }
+    }
+
+    private static void VerifySeasonAndSubtitlePreferences()
+    {
+        var entry = new MediaItem("first", "第一集", MediaKind.Episode) { SeasonId = "one" };
+        var next = entry with { Id = "next", SeasonId = "two" };
+        if (DetailViewModel.PlaybackTarget(entry, null, "one") != entry ||
+            DetailViewModel.PlaybackTarget(entry, null, "two") is not null ||
+            DetailViewModel.PlaybackTarget(entry, entry, "two") is not null ||
+            DetailViewModel.PlaybackTarget(entry, next, "two") != next)
+            throw new InvalidOperationException("切季后仍可能播放入口集。");
+
+        const string saved = "原字体";
+        var fonts = SubtitleControlsViewModel.ReadFonts(static () =>
+        {
+            System.Runtime.InteropServices.Marshal.ThrowExceptionForHR(unchecked((int)0x80004005), -1);
+            return [];
+        }, out var failed);
+        if (!failed || SubtitleControlsViewModel.FontForSave([], "MiSans", saved) != saved ||
+            SubtitleControlsViewModel.FontForSave(fonts, saved, saved) != saved ||
+            SubtitleControlsViewModel.FontForSave(fonts, "MiSans", saved) != "MiSans")
+            throw new InvalidOperationException("系统字体读取失败后误改字幕偏好。");
+        fonts = SubtitleControlsViewModel.ReadFonts(static () => ["MiSans", "可选字体"], out failed);
+        if (failed || fonts.Count != 2 || SubtitleControlsViewModel.FontForSave(fonts, saved, saved) != saved ||
+            SubtitleControlsViewModel.FontForSave(fonts, "可选字体", saved) != "可选字体")
+            throw new InvalidOperationException("缺少字体时未保留原设置或无法主动替换。");
+    }
+
+    private static void VerifyPlaybackRetries()
+    {
+        using var toasts = new ToastService();
+        var attempts = 0;
+        toasts.Show(ToastKind.Info, "全局通知");
+        var previous = toasts.AccountGeneration;
+        toasts.ShowPlaybackError(previous, "旧会话", () => attempts++);
+        var stale = toasts.Items[^1];
+        toasts.ResetAccount();
+        stale.Action?.Invoke();
+        toasts.ShowPlaybackError(previous, "迟到的错误", () => attempts++);
+        if (attempts != 0 || toasts.Items.Single().Text != "全局通知")
+            throw new InvalidOperationException("换账号后仍能重试旧播放，或误清全局通知。");
+        toasts.ShowPlaybackError(toasts.AccountGeneration, "当前会话", () => attempts++);
+        toasts.Invoke(toasts.Items[^1]);
+        if (attempts != 1) throw new InvalidOperationException("新账号不能重试播放。");
     }
 
     public static void VerifyUpdates()
@@ -102,6 +149,23 @@ internal static class PagedCardProbe
             throw new InvalidOperationException($"预期 5,000 张卡片各投影一次，实际投影 {cards.CreatedCardCount} 次，遍历旧卡片 {cards.ExistingCardsInspected} 次。");
 
         var first = cards.Items[0];
+        var last = cards.Items[^1];
+        var shifts = 0;
+        cards.BeforeItemsShift += () => shifts++;
+        const int changed = 4088;
+        var progressed = query.Items[changed] with
+        {
+            RunTimeTicks = TimeSpan.FromHours(2).Ticks,
+            UserData = new(TimeSpan.FromSeconds(2).Ticks),
+        };
+        var patched = query.Items.SetItem(changed, progressed);
+        _ = query.RefreshAsync();
+        query.Complete(patched, hasMore: false, total);
+        scheduler.Drain();
+        if (cards.Items.Count != total || cards.CreatedCardCount != total + 1 || shifts != 0 ||
+            cards.Items[0] != first || cards.Items[^1] != last || !cards.Items[changed].HasProgress)
+            throw new InvalidOperationException("深分页进度更新重建了其他卡片、移动了条目或漏掉了短进度。");
+
         var pageOne = query.Items[..pageSize];
         var pageTwo = query.Items[pageSize..(pageSize * 2)];
         _ = query.RefreshAsync();

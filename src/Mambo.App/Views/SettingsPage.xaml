@@ -261,7 +261,7 @@
                                     <ColumnDefinition Width="112"/>
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Style="{StaticResource RowLabelStyle}" Text="缓存"/>
+                                <TextBlock Style="{StaticResource RowLabelStyle}" Text="可清理缓存"/>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
                                     <TextBlock Style="{StaticResource RowValueStyle}" Text="{x:Bind ViewModel.CacheSizeText, Mode=OneWay}"/>
                                     <Button Style="{StaticResource SoftButtonStyle}" Content="{x:Bind ViewModel.ClearCacheText, Mode=OneWay}" Click="OnClearCacheClick" IsEnabled="{x:Bind ViewModel.CanClearCache, Mode=OneWay}"/>

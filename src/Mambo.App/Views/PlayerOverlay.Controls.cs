@@ -15,14 +15,14 @@ namespace Mambo.App.Views;
 
 public sealed partial class PlayerOverlay
 {
-    private void UpdateControls()
+    private void UpdateControls(bool positionOnly = false)
     {
         if (disposed || presentationFrozen) return;
         settingControls = true;
         try
         {
             if (!draggingSeek) SeekSlider.Value = Math.Clamp(ViewModel.PositionSeconds, 0, SeekSlider.Maximum);
-            if (!dragVolume) VolumeSlider.Value = ViewModel.Volume;
+            if (!positionOnly && !dragVolume) VolumeSlider.Value = ViewModel.Volume;
         }
         finally { settingControls = false; }
     }
@@ -41,7 +41,6 @@ public sealed partial class PlayerOverlay
         pointerPressed = true;
         Activity();
         ViewModel.PreviewSeek(SeekSlider.Value);
-        SeekTip.Visibility = Visibility.Visible;
         UpdateSeekTip();
     }
 
@@ -54,18 +53,18 @@ public sealed partial class PlayerOverlay
         {
             // Slider may update its value before its handled PointerPressed event reaches us.
             // Yield to that event before treating a change as keyboard/UIA input.
-            TrackCommand(CommitNonPointerSeekAsync(++seekEditVersion, ViewModel.DisplayPositionTicks));
+            TrackCommand(CommitNonPointerSeekAsync(++seekEditVersion, ViewModel.DisplayPositionTicks, ViewModel.Snapshot.EntryGeneration));
         }
     }
 
-    private async Task CommitNonPointerSeekAsync(int version, long ticks)
+    private async Task CommitNonPointerSeekAsync(int version, long ticks, long generation)
     {
         await Task.Yield();
         if (disposed || presentationFrozen || closing || transitionActive || draggingSeek || version != seekEditVersion) return;
         ViewModel.CommitSeekPreview();
         if (XamlRoot is not null && IsWithin(FocusManager.GetFocusedElement(XamlRoot) as DependencyObject, SeekSlider))
             ShowKeyHint("跳转至 " + PlayerViewModel.FormatTicks(ticks));
-        await RunAsync(() => session.SeekAsync(TimeSpan.FromTicks(ticks), lifetime.Token), cancelSeekOnError: true);
+        await RunAsync(() => session.SeekAsync(TimeSpan.FromTicks(ticks), generation, lifetime.Token), cancelSeekOnError: true);
     }
 
     private void OnSeekReleased(object sender, PointerRoutedEventArgs e) => CommitSeek();
@@ -80,13 +79,19 @@ public sealed partial class PlayerOverlay
         if (!seekPointerInside) HideSeekTip();
         ViewModel.CommitSeekPreview();
         var target = TimeSpan.FromTicks(ViewModel.DisplayPositionTicks);
-        Run(() => session.SeekAsync(target, lifetime.Token), cancelSeekOnError: true);
+        Run(() => session.SeekAsync(target, ViewModel.Snapshot.EntryGeneration, lifetime.Token), cancelSeekOnError: true);
         if (seekPointerInside) UpdateSeekTip();
     }
 
     private void OnSeekPointerMoved(object sender, PointerRoutedEventArgs e)
     {
-        PreviewSeekHover((e.GetCurrentPoint(SeekHost).Position.X - SeekInset) / Math.Max(1, SeekTrackWidth));
+        var point = e.GetCurrentPoint(SeekHost).Position;
+        if (point.X < 0 || point.X > SeekHost.ActualWidth || point.Y < 0 || point.Y > SeekHost.ActualHeight)
+        {
+            ExitSeekHover();
+            return;
+        }
+        PreviewSeekHover((point.X - SeekInset) / Math.Max(1, SeekTrackWidth));
     }
 
     private void OnSeekPointerExited(object sender, PointerRoutedEventArgs e) => ExitSeekHover();
@@ -96,8 +101,7 @@ public sealed partial class PlayerOverlay
         if (disposed || presentationFrozen || closing || transitionActive || !ViewModel.CanControl) return;
         seekPointerInside = true;
         seekHoverFraction = Math.Clamp(fraction, 0, 1);
-        SeekTip.Visibility = Visibility.Visible;
-        UpdateSeekTip();
+        if (!draggingSeek) UpdateSeekTip();
     }
 
     private void ExitSeekHover()
@@ -110,13 +114,19 @@ public sealed partial class PlayerOverlay
     private void UpdateSeekTip()
     {
         if (disposed || presentationFrozen) return;
+        if (!SeekTipVisible)
+        {
+            SeekTip.Visibility = Visibility.Visible;
+            if (ViewModel.ShowUpNext) UpdateStatus();
+        }
         seekTipSeconds = draggingSeek ? SeekSlider.Value : seekHoverFraction * SeekSlider.Maximum;
         var ticks = ViewModel.ClampPosition((long)(seekTipSeconds * TimeSpan.TicksPerSecond));
-        SeekTipText.Text = PlayerViewModel.FormatTicks(ticks);
-        var (chapter, frame) = SeekPreview.At(seekTimeline, ticks);
-        SeekChapterText.Text = chapter?.Name ?? "";
-        SeekChapterText.Visibility = chapter is null ? Visibility.Collapsed : Visibility.Visible;
-        SelectSeekFrame(frame, chapter?.Image, ticks);
+        if (ticks / TimeSpan.TicksPerSecond != seekTipSecond)
+        {
+            seekTipSecond = ticks / TimeSpan.TicksPerSecond;
+            SeekTipText.Text = PlayerViewModel.FormatTicks(ticks);
+        }
+        SelectSeekFrame(ticks);
         PositionSeekTip();
     }
 
@@ -269,12 +279,14 @@ public sealed partial class PlayerOverlay
     private void OnVolumeDragEnded(object sender, PointerRoutedEventArgs e)
     {
         dragVolume = false;
+        UpdateControls();
         DispatcherQueue.TryEnqueue(HideVolumeIfIdle);
     }
 
     private void OnAnyPointerReleased(object sender, PointerRoutedEventArgs e)
     {
-        pointerPressed = false;
+        if (surfacePointer is null) pointerPressed = false;
+        else if (surfacePointer.PointerId == e.Pointer.PointerId) EndSurfacePress();
         DispatcherQueue.TryEnqueue(HideVolumeIfIdle);
     }
 

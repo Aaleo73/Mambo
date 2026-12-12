@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Diagnostics;
 using Mambo.Core.Contracts;
 using Mambo.Core.Playback;
 using Mambo.Core.Session;
@@ -10,11 +11,94 @@ namespace Mambo.Core.Tests;
 public sealed partial class RealPlaybackSessionTests
 {
     [Fact]
+    public async Task FirstExternalSubtitleIsUsableWhileNextIsPendingAndManualOffSurvives()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var harness = new Harness();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async IAsyncEnumerable<ResolvedSubtitle> Tracks(ResolvedCandidate candidate)
+        {
+            var source = candidate.Candidate;
+            yield return new(new(source.Address, 1, "中文", "zh", source.MediaSource), "first.srt");
+            await gate.Task.WaitAsync(token);
+            yield return new(new(source.Address, 2, "英文", "en", source.MediaSource), "second.srt");
+        }
+        harness.Preparer.SubtitleSource = Tracks;
+        var session = await harness.StartAsync();
+        var start = Stopwatch.GetTimestamp();
+        TimeSpan firstSelected;
+        try
+        {
+            await harness.ConfirmAsync(session);
+            await UntilAsync(() => session.Snapshot.SubtitleTracks is [{ Source: TrackSource.External } track] &&
+                session.Snapshot.SelectedSubtitleTrackId == track.Id);
+            firstSelected = Stopwatch.GetElapsedTime(start);
+            await session.SelectSubtitleTrackAsync(null, token);
+        }
+        finally { gate.TrySetResult(); }
+        await UntilAsync(() => session.Snapshot.SubtitleTracks.Length == 2);
+        Assert.Null(session.Snapshot.SelectedSubtitleTrackId);
+        await session.CloseAsync(token);
+        Assert.Equal(["first.srt", "second.srt"], harness.Preparer.Released);
+        // 只报告模拟引擎的快照可见时间，包含测试轮询。不用墙钟耗时判定选轨行为。
+        if (Environment.GetEnvironmentVariable("MAMBO_SUBTITLE_REPORT") is { Length: > 0 } path)
+            await File.WriteAllTextAsync(path, FormattableString.Invariant($"firstSelectedMs\n{firstSelected.TotalMilliseconds:F2}\n"), token);
+    }
+
+    [Fact]
+    public async Task FallbackRejectsAndReleasesOldCandidateSubtitleEvenWhenDownloadIgnoresCancellation()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var harness = new Harness(candidateCount: 2);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async IAsyncEnumerable<ResolvedSubtitle> Tracks(ResolvedCandidate candidate)
+        {
+            if (pending.TrySetResult())
+            {
+                await gate.Task.WaitAsync(token);
+                var source = candidate.Candidate;
+                yield return new(new(source.Address, 1, "旧字幕", "zh", source.MediaSource), "old.srt");
+            }
+        }
+        harness.Preparer.SubtitleSource = Tracks;
+        var session = await harness.StartAsync();
+        try
+        {
+            harness.Engine.Emit(new EngineEvent.FileLoaded());
+            await pending.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+            harness.Engine.Emit(new EngineEvent.EndFile(harness.Engine.ActiveId, EngineEndReason.Error, -1));
+            await UntilAsync(() => session.Snapshot.EntryGeneration == 2);
+            await harness.ConfirmAsync(session);
+        }
+        finally { gate.TrySetResult(); }
+        await UntilAsync(() => !harness.Preparer.Released.IsEmpty || harness.Engine.Commands.Any(command => command[0] == "sub-add"));
+        Assert.DoesNotContain(harness.Engine.Commands, command => command[0] == "sub-add");
+        await session.CloseAsync(token);
+        Assert.Equal("old.srt", Assert.Single(harness.Preparer.Released));
+    }
+
+    [Fact]
+    public async Task ManualOffOverridesSavedLocalTrackBeforeFileIsAvailable()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var harness = new Harness(seriesId: "series");
+        var session = await harness.StartPlayingAsync();
+        var entry = session.Snapshot.Entry!;
+        var preferences = harness.TrackPreferences;
+        var epoch = preferences.Capture();
+        await preferences.SaveAsync(harness.Account, entry, TrackKind.Subtitle, new(false, LocalSubtitleId: "old"),
+            epoch, exactItem: true, token);
+        await session.SelectSubtitleTrackAsync(null, token);
+        Assert.True(preferences.Get(harness.Account, entry, TrackKind.Subtitle, epoch, exactItem: true)?.Disabled);
+        Assert.True(preferences.Get(harness.Account, entry, TrackKind.Subtitle, epoch)?.Disabled);
+    }
+
+    [Fact]
     public async Task TrackChoicesRestoreAcrossEpisodesAndOldControlsCannotChangeNewEntry()
     {
         await using var harness = new Harness(entryCount: 2, seriesId: "series");
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         EmitTracks(harness.Engine, SubtitleTrack(1, "zh", "简体", "subrip"), SubtitleTrack(2, "en", "English", "subrip"));
         await UntilAsync(() => session.Snapshot.SubtitleTracks.Length == 2);
         await session.SelectSubtitleTrackAsync("2", session.Snapshot.EntryGeneration, cancellationToken: TestContext.Current.CancellationToken);
@@ -42,8 +126,7 @@ public sealed partial class RealPlaybackSessionTests
     public async Task SubtitleDelayRejectsWrongTrackAndFailedNativeChangeRetainsActualValue()
     {
         await using var harness = new Harness();
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         EmitTracks(harness.Engine, SubtitleTrack(1, "zh", "简体", "subrip"));
         await UntilAsync(() => session.Snapshot.SelectedSubtitleTrackId == "1");
         var generation = session.Snapshot.EntryGeneration;
@@ -63,8 +146,7 @@ public sealed partial class RealPlaybackSessionTests
     public async Task StylesApplyWhilePausedSaveGloballyAndFailedUpdateRollsBackWholeStyle()
     {
         await using var harness = new Harness();
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         EmitTracks(harness.Engine, SubtitleTrack(1, "zh", "简体", "subrip"));
         await UntilAsync(() => session.Snapshot.SubtitleStyleKind == SubtitleStyleKind.Text);
         await session.TogglePauseAsync(TestContext.Current.CancellationToken);
@@ -86,16 +168,20 @@ public sealed partial class RealPlaybackSessionTests
     public async Task AssRequiresExplicitOverrideAndBitmapRejectsTextStyling()
     {
         await using var harness = new Harness();
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         EmitTracks(harness.Engine, SubtitleTrack(1, "zh", "特效", "ass"), SubtitleTrack(2, "en", "图形", "hdmv_pgs_subtitle"));
         await UntilAsync(() => session.Snapshot.SubtitleStyleKind == SubtitleStyleKind.Ass);
         var style = session.Snapshot.SubtitleStyle;
-        await Assert.ThrowsAsync<AppException>(() => session.SetSubtitleStyleAsync(style with { FontSize = 50 }, session.Snapshot.EntryGeneration, cancellationToken: TestContext.Current.CancellationToken));
+        var ass = await Assert.ThrowsAsync<AppException>(() => session.SetSubtitleStyleAsync(
+            style with { FontSize = 50 }, session.Snapshot.EntryGeneration, cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Equal("playback.subtitle_style_unavailable", ass.Error.Code);
         await session.SetSubtitleStyleAsync(style with { OverrideAssStyle = true }, session.Snapshot.EntryGeneration, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(new MpvValue.Text("force"), harness.Engine.Values["sub-ass-override"]);
         await session.SelectSubtitleTrackAsync("2", cancellationToken: TestContext.Current.CancellationToken);
-        await Assert.ThrowsAsync<AppException>(() => session.SetSubtitleStyleAsync(style, session.Snapshot.EntryGeneration, cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Equal(SubtitleStyleKind.Bitmap, session.Snapshot.SubtitleStyleKind);
+        var bitmap = await Assert.ThrowsAsync<AppException>(() => session.SetSubtitleStyleAsync(
+            style, session.Snapshot.EntryGeneration, cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Equal("playback.subtitle_style_unavailable", bitmap.Error.Code);
         await session.SetSubtitleDelayAsync(0.1, session.Snapshot.EntryGeneration, "2", cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(0.1, session.Snapshot.SubtitleDelaySeconds);
     }
@@ -104,8 +190,7 @@ public sealed partial class RealPlaybackSessionTests
     public async Task ImportCopiesForOtherEpisodesAndOnlyLoadsTheirOwnFilesAutomatically()
     {
         await using var harness = new Harness(entryCount: 2, seriesId: "series");
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         var first = harness.SubtitleSource("entry-0.srt");
         var second = harness.SubtitleSource("entry-1.srt", "1\n00:00:00,000 --> 00:00:30,000\n第二集\n");
         var context = Assert.IsType<SubtitleImportContext>(session.BeginSubtitleImport());
@@ -131,8 +216,7 @@ public sealed partial class RealPlaybackSessionTests
     public async Task SlowImportCannotOverrideLaterOffEvenWhenNativeAutoSelectsAddedTrack()
     {
         await using var harness = new Harness(seriesId: "series");
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         EmitTracks(harness.Engine, SubtitleTrack(1, "zh", "内封", "subrip"));
         await UntilAsync(() => session.Snapshot.SelectedSubtitleTrackId == "1");
         harness.SubtitleTargets.Hold = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -156,8 +240,7 @@ public sealed partial class RealPlaybackSessionTests
     public async Task DropContextRemainsBoundToOriginalEpisodeAfterStorageDataArrivesLate()
     {
         await using var harness = new Harness(entryCount: 2);
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         var context = Assert.IsType<SubtitleImportContext>(session.BeginSubtitleImport());
         var generation = session.Snapshot.EntryGeneration;
         await UntilAsync(() => harness.Engine.Loads.Any(load => load.Mode == LoadMode.Append));
@@ -180,8 +263,7 @@ public sealed partial class RealPlaybackSessionTests
     {
         await using var harness = new Harness(entryCount: 2);
         await harness.Settings.UpdateAsync(settings => settings with { PreferredSubtitleLanguage = "auto" }, TestContext.Current.CancellationToken);
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         EmitTracks(harness.Engine, SubtitleTrack(1, "zh", "简体", "subrip"), SubtitleTrack(2, "en", "English", "subrip"));
         await UntilAsync(() => session.Snapshot.SubtitleTracks.Length == 2);
         await UntilAsync(() => harness.Engine.Loads.Any(load => load.Mode == LoadMode.Append));
@@ -217,11 +299,37 @@ public sealed partial class RealPlaybackSessionTests
     }
 
     [Fact]
+    public async Task TrackCycleFollowsStableOrderAndIncludesSubtitleOff()
+    {
+        await using var harness = new Harness();
+        var token = TestContext.Current.CancellationToken;
+        var session = await harness.StartPlayingAsync();
+        static MpvValue Audio(int id) => new MpvValue.Map(new Dictionary<string, MpvValue?>
+        { ["id"] = new MpvValue.WholeNumber(id), ["type"] = new MpvValue.Text("audio") });
+        EmitTracks(harness.Engine, SubtitleTrack(1, "zh", "简体", "subrip"), SubtitleTrack(2, "en", "英文", "subrip"),
+            Audio(1), Audio(2), Audio(3));
+        await UntilAsync(() => session.Snapshot.AudioTracks.Length == 3);
+        await session.SelectSubtitleTrackAsync("1", token);
+        foreach (var id in new string?[] { "2", null, "1" })
+        {
+            await session.SelectSubtitleTrackAsync(session.Snapshot.NextTrack(TrackKind.Subtitle)?.Id, token);
+            Assert.Equal(id, session.Snapshot.SelectedSubtitleTrackId);
+            Assert.Equal(["1", "2"], session.Snapshot.SubtitleTracks.Select(track => track.Id));
+        }
+        await session.SelectAudioTrackAsync("1", token);
+        foreach (var id in new[] { "2", "3", "1" })
+        {
+            await session.SelectAudioTrackAsync(session.Snapshot.NextTrack(TrackKind.Audio)!.Id, token);
+            Assert.Equal(id, session.Snapshot.SelectedAudioTrackId);
+            Assert.Equal(["1", "2", "3"], session.Snapshot.AudioTracks.Select(track => track.Id));
+        }
+    }
+
+    [Fact]
     public async Task NativeAutoSelectionKeepsSelectedTrackInBoundedMenu()
     {
         await using var harness = new Harness();
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         EmitTracks(harness.Engine, Enumerable.Range(1, 40).Select(id => (MpvValue)new MpvValue.Map(new Dictionary<string, MpvValue?>
         {
             ["id"] = new MpvValue.WholeNumber(id), ["type"] = new MpvValue.Text("audio"),
@@ -231,14 +339,17 @@ public sealed partial class RealPlaybackSessionTests
         harness.Engine.Emit(new EngineEvent.PropertyChanged(EngineProperty.AudioTrack, new MpvValue.Text("40")));
         await UntilAsync(() => session.Snapshot.SelectedAudioTrackId == "40" && session.Snapshot.AudioTracks.Any(track => track.Id == "40"));
         Assert.Equal(32, session.Snapshot.AudioTracks.Length);
+        Assert.Equal("40", session.Snapshot.AudioTracks[^1].Id);
+        Assert.Equal("1", session.Snapshot.NextTrack(TrackKind.Audio)?.Id);
+        await session.SelectAudioTrackAsync("1", TestContext.Current.CancellationToken);
+        Assert.Equal("32", session.Snapshot.AudioTracks[^1].Id);
     }
 
     [Fact]
     public async Task SelectingAnotherEpisodeDoesNotCancelOriginalEpisodesPersistentAdoption()
     {
         await using var harness = new Harness(entryCount: 2);
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         harness.SubtitleTargets.Hold = new(TaskCreationOptions.RunContinuationsAsynchronously);
         var context = Assert.IsType<SubtitleImportContext>(session.BeginSubtitleImport());
         var import = session.ImportSubtitlesAsync(context, [new(harness.SubtitleSource("entry-0.srt"))], TestContext.Current.CancellationToken);
@@ -262,8 +373,7 @@ public sealed partial class RealPlaybackSessionTests
     public async Task CloseCancelsNativeSubtitleLoadWithoutWaitingForItsCompletion()
     {
         await using var harness = new Harness();
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         harness.Engine.SubAddHold = new(TaskCreationOptions.RunContinuationsAsynchronously);
         var context = Assert.IsType<SubtitleImportContext>(session.BeginSubtitleImport());
         await session.ImportSubtitlesAsync(context, [new(harness.SubtitleSource("first.srt")),
@@ -280,8 +390,7 @@ public sealed partial class RealPlaybackSessionTests
     {
         await using var harness = new Harness();
         harness.Preparer.MediaStreams = [new() { Index = 0, Type = "Subtitle", Codec = "subrip" }];
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         EmitTracks(harness.Engine, SubtitleTrack(1, "zh", "内封", "subrip"));
         await UntilAsync(() => session.Snapshot.SelectedSubtitleTrackId == "1");
         await session.TogglePauseAsync(TestContext.Current.CancellationToken);

@@ -27,6 +27,7 @@ public static class Motion
     public static (Vector2 P1, Vector2 P2) EaseOut => Spline("MotionEaseOutKeySpline");
     public static (Vector2 P1, Vector2 P2) EaseIn => Spline("MotionEaseInKeySpline");
     public static (Vector2 P1, Vector2 P2) Symmetric => Spline("MotionSymmetricKeySpline");
+    public static (Vector2 P1, Vector2 P2) ModeEase => Spline("MotionModeKeySpline");
 
     private static readonly DependencyProperty EntranceSuppressedProperty = DependencyProperty.RegisterAttached(
         "EntranceSuppressed", typeof(bool), typeof(Motion), new PropertyMetadata(false));

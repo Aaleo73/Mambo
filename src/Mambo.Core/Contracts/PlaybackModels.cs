@@ -144,6 +144,22 @@ public sealed record SessionSnapshot
 
     public bool CanPrevious => CurrentEntryIndex > 0;
     public bool CanNext => CurrentEntryIndex >= 0 && CurrentEntryIndex + 1 < Entries.Length;
+
+    /// <summary>按菜单顺序循环。字幕末项之后为关闭，音轨末项之后回到首项。</summary>
+    public TrackInfo? NextTrack(TrackKind kind)
+    {
+        var subtitle = kind == TrackKind.Subtitle;
+        var tracks = subtitle ? SubtitleTracks : AudioTracks;
+        if (tracks.IsDefaultOrEmpty) return null;
+        var selected = subtitle ? SelectedSubtitleTrackId : SelectedAudioTrackId;
+        for (var i = 0; i < tracks.Length; i++)
+        {
+            if (tracks[i].Id != selected) continue;
+            if (i + 1 < tracks.Length) return tracks[i + 1];
+            return subtitle ? null : tracks[0];
+        }
+        return tracks[0];
+    }
 }
 
 /// <summary>仅当前端的替换确认通过后才设置 ReplaceCurrent。</summary>

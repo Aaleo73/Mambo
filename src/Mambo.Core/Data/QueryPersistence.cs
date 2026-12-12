@@ -23,16 +23,11 @@ internal sealed partial class QueryJsonContext : JsonSerializerContext;
 public sealed class QueryPersistence(AppPaths paths, TimeProvider? timeProvider = null)
 {
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
-    private string PathFor(string scope)
-    {
-        if (scope.Length != 64 || scope.Any(c => !char.IsAsciiHexDigit(c))) throw new ArgumentException("缓存作用域无效。", nameof(scope));
-        return Path.Combine(paths.QueryCache, scope + ".json");
-    }
     public Dictionary<string, QuerySnapshot> Load(string scope)
     {
         try
         {
-            var path = PathFor(scope);
+            var path = paths.QueryFile(scope);
             if (clock.GetUtcNow() - File.GetLastWriteTimeUtc(path) > TimeSpan.FromDays(7)) return new(StringComparer.Ordinal);
             var bytes = AtomicFile.Read(path);
             var document = bytes is null ? null : JsonSerializer.Deserialize(bytes, QueryJsonContext.Default.QueryDocument);
@@ -55,20 +50,20 @@ public sealed class QueryPersistence(AppPaths paths, TimeProvider? timeProvider 
     {
         var bytes = JsonSerializer.SerializeToUtf8Bytes(new QueryDocument(1, values), QueryJsonContext.Default.QueryDocument);
         if (bytes.Length > 20 * 1024 * 1024) return;
-        await AtomicFile.WriteAsync(PathFor(scope), bytes, cancellationToken: token).ConfigureAwait(false);
+        await AtomicFile.WriteAsync(paths.QueryFile(scope), bytes, cancellationToken: token).ConfigureAwait(false);
         try { Prune(); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { throw StorageFailure(); }
     }
     public void Delete(string scope)
     {
-        try { File.Delete(PathFor(scope)); }
+        try { foreach (var file in paths.QueryFiles(scope)) file.Delete(); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { throw StorageFailure(); }
     }
     private static AppException StorageFailure() => new(new(AppErrorKind.Persistence, ErrorCodes.PersistenceFailed,
         "无法清理本地查询缓存，请检查磁盘权限并重试。", true));
     private void Prune()
     {
-        var files = new DirectoryInfo(paths.QueryCache).GetFiles("*.json").OrderByDescending(file => file.LastWriteTimeUtc).ToArray();
+        var files = paths.AllQueryFiles().OrderByDescending(file => file.LastWriteTimeUtc).ToArray();
         long size = 0;
         foreach (var file in files)
         {

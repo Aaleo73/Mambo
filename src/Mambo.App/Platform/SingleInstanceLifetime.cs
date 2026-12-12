@@ -80,7 +80,7 @@ internal sealed partial class SingleInstanceLifetime : IDisposable
     private static void MarkLifetime(string stage)
     {
 #if MAMBO_DIAGNOSTICS
-        Debug.FakeLifetimeProbe.Mark(stage);
+        Debug.LifetimeProbe.Mark(stage);
 #endif
     }
 

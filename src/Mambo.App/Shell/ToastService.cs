@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Mambo.App.Platform;
 using Microsoft.UI.Dispatching;
 
 namespace Mambo.App.Shell;
@@ -33,6 +34,7 @@ public sealed partial class ToastItem : ObservableObject
     internal Action? Action { get; }
     internal DispatcherQueueTimer? Timer { get; set; }
     internal Windows.Foundation.TypedEventHandler<DispatcherQueueTimer, object>? TickHandler { get; set; }
+    internal bool IsPlaybackError { get; init; }
     internal bool IsDismissed { get; set; }
 
     public string Glyph => Kind switch
@@ -45,7 +47,7 @@ public sealed partial class ToastItem : ObservableObject
 }
 
 /// <summary>右下角通知，最多 3 条；错误需手动关闭，其余默认 3 秒消失，悬停时暂停计时。</summary>
-public sealed class ToastService : IDisposable
+public sealed class ToastService : IDisposable, IAsyncDisposable
 {
     private const int Capacity = 3;
     private static readonly TimeSpan DefaultDuration = TimeSpan.FromSeconds(3);
@@ -55,16 +57,35 @@ public sealed class ToastService : IDisposable
 
     public void Attach(DispatcherQueue dispatcher) => queue = dispatcher;
 
-    public void Show(ToastKind kind, string text, string? actionText = null, Action? action = null, TimeSpan? duration = null)
+    internal long AccountGeneration { get; private set; }
+
+    internal void ResetAccount()
     {
-        var item = new ToastItem(kind, text, actionText, action);
+        AccountGeneration++;
+        foreach (var item in Items.Where(item => item.IsPlaybackError).ToArray()) Dismiss(item);
+    }
+
+    internal void ShowPlaybackError(long generation, string text, Action? retry)
+    {
+        if (generation != AccountGeneration) return;
+        Show(new ToastItem(ToastKind.Error, text, retry is null ? null : "重试", retry is null ? null : () =>
+        {
+            if (generation == AccountGeneration) retry();
+        }) { IsPlaybackError = true }, null);
+    }
+
+    public void Show(ToastKind kind, string text, string? actionText = null, Action? action = null, TimeSpan? duration = null) =>
+        Show(new ToastItem(kind, text, actionText, action), duration);
+
+    private void Show(ToastItem item, TimeSpan? duration)
+    {
         if (Items.Count >= Capacity)
         {
             var oldest = Items.FirstOrDefault(t => t.Kind != ToastKind.Error) ?? Items[0];
             Dismiss(oldest);
         }
         Items.Add(item);
-        if (item.IsDismissed || !Items.Contains(item) || kind == ToastKind.Error || queue is null) return;
+        if (item.IsDismissed || !Items.Contains(item) || item.Kind == ToastKind.Error || queue is null) return;
         item.Timer = queue.CreateTimer();
         item.Timer.Interval = duration ?? DefaultDuration;
         item.Timer.IsRepeating = false;
@@ -89,6 +110,8 @@ public sealed class ToastService : IDisposable
         foreach (var item in Items.ToArray()) Dismiss(item);
         queue = null;
     }
+
+    public ValueTask DisposeAsync() => queue.DisposeOnUiThreadAsync(this);
 
     public void Invoke(ToastItem item)
     {

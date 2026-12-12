@@ -5,7 +5,6 @@ using Mambo.Core.Contracts;
 using Mambo.Core.Playback;
 using Mambo.Player.LibMpv;
 using Xunit;
-using NativeValue = Mambo.Player.LibMpv.MpvValue;
 
 namespace Mambo.Player.Tests;
 
@@ -21,7 +20,9 @@ public sealed class VideoQualityMeasurementTests
         Assert.SkipUnless(OperatingSystem.IsWindows() && !string.IsNullOrEmpty(directory) &&
             File.Exists(Path.Combine(AppContext.BaseDirectory, "mpv", "libmpv-2.dll")),
             "设置 MAMBO_QUALITY_REPORT=<目录> 后记录本机三种画质的冷编译、切换与每帧耗时。");
-        var token = TestContext.Current.CancellationToken;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromMinutes(10));
+        var token = timeout.Token;
         Directory.CreateDirectory(directory!);
         var report = new StringBuilder("| 片源 → 显示 | 模式 | 冷编译 ms | 切换 ms | 每帧 ms | 其中 Mambo/Anime4K/mpv | 丢帧 | 延迟帧 |\n|---|---|---|---|---|---|---|---|\n");
         var caches = new List<string>();
@@ -64,15 +65,21 @@ public sealed class VideoQualityMeasurementTests
                     var dropped = Count(engine, "frame-drop-count");
                     var delayed = Count(engine, "vo-delayed-frame-count");
                     await Task.Delay(4000, token);
-                    var passes = engine.Core.GetProperty("vo-passes") is NativeValue.Map map && map.Values.GetValueOrDefault("fresh") is NativeValue.Array list
-                        ? list.Values.OfType<NativeValue.Map>().Select(pass => (
-                            Description: pass.Values.GetValueOrDefault("desc") is NativeValue.Text text ? text.Value : "",
-                            Milliseconds: pass.Values.GetValueOrDefault("avg") is NativeValue.WholeNumber average ? average.Value / 1e6 : 0)).ToArray()
+                    var passes = engine.Core.GetProperty("vo-passes") is MpvValue.Map map && map.Values.GetValueOrDefault("fresh") is MpvValue.Array list
+                        ? list.Values.OfType<MpvValue.Map>().Select(pass => (
+                            Description: pass.Values.GetValueOrDefault("desc") is MpvValue.Text text ? text.Value : "",
+                            Milliseconds: pass.Values.GetValueOrDefault("avg") is MpvValue.WholeNumber average ? average.Value / 1e6 : 0)).ToArray()
                         : [];
                     double Sum(Func<string, bool> match) => passes.Where(pass => match(pass.Description)).Sum(pass => pass.Milliseconds);
                     var upstream = Sum(description => description.Contains("Anime4K", StringComparison.Ordinal));
                     var own = Sum(description => description.Contains("Mambo ", StringComparison.Ordinal)) - upstream;
                     var total = passes.Sum(pass => pass.Milliseconds);
+                    Assert.True(total > 0, $"{mode} 未取得有效的 GPU 计时样本。");
+                    if (mode != VideoQualityMode.Standard)
+                    {
+                        var expected = mode == VideoQualityMode.Clear ? "Mambo Clear" : "Mambo Anime restore HDR source and bounded detail gain";
+                        Assert.Contains(passes, pass => pass.Description.Contains(expected, StringComparison.Ordinal));
+                    }
                     report.Append(CultureInfo.InvariantCulture, $"| {sourceWidth}x{sourceHeight} → {width}x{height} | {mode} | ");
                     report.Append(cold.TryGetValue(mode, out var compile) ? compile.ToString(CultureInfo.InvariantCulture) : "–");
                     report.Append(CultureInfo.InvariantCulture, $" | {applied} | {total:F2} | {own:F2} / {upstream:F2} / {total - own - upstream:F2} | ");
@@ -89,5 +96,5 @@ public sealed class VideoQualityMeasurementTests
     }
 
     private static long Count(LibMpvEngine engine, string property) =>
-        engine.Core.GetProperty(property) is NativeValue.WholeNumber count ? count.Value : 0;
+        engine.Core.GetProperty(property) is MpvValue.WholeNumber count ? count.Value : 0;
 }

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Mambo.Core.Contracts;
+using Mambo.Core.Data;
 using Mambo.Core.Fakes;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -13,7 +14,7 @@ public sealed class FakeQueryTests
     {
         var scheduler = new FakeReadScheduler();
         var calls = 0;
-        using var query = new FakeQuery<int>(scheduler, _ => ++calls == 1 ? Task.FromResult(42) :
+        using var query = new ObservableQuery<int>(scheduler, _ => ++calls == 1 ? Task.FromResult(42) :
             Task.FromException<int>(Failure()));
         var updates = 0;
         query.Updated += (_, _) => updates++;
@@ -39,7 +40,7 @@ public sealed class FakeQueryTests
     {
         var source = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
         var calls = 0;
-        using var query = new FakeQuery<int>(new FakeReadScheduler(), _ => { calls++; return source.Task; });
+        using var query = new ObservableQuery<int>(new FakeReadScheduler(), _ => { calls++; return source.Task; });
         using var waiterCancellation = new CancellationTokenSource();
         var cancelledWait = query.RefreshAsync(waiterCancellation.Token);
         var sharedWait = query.RefreshAsync(TestContext.Current.CancellationToken);
@@ -59,7 +60,7 @@ public sealed class FakeQueryTests
     {
         var scheduler = new FakeReadScheduler();
         var source = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var query = new FakeQuery<string>(scheduler, _ => source.Task);
+        var query = new ObservableQuery<string>(scheduler, _ => source.Task);
         var updates = 0;
         query.Updated += (_, _) => updates++;
         var loading = query.RefreshAsync(TestContext.Current.CancellationToken);
@@ -80,7 +81,7 @@ public sealed class FakeQueryTests
     {
         using var scope = new CancellationTokenSource();
         var source = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var query = new FakeQuery<int>(new FakeReadScheduler(), _ => source.Task, scope.Token);
+        using var query = new ObservableQuery<int>(new FakeReadScheduler(), _ => source.Task, scope.Token);
         var loading = query.RefreshAsync(TestContext.Current.CancellationToken);
         scope.Cancel();
         source.SetResult(99);
@@ -95,7 +96,7 @@ public sealed class FakeQueryTests
     {
         using var scope = new CancellationTokenSource();
         var source = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var query = new FakeQuery<int>(new FakeReadScheduler(), _ => source.Task, scope.Token);
+        using var query = new ObservableQuery<int>(new FakeReadScheduler(), _ => source.Task, scope.Token);
         var loading = query.RefreshAsync(TestContext.Current.CancellationToken);
         scope.Cancel();
         source.SetException(Failure());
@@ -109,7 +110,7 @@ public sealed class FakeQueryTests
     {
         var clock = new FakeTimeProvider();
         var operation = new FakeOperation(new FakeOptions { Delay = TimeSpan.FromSeconds(5) }, clock);
-        using var query = new FakeQuery<int>(new FakeReadScheduler(), async cancellationToken =>
+        using var query = new ObservableQuery<int>(new FakeReadScheduler(), async cancellationToken =>
         {
             await operation.ExecuteAsync(cancellationToken);
             return 5;
@@ -127,11 +128,11 @@ public sealed class FakeQueryTests
     public async Task ConcurrentLoadMoreSharesOnePageAndDoesNotSkipOffsets()
     {
         var offsets = new List<int>();
-        var firstPage = new TaskCompletionSource<FakePage<int>>(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var query = new FakePagedQuery<int>(new FakeReadScheduler(), (offset, _, _) =>
+        var firstPage = new TaskCompletionSource<QueryPage<int>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var query = new ObservablePagedQuery<int>(new FakeReadScheduler(), (offset, _, _) =>
         {
             offsets.Add(offset);
-            return offset == 0 ? firstPage.Task : Task.FromResult(new FakePage<int>([3, 4], 4, false));
+            return offset == 0 ? firstPage.Task : Task.FromResult(new QueryPage<int>([3, 4], 4, false));
         }, 2);
         var first = query.LoadMoreAsync(TestContext.Current.CancellationToken);
         var concurrent = query.LoadMoreAsync(TestContext.Current.CancellationToken);
@@ -151,11 +152,11 @@ public sealed class FakeQueryTests
     [InlineData(true)]
     public async Task RefreshSupersedesInFlightPageWithoutAppendingItsLateResultOrError(bool lateFailure)
     {
-        var latePage = new TaskCompletionSource<FakePage<int>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var latePage = new TaskCompletionSource<QueryPage<int>>(TaskCreationOptions.RunContinuationsAsynchronously);
         var calls = 0;
-        using var query = new FakePagedQuery<int>(new FakeReadScheduler(), (offset, _, _) =>
+        using var query = new ObservablePagedQuery<int>(new FakeReadScheduler(), (offset, _, _) =>
             offset > 0 ? latePage.Task : Task.FromResult(++calls == 1 ?
-                new FakePage<int>([1, 2], 4, true) : new FakePage<int>([7, 8], 2, false)), 2);
+                new QueryPage<int>([1, 2], 4, true) : new QueryPage<int>([7, 8], 2, false)), 2);
         await query.LoadMoreAsync(TestContext.Current.CancellationToken);
         var previous = query.ItemsSnapshot;
         var loadingMore = query.LoadMoreAsync(TestContext.Current.CancellationToken);
@@ -179,14 +180,14 @@ public sealed class FakeQueryTests
     {
         var calls = 0;
         var offsets = new List<int>();
-        using var query = new FakePagedQuery<int>(new FakeReadScheduler(), (offset, _, _) =>
+        using var query = new ObservablePagedQuery<int>(new FakeReadScheduler(), (offset, _, _) =>
         {
             offsets.Add(offset);
             return ++calls switch
             {
-                1 => Task.FromResult(new FakePage<int>([1, 2], 3, true)),
-                2 => Task.FromException<FakePage<int>>(Failure()),
-                _ => Task.FromResult(new FakePage<int>([3], 3, false)),
+                1 => Task.FromResult(new QueryPage<int>([1, 2], 3, true)),
+                2 => Task.FromException<QueryPage<int>>(Failure()),
+                _ => Task.FromResult(new QueryPage<int>([3], 3, false)),
             };
         }, 2);
         await query.LoadMoreAsync(TestContext.Current.CancellationToken);
@@ -203,8 +204,8 @@ public sealed class FakeQueryTests
     [Fact]
     public async Task InvalidEmptyPageWithMoreDoesNotCreateEndlessPaging()
     {
-        using var query = new FakePagedQuery<int>(new FakeReadScheduler(), (_, _, _) =>
-            Task.FromResult(new FakePage<int>([], 10, true)), 2);
+        using var query = new ObservablePagedQuery<int>(new FakeReadScheduler(), (_, _, _) =>
+            Task.FromResult(new QueryPage<int>([], 10, true)), 2);
         await query.LoadMoreAsync(TestContext.Current.CancellationToken);
         Assert.Empty(query.Items);
         Assert.False(query.IsInitialized);
@@ -218,8 +219,8 @@ public sealed class FakeQueryTests
     [InlineData(2, true)]
     public async Task InconsistentTotalCountDoesNotPublishInvalidPage(int totalCount, bool hasMore)
     {
-        using var query = new FakePagedQuery<int>(new FakeReadScheduler(), (_, _, _) =>
-            Task.FromResult(new FakePage<int>([1, 2], totalCount, hasMore)), 2);
+        using var query = new ObservablePagedQuery<int>(new FakeReadScheduler(), (_, _, _) =>
+            Task.FromResult(new QueryPage<int>([1, 2], totalCount, hasMore)), 2);
         await query.LoadMoreAsync(TestContext.Current.CancellationToken);
         Assert.Empty(query.Items);
         Assert.False(query.IsInitialized);
@@ -230,15 +231,15 @@ public sealed class FakeQueryTests
     [InlineData(0)]
     [InlineData(501)]
     public void QueryRejectsInvalidPageSizes(int pageSize) =>
-        Assert.Throws<ArgumentOutOfRangeException>(() => new FakePagedQuery<int>(new FakeReadScheduler(),
-            (_, _, _) => Task.FromResult(new FakePage<int>([], 0, false)), pageSize));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new ObservablePagedQuery<int>(new FakeReadScheduler(),
+            (_, _, _) => Task.FromResult(new QueryPage<int>([], 0, false)), pageSize));
 
     [Fact]
     public async Task PagingScopeCancellationPreventsLateAppend()
     {
         using var scope = new CancellationTokenSource();
-        var latePage = new TaskCompletionSource<FakePage<int>>(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var query = new FakePagedQuery<int>(new FakeReadScheduler(), (_, _, _) => latePage.Task, 2, scope.Token);
+        var latePage = new TaskCompletionSource<QueryPage<int>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var query = new ObservablePagedQuery<int>(new FakeReadScheduler(), (_, _, _) => latePage.Task, 2, scopeToken: scope.Token);
         var loading = query.LoadMoreAsync(TestContext.Current.CancellationToken);
         scope.Cancel();
         latePage.SetResult(new([1, 2], 2, false));

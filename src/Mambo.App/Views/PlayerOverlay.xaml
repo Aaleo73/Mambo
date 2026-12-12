@@ -5,6 +5,7 @@
     xmlns:video="using:Mambo.App.Video"
     xmlns:bullet="using:Mambo.App.BulletChat"
     xmlns:views="using:Mambo.App.Views"
+    xmlns:controls="using:Mambo.App.Views.Controls"
     xmlns:vm="using:Mambo.App.ViewModels"
     xmlns:themes="using:Mambo.App.Themes"
     AutomationProperties.Name="播放器" IsTabStop="True" UseSystemFocusVisuals="False" TabFocusNavigation="Cycle">
@@ -195,7 +196,6 @@
                     <ControlTemplate TargetType="Button">
                         <Grid x:Name="EpisodeButtonRoot" CornerRadius="{TemplateBinding CornerRadius}" Background="{TemplateBinding Background}"
                               BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
-                            <Grid.BackgroundTransition><BrushTransition Duration="0:0:0.16"/></Grid.BackgroundTransition>
                             <VisualStateManager.VisualStateGroups>
                                 <VisualStateGroup x:Name="CommonStates">
                                     <VisualState x:Name="Normal"/>
@@ -220,11 +220,11 @@
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="themes:PressMotion.Scale" Value="0.94"/>
         </Style>
-        <Style x:Key="EpisodeLayoutToggleButton" TargetType="Button" BasedOn="{StaticResource EpisodeButton}">
+        <Style x:Key="EpisodeLayoutToggleButton" TargetType="RadioButton" BasedOn="{StaticResource SegmentStyle}">
             <Setter Property="Width" Value="28"/>
             <Setter Property="Height" Value="24"/>
-            <Setter Property="CornerRadius" Value="6"/>
-            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="MinHeight" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
             <Setter Property="themes:PressMotion.Scale" Value="0.92"/>
         </Style>
         <Style x:Key="PlayerSeek" TargetType="Slider">
@@ -288,13 +288,15 @@
         </ResourceDictionary>
     </UserControl.Resources>
     <Grid x:Name="Root" Background="Transparent">
-        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-        <Grid x:Name="VideoViewport" Margin="12" CornerRadius="12" Background="{ThemeResource PlayerCanvasBrush}" SizeChanged="OnViewportSizeChanged"
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition x:Name="EpisodeColumn" Width="12"/></Grid.ColumnDefinitions>
+        <Grid x:Name="VideoViewport" Margin="12,4,0,12" CornerRadius="12" Background="{ThemeResource PlayerCanvasBrush}" SizeChanged="OnViewportSizeChanged"
               AllowDrop="True" DragOver="OnSubtitleDragOver" Drop="OnSubtitleDrop">
-        <Grid x:Name="VideoHost"><video:VideoSurface x:Name="Surface"/><bullet:BulletChatLayer x:Name="BulletChatView"/></Grid>
+        <!-- 交换链保持原始像素尺寸，Canvas 不在等比变换前按较窄的视口裁掉它。 -->
+        <Canvas x:Name="VideoHost"><video:VideoSurface x:Name="Surface"/></Canvas>
+        <bullet:BulletChatLayer x:Name="BulletChatView"/>
         <Grid x:Name="InputSurface" Background="Transparent" Tapped="OnSurfaceTapped" DoubleTapped="OnSurfaceDoubleTapped"
               PointerMoved="OnSurfacePointerMoved" PointerEntered="OnSurfacePointerEntered" PointerExited="OnSurfacePointerExited"
-              PointerPressed="OnSurfacePointerPressed" PointerReleased="OnSurfacePointerReleased" PointerCanceled="OnSurfacePointerReleased"/>
+              PointerPressed="OnSurfacePointerPressed"/>
 
         <Grid x:Name="Chrome" IsHitTestVisible="False" Opacity="0">
             <Grid x:Name="TopBar" VerticalAlignment="Top" Background="{ThemeResource PlayerScrimTopBrush}" Padding="24,18,24,44">
@@ -310,7 +312,7 @@
             </Grid>
             <Grid x:Name="BottomBar" VerticalAlignment="Bottom" Background="{ThemeResource PlayerScrimBottomBrush}" Padding="24,48,24,12" RowSpacing="4">
                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                <Grid Grid.Row="0" MinHeight="38">
+                <Grid x:Name="TransportRow" Grid.Row="0" MinHeight="38">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                     <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                         <Button x:Name="PreviousButton" Style="{ThemeResource PlayerButton}" Width="34" Height="34" CornerRadius="17" Click="OnPreviousClick" IsEnabled="{x:Bind ViewModel.CanPrevious, Mode=OneWay}"
@@ -363,23 +365,35 @@
                         </Button>
                     </StackPanel>
                 </Grid>
-                <Grid x:Name="SeekHost" Grid.Row="1" Height="24" Background="Transparent" SizeChanged="OnSeekHostSizeChanged">
+                <Grid x:Name="SeekHost" Grid.Row="1" Height="30" Background="Transparent" SizeChanged="OnSeekHostSizeChanged">
                     <Canvas x:Name="BufferedCanvas" Height="3" Margin="0,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
                     <Slider x:Name="SeekSlider" Style="{StaticResource PlayerSeek}" Minimum="0" Maximum="{x:Bind ViewModel.DurationSeconds, Mode=OneWay}"
                             IsEnabled="{x:Bind ViewModel.CanControl, Mode=OneWay}" ValueChanged="OnSeekValueChanged" AllowFocusOnInteraction="False"
                             AutomationProperties.Name="播放进度" IsThumbToolTipEnabled="False"/>
                     <Canvas x:Name="ChapterCanvas" Height="7" VerticalAlignment="Center" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
                     <Canvas IsHitTestVisible="False">
-                        <Border x:Name="SeekTip" Canvas.Top="-30" MaxWidth="204" Visibility="Collapsed" SizeChanged="OnSeekTipSizeChanged"
-                                Background="{ThemeResource PlayerPillBrush}" BorderBrush="{ThemeResource PlayerMenuStrokeBrush}" BorderThickness="1" CornerRadius="8" Padding="9,4">
-                            <StackPanel Spacing="3">
-                                <Image x:Name="SeekFrame" Width="160" Height="90" Stretch="Uniform" Visibility="Collapsed" AutomationProperties.AccessibilityView="Raw"/>
-                                <TextBlock x:Name="SeekFrameStatus" Visibility="Collapsed" HorizontalAlignment="Center"
-                                           Style="{StaticResource BodySmallTextStyle}" Foreground="{ThemeResource PlayerTextSecondaryBrush}"/>
-                                <TextBlock x:Name="SeekChapterText" Visibility="Collapsed" TextTrimming="CharacterEllipsis" HorizontalAlignment="Center"
-                                           Style="{StaticResource BodySmallTextStyle}" Foreground="{ThemeResource PlayerTextSecondaryBrush}"/>
-                                <TextBlock x:Name="SeekTipText" FontFamily="{StaticResource MiSansMediumFontFamily}" FontSize="12" FontWeight="Medium" HorizontalAlignment="Center"
-                                           Foreground="{ThemeResource PlayerTextPrimaryBrush}" Typography.NumeralAlignment="Tabular"/>
+                        <Border x:Name="SeekGuide" Width="4" Height="16" CornerRadius="2" Visibility="Collapsed"
+                                Background="{ThemeResource PlayerTextPrimaryBrush}" BorderBrush="{ThemeResource PlayerPillBrush}" BorderThickness="1">
+                            <Border.RenderTransform><TranslateTransform x:Name="SeekGuideOffset"/></Border.RenderTransform>
+                        </Border>
+                        <Border x:Name="SeekTip" Visibility="Collapsed" SizeChanged="OnSeekTipSizeChanged" MaxWidth="234"
+                                Background="{ThemeResource PlayerPanelBrush}" BorderBrush="{ThemeResource PlayerMenuStrokeBrush}" BorderThickness="1" CornerRadius="14" Padding="4">
+                            <Border.RenderTransform><TranslateTransform x:Name="SeekTipOffset"/></Border.RenderTransform>
+                            <StackPanel>
+                                <Grid x:Name="SeekFrameBox" Width="224" Height="126" CornerRadius="10" Background="{ThemeResource PlayerCanvasBrush}" Visibility="Collapsed">
+                                    <Image x:Name="SeekFrame" Stretch="Uniform" AutomationProperties.AccessibilityView="Raw"/>
+                                    <ProgressRing x:Name="SeekLoading" IsActive="False" Width="20" Height="20" Foreground="{ThemeResource PlayerTextSecondaryBrush}"/>
+                                    <Border x:Name="SeekFrameBadge" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                            Background="{ThemeResource PlayerPillBrush}" CornerRadius="6" Margin="6" Padding="6,2">
+                                        <TextBlock x:Name="SeekFrameStatus" Style="{StaticResource BodySmallTextStyle}" Foreground="{ThemeResource PlayerTextPrimaryBrush}"/>
+                                    </Border>
+                                </Grid>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="8,4,8,3" Spacing="9">
+                                    <TextBlock x:Name="SeekTipText" FontFamily="{StaticResource MiSansMediumFontFamily}" FontSize="14" FontWeight="Medium"
+                                               VerticalAlignment="Center" Foreground="{ThemeResource PlayerTextPrimaryBrush}" Typography.NumeralAlignment="Tabular"/>
+                                    <TextBlock x:Name="SeekChapterText" Visibility="Collapsed" MaxWidth="132" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                               Style="{StaticResource BodySmallTextStyle}" Foreground="{ThemeResource PlayerTextSecondaryBrush}"/>
+                                </StackPanel>
                             </StackPanel>
                         </Border>
                     </Canvas>
@@ -482,64 +496,88 @@
 
         </Grid>
         <!-- 选集侧栏：不加硬外框，直接落在窗口通透亚克力上，与左侧导航栏保持一致的轻盈呼吸感 -->
-        <Grid x:Name="EpisodePanel" Grid.Column="1" Width="228" Margin="0,12,8,12" Background="Transparent" Visibility="Collapsed">
+        <Grid x:Name="EpisodePanel" Grid.Column="1" HorizontalAlignment="Left" Width="264" Margin="0,4,0,12" Background="Transparent" Visibility="Collapsed" Opacity="0">
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-            <Grid Padding="14,6,8,10">
+            <Grid Padding="12,4,12,10">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                     <TextBlock FontFamily="{StaticResource MiSansSemiboldFontFamily}" Text="选集" Foreground="{ThemeResource TextPrimaryBrush}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
                     <TextBlock FontFamily="{StaticResource MiSansRegularFontFamily}" Text="{x:Bind ViewModel.EpisodeCountText, Mode=OneWay}" Foreground="{ThemeResource TextTertiaryBrush}" FontSize="12" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
                 </StackPanel>
-                <Border Grid.Column="1" Background="{ThemeResource SegmentTrackBrush}" CornerRadius="8" Padding="2">
-                    <StackPanel Orientation="Horizontal" Spacing="2">
-                        <Grid>
-                            <Border x:Name="EpisodeGridActiveBg" Background="{ThemeResource SegmentThumbBrush}" BorderBrush="{ThemeResource SegmentThumbStrokeBrush}" BorderThickness="1" CornerRadius="6" IsHitTestVisible="False"/>
-                            <Button x:Name="EpisodeGridButton" Style="{StaticResource EpisodeLayoutToggleButton}" Click="OnEpisodeGridClick" ToolTipService.ToolTip="集号" AutomationProperties.Name="选集网格">
-                                <themes:LineIcon Glyph="{StaticResource IconGrid}" Width="14" Height="14"/>
-                            </Button>
-                        </Grid>
-                        <Grid>
-                            <Border x:Name="EpisodeListActiveBg" Background="{ThemeResource SegmentThumbBrush}" BorderBrush="{ThemeResource SegmentThumbStrokeBrush}" BorderThickness="1" CornerRadius="6" Opacity="0" IsHitTestVisible="False"/>
-                            <Button x:Name="EpisodeListButton" Style="{StaticResource EpisodeLayoutToggleButton}" Click="OnEpisodeListClick" ToolTipService.ToolTip="列表" AutomationProperties.Name="选集列表">
-                                <themes:LineIcon Glyph="{StaticResource IconList}" Width="14" Height="14"/>
-                            </Button>
-                        </Grid>
-                    </StackPanel>
-                </Border>
+                <controls:SegmentGroup Grid.Column="1">
+                    <RadioButton x:Name="EpisodeGridButton" Style="{StaticResource EpisodeLayoutToggleButton}" Checked="OnEpisodeLayoutChecked" ToolTipService.ToolTip="集号" AutomationProperties.Name="选集网格">
+                        <themes:LineIcon Glyph="{StaticResource IconGrid}" Width="14" Height="14"/>
+                    </RadioButton>
+                    <RadioButton x:Name="EpisodeListButton" Style="{StaticResource EpisodeLayoutToggleButton}" Checked="OnEpisodeLayoutChecked" ToolTipService.ToolTip="列表" AutomationProperties.Name="选集列表">
+                        <themes:LineIcon Glyph="{StaticResource IconList}" Width="14" Height="14"/>
+                    </RadioButton>
+                </controls:SegmentGroup>
             </Grid>
-            <ScrollViewer x:Name="EpisodeListScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
-                <ItemsRepeater x:Name="EpisodeList" ItemsSource="{x:Bind ViewModel.Episodes}" Margin="10,2,6,14">
-                    <ItemsRepeater.Layout><StackLayout Spacing="2"/></ItemsRepeater.Layout>
-                    <ItemsRepeater.ItemTemplate><DataTemplate x:DataType="vm:PlayerEpisodeViewModel">
-                        <Button Style="{StaticResource EpisodeButton}" IsEnabled="{x:Bind CanSelect, Mode=OneWay}" HorizontalAlignment="Stretch" Tag="{x:Bind ItemId}" Click="OnEpisodeClick" AutomationProperties.Name="{x:Bind AccessibleName, Mode=OneWay}">
-                            <Grid>
-                                <Border Visibility="{x:Bind IsCurrent, Mode=OneWay}" Background="{ThemeResource PlayerEpisodeCurrentListBrush}" BorderBrush="{ThemeResource PlayerEpisodeSelectedStrokeBrush}" BorderThickness="1" CornerRadius="8"/>
-                                <Border Visibility="{x:Bind IsCurrent, Mode=OneWay}" Width="3" Height="16" CornerRadius="1.5" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="4,0,0,0" Background="{ThemeResource AccentBrush}"/>
-                                <Grid Margin="13,0,10,0" ColumnSpacing="8">
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="22"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                    <TextBlock FontFamily="{StaticResource MiSansMediumFontFamily}" Text="{x:Bind PaddedNumber}" Foreground="{ThemeResource TextTertiaryBrush}" FontSize="12" FontWeight="Medium" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
-                                    <TextBlock Grid.Column="1" FontFamily="{StaticResource MiSansRegularFontFamily}" Text="{x:Bind Title}" Foreground="{ThemeResource TextPrimaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" FontSize="13"/>
+            <Grid x:Name="EpisodeGridLayout" Grid.Row="1">
+                <Grid x:Name="EpisodeGridSkeleton" Margin="12,4,12,12" ColumnSpacing="6" RowSpacing="6" VerticalAlignment="Top" Visibility="Collapsed" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions><RowDefinition Height="38"/><RowDefinition Height="38"/><RowDefinition Height="38"/></Grid.RowDefinitions>
+                    <Border Grid.Row="0" Grid.Column="0" CornerRadius="9" Background="{ThemeResource SkeletonBrush}"/>
+                    <Border Grid.Row="0" Grid.Column="1" CornerRadius="9" Background="{ThemeResource SkeletonBrush}"/>
+                    <Border Grid.Row="0" Grid.Column="2" CornerRadius="9" Background="{ThemeResource SkeletonBrush}"/>
+                    <Border Grid.Row="0" Grid.Column="3" CornerRadius="9" Background="{ThemeResource SkeletonBrush}"/>
+                    <Border Grid.Row="1" Grid.Column="0" CornerRadius="9" Background="{ThemeResource SkeletonBrush}"/>
+                    <Border Grid.Row="1" Grid.Column="1" CornerRadius="9" Background="{ThemeResource SkeletonBrush}"/>
+                    <Border Grid.Row="1" Grid.Column="2" CornerRadius="9" Background="{ThemeResource SkeletonBrush}"/>
+                    <Border Grid.Row="1" Grid.Column="3" CornerRadius="9" Background="{ThemeResource SkeletonBrush}"/>
+                    <Border Grid.Row="2" Grid.Column="0" CornerRadius="9" Background="{ThemeResource SkeletonBrush}"/>
+                    <Border Grid.Row="2" Grid.Column="1" CornerRadius="9" Background="{ThemeResource SkeletonBrush}"/>
+                    <Border Grid.Row="2" Grid.Column="2" CornerRadius="9" Background="{ThemeResource SkeletonBrush}"/>
+                    <Border Grid.Row="2" Grid.Column="3" CornerRadius="9" Background="{ThemeResource SkeletonBrush}"/>
+                </Grid>
+                <ScrollViewer x:Name="EpisodeGridScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" SizeChanged="OnEpisodeScrollSizeChanged">
+                    <ItemsRepeater x:Name="EpisodeGrid" ItemsSource="{x:Bind ViewModel.Episodes}" Margin="12,4,12,12" SizeChanged="OnEpisodeScrollSizeChanged">
+                        <ItemsRepeater.Layout><UniformGridLayout MinItemWidth="50" MinItemHeight="38" MaximumRowsOrColumns="4" MinColumnSpacing="6" MinRowSpacing="6" ItemsStretch="Fill"/></ItemsRepeater.Layout>
+                        <ItemsRepeater.ItemTemplate><DataTemplate x:DataType="vm:PlayerEpisodeViewModel">
+                            <Button Style="{StaticResource EpisodeTileButton}" Height="38" IsEnabled="{x:Bind CanSelect, Mode=OneWay}" Tag="{x:Bind ItemId}" Click="OnEpisodeClick" ToolTipService.ToolTip="{x:Bind Title}" AutomationProperties.Name="{x:Bind AccessibleName, Mode=OneWay}">
+                                <Grid>
+                                    <TextBlock FontFamily="{StaticResource MiSansMediumFontFamily}" Text="{x:Bind Number}" FontSize="13" FontWeight="Medium" Foreground="{ThemeResource TextPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
+                                    <Border Opacity="{x:Bind HighlightOpacity, Mode=OneWay}" Background="{ThemeResource PlayerEpisodeCurrentBrush}" CornerRadius="8" Margin="-1" IsHitTestVisible="False">
+                                        <Border.OpacityTransition><ScalarTransition Duration="0:0:0.16"/></Border.OpacityTransition>
+                                        <TextBlock FontFamily="{StaticResource MiSansSemiboldFontFamily}" Text="{x:Bind Number}" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource PlayerEpisodeCurrentForegroundBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
+                                    </Border>
                                 </Grid>
-                            </Grid>
-                        </Button>
-                    </DataTemplate></ItemsRepeater.ItemTemplate>
-                </ItemsRepeater>
-            </ScrollViewer>
-            <ScrollViewer x:Name="EpisodeGridScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <ItemsRepeater x:Name="EpisodeGrid" ItemsSource="{x:Bind ViewModel.Episodes}" Margin="12,4,8,14">
-                    <ItemsRepeater.Layout><UniformGridLayout MinItemWidth="44" MinItemHeight="38" MaximumRowsOrColumns="4" MinColumnSpacing="6" MinRowSpacing="6" ItemsStretch="Fill"/></ItemsRepeater.Layout>
-                    <ItemsRepeater.ItemTemplate><DataTemplate x:DataType="vm:PlayerEpisodeViewModel">
-                        <Button Style="{StaticResource EpisodeTileButton}" Height="38" IsEnabled="{x:Bind CanSelect, Mode=OneWay}" Tag="{x:Bind ItemId}" Click="OnEpisodeClick" ToolTipService.ToolTip="{x:Bind Title}" AutomationProperties.Name="{x:Bind AccessibleName, Mode=OneWay}">
-                            <Grid>
-                                <TextBlock FontFamily="{StaticResource MiSansMediumFontFamily}" Text="{x:Bind Number}" FontSize="13" FontWeight="Medium" Foreground="{ThemeResource TextPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
-                                <Border Visibility="{x:Bind IsCurrent, Mode=OneWay}" Background="{ThemeResource PlayerEpisodeCurrentBrush}" CornerRadius="8" Margin="-1">
-                                    <TextBlock FontFamily="{StaticResource MiSansSemiboldFontFamily}" Text="{x:Bind Number}" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource PlayerEpisodeCurrentForegroundBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
-                                </Border>
-                            </Grid>
-                        </Button>
-                    </DataTemplate></ItemsRepeater.ItemTemplate>
-                </ItemsRepeater>
-            </ScrollViewer>
+                            </Button>
+                        </DataTemplate></ItemsRepeater.ItemTemplate>
+                    </ItemsRepeater>
+                </ScrollViewer>
+            </Grid>
+            <Grid x:Name="EpisodeListLayout" Grid.Row="1" Visibility="Collapsed">
+                <StackPanel x:Name="EpisodeListSkeleton" Margin="12,2,12,12" Spacing="2" Visibility="Collapsed" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
+                    <Border Height="38" CornerRadius="8" Background="{ThemeResource SkeletonBrush}"/>
+                    <Border Height="38" CornerRadius="8" Background="{ThemeResource SkeletonBrush}"/>
+                    <Border Height="38" CornerRadius="8" Background="{ThemeResource SkeletonBrush}"/>
+                    <Border Height="38" CornerRadius="8" Background="{ThemeResource SkeletonBrush}"/>
+                    <Border Height="38" CornerRadius="8" Background="{ThemeResource SkeletonBrush}"/>
+                    <Border Height="38" CornerRadius="8" Background="{ThemeResource SkeletonBrush}"/>
+                </StackPanel>
+                <ScrollViewer x:Name="EpisodeListScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" SizeChanged="OnEpisodeScrollSizeChanged">
+                    <ItemsRepeater x:Name="EpisodeList" ItemsSource="{x:Bind ViewModel.Episodes}" Margin="12,2,12,12" SizeChanged="OnEpisodeScrollSizeChanged">
+                        <ItemsRepeater.Layout><StackLayout Spacing="2"/></ItemsRepeater.Layout>
+                        <ItemsRepeater.ItemTemplate><DataTemplate x:DataType="vm:PlayerEpisodeViewModel">
+                            <Button Style="{StaticResource EpisodeButton}" IsEnabled="{x:Bind CanSelect, Mode=OneWay}" HorizontalAlignment="Stretch" Tag="{x:Bind ItemId}" Click="OnEpisodeClick" AutomationProperties.Name="{x:Bind AccessibleName, Mode=OneWay}">
+                                <Grid>
+                                    <Grid Opacity="{x:Bind HighlightOpacity, Mode=OneWay}" IsHitTestVisible="False">
+                                        <Grid.OpacityTransition><ScalarTransition Duration="0:0:0.16"/></Grid.OpacityTransition>
+                                        <Border Background="{ThemeResource PlayerEpisodeCurrentListBrush}" BorderBrush="{ThemeResource PlayerEpisodeSelectedStrokeBrush}" BorderThickness="1" CornerRadius="8"/>
+                                        <Border Width="3" Height="16" CornerRadius="1.5" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="4,0,0,0" Background="{ThemeResource AccentBrush}"/>
+                                    </Grid>
+                                    <Grid Margin="12,0,10,0" ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="26"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                        <TextBlock FontFamily="{StaticResource MiSansMediumFontFamily}" Text="{x:Bind PaddedNumber}" Foreground="{ThemeResource TextTertiaryBrush}" FontSize="12" FontWeight="Medium" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
+                                        <TextBlock Grid.Column="1" FontFamily="{StaticResource MiSansRegularFontFamily}" Text="{x:Bind Title}" Foreground="{ThemeResource TextPrimaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" FontSize="13"/>
+                                    </Grid>
+                                </Grid>
+                            </Button>
+                        </DataTemplate></ItemsRepeater.ItemTemplate>
+                    </ItemsRepeater>
+                </ScrollViewer>
+            </Grid>
         </Grid>
     </Grid>
 </UserControl>

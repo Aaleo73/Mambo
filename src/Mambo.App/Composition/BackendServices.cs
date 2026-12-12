@@ -43,8 +43,8 @@ public static class BackendServices
             services.AddSingleton<ISecretStore>(_ => new WindowsCredentialStore());
             services.AddSingleton<IExternalPlayerValidator>(_ => new MpvExecutableApproval());
             services.AddSingleton(p => new BackendRuntime(new AppPaths(), p.GetRequiredService<ISecretStore>(),
-                p.GetRequiredService<IUiScheduler>(), p.GetRequiredService<IMessenger>(), p.GetRequiredService<TimeProvider>(),
-                engineFactory: cancellationToken => CreateEngineAsync(p, cancellationToken),
+                p.GetRequiredService<IUiScheduler>(), p.GetRequiredService<IMessenger>(),
+                cancellationToken => CreateEngineAsync(p, cancellationToken), p.GetRequiredService<TimeProvider>(),
                 externalPlayerValidator: p.GetRequiredService<IExternalPlayerValidator>()));
             services.AddSingleton<ISessionService>(p => p.GetRequiredService<BackendRuntime>().Session);
             services.AddSingleton<ILibraryService>(p => p.GetRequiredService<BackendRuntime>().Library);
@@ -58,12 +58,14 @@ public static class BackendServices
         }
         services.AddSingleton(p => new FakeOperation(p.GetRequiredService<FakeOptions>(), p.GetRequiredService<TimeProvider>()));
 #if MAMBO_DIAGNOSTICS
+        var startLoggedOut = Program.Arguments.Contains("--shutdown-only", StringComparer.Ordinal);
         services.AddSingleton(_ => new DemoCatalog(largeHome: Program.Arguments.Contains("--home-scroll-only", StringComparer.Ordinal)));
 #else
+        const bool startLoggedOut = false;
         services.AddSingleton(_ => new DemoCatalog());
 #endif
         services.AddSingleton<ISessionService>(p => new FakeSessionService(p.GetRequiredService<FakeOperation>(),
-            p.GetRequiredService<IUiScheduler>(), p.GetRequiredService<IMessenger>(), p.GetRequiredService<IPlaybackService>()));
+            p.GetRequiredService<IUiScheduler>(), p.GetRequiredService<IMessenger>(), p.GetRequiredService<IPlaybackService>(), startLoggedOut));
         services.AddSingleton<ILibraryService>(p => new FakeLibraryService(p.GetRequiredService<DemoCatalog>(),
             p.GetRequiredService<IUiScheduler>(), p.GetRequiredService<FakeOperation>()));
         services.AddSingleton<ISettingsService>(p => new FakeSettingsService(p.GetRequiredService<FakeOperation>(), p.GetRequiredService<IUiScheduler>()));

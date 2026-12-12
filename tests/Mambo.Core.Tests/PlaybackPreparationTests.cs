@@ -388,7 +388,7 @@ public sealed class PlaybackPreparationTests
         var preparer = new EntryPreparer(api, new(client), Guid.NewGuid(), new(directory.Path));
         var entry = await preparer.PrepareAsync(account, new(Id(), "片名"), 0, Token);
         var candidate = await preparer.ResolveCandidateAsync(account, entry, 0, Token);
-        var subtitle = Assert.Single(await preparer.ResolveSubtitlesAsync(account, entry, candidate, Token));
+        var subtitle = Assert.Single(await preparer.ResolveSubtitlesAsync(account, entry, candidate, Token).ToArrayAsync(Token));
         Assert.Equal(3, calls); Assert.Equal("中文", subtitle.Subtitle.Title);
         Assert.Contains("字幕", await File.ReadAllTextAsync(subtitle.LocalPath, Token), StringComparison.Ordinal);
         Assert.StartsWith(directory.Path, subtitle.LocalPath, StringComparison.Ordinal);
@@ -443,7 +443,7 @@ public sealed class PlaybackPreparationTests
         var preparer = new EntryPreparer(api, new(client), Guid.NewGuid(), new(directory.Path));
         var entry = await preparer.PrepareAsync(account, new(Id(), "片名"), 0, Token);
         var candidate = await preparer.ResolveCandidateAsync(account, entry, 0, Token);
-        Assert.Empty(await preparer.ResolveSubtitlesAsync(account, entry, candidate, Token));
+        Assert.Empty(await preparer.ResolveSubtitlesAsync(account, entry, candidate, Token).ToArrayAsync(Token));
         Assert.Empty(Directory.EnumerateFiles(directory.Path, "*", SearchOption.AllDirectories));
     }
 

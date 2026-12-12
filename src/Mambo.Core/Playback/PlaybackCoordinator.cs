@@ -26,7 +26,7 @@ public sealed class PlaybackCoordinator : IPlaybackService, IDisposable, IAsyncD
     private readonly IMessenger messenger;
     private readonly TimeProvider clock;
     private readonly Action<AppError>? log;
-    private readonly FakePlaybackService preview;
+    private FakePlaybackService? preview;
     private readonly object gate = new();
     private PlaybackSession? current;
     private bool starting, disposed;
@@ -44,16 +44,23 @@ public sealed class PlaybackCoordinator : IPlaybackService, IDisposable, IAsyncD
         this.localSubtitles = localSubtitles;
         timelines = new(api, requestScheduler);
         this.messenger = messenger; this.clock = clock; this.log = log;
-        var options = new FakeOptions();
-        preview = new(new DemoCatalog(), new FakeOperation(options, clock), options, clock, scheduler, messenger, settings);
-        preview.SessionStarted += (_, args) => SessionStarted?.Invoke(this, args);
-        preview.SessionEnded += (_, args) => SessionEnded?.Invoke(this, args);
-        preview.EntrySkipped += (_, args) => EntrySkipped?.Invoke(this, args);
-        preview.Changed += (_, _) => Changed?.Invoke(this, EventArgs.Empty);
         accounts.Changed += AccountChanged;
     }
-    public IPlaybackSession? Current { get { lock (gate) return current ?? preview.Current; } }
-    public bool IsStarting { get { lock (gate) return starting || preview.IsStarting; } }
+
+    private FakePlaybackService CreatePreview()
+    {
+        var options = new FakeOptions();
+        var player = new FakePlaybackService(new DemoCatalog(), new FakeOperation(options, clock), options, clock, scheduler, messenger, settings);
+        player.SessionStarted += (_, args) => SessionStarted?.Invoke(this, args);
+        player.SessionEnded += (_, args) => SessionEnded?.Invoke(this, args);
+        player.EntrySkipped += (_, args) => EntrySkipped?.Invoke(this, args);
+        player.Changed += (_, _) => Changed?.Invoke(this, EventArgs.Empty);
+        return player;
+    }
+
+    internal bool HasPreviewPlayer { get { lock (gate) return preview is not null; } }
+    public IPlaybackSession? Current { get { lock (gate) return current ?? preview?.Current; } }
+    public bool IsStarting { get { lock (gate) return starting || preview?.IsStarting == true; } }
     public event EventHandler? Changed;
     public event EventHandler<PlaybackSessionEventArgs>? SessionStarted;
     public event EventHandler<PlaybackSessionEventArgs>? SessionEnded;
@@ -122,7 +129,14 @@ public sealed class PlaybackCoordinator : IPlaybackService, IDisposable, IAsyncD
         try
         {
             if (previous is not null) await previous.CloseAsync(PlaybackEndReason.Replaced, cancellationToken).ConfigureAwait(false);
-            return await preview.PreviewAsync(replaceCurrent, cancellationToken).ConfigureAwait(false);
+            FakePlaybackService player;
+            lock (gate)
+            {
+                ObjectDisposedException.ThrowIf(disposed, this);
+                cancellationToken.ThrowIfCancellationRequested();
+                player = preview ??= CreatePreview();
+            }
+            return await player.PreviewAsync(replaceCurrent, cancellationToken).ConfigureAwait(false);
         }
         finally { lock (gate) starting = false; Notify(); }
     }
@@ -147,7 +161,7 @@ public sealed class PlaybackCoordinator : IPlaybackService, IDisposable, IAsyncD
         lock (gate) { if (disposed) return; disposed = true; }
         accounts.Changed -= AccountChanged;
         if (current is { } session) _ = CloseAfterAccountChangeAsync(session);
-        preview.Dispose();
+        preview?.Dispose();
     }
     public async ValueTask DisposeAsync()
     {

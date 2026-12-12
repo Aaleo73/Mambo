@@ -7,6 +7,9 @@ public interface IPlaybackSession
     event EventHandler? SnapshotChanged;
     Task TogglePauseAsync(CancellationToken cancellationToken = default);
     Task SeekAsync(TimeSpan position, CancellationToken cancellationToken = default);
+    Task SeekAsync(TimeSpan position, long expectedEntryGeneration, CancellationToken cancellationToken = default)
+        => Snapshot.EntryGeneration == expectedEntryGeneration ? SeekAsync(position, cancellationToken) :
+            Task.FromException(new AppException(new(AppErrorKind.Player, ErrorCodes.PlaybackBusy, "播放条目已变化，请重新跳转。", false)));
     Task SetRateAsync(double rate, CancellationToken cancellationToken = default);
     Task SetVideoQualityModeAsync(VideoQualityMode mode, CancellationToken cancellationToken = default)
         => Task.FromException(new AppException(new(AppErrorKind.Player, "playback.video_quality_unavailable", "当前播放器不支持画质模式。", false)));

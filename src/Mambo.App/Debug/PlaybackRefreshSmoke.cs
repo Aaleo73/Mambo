@@ -11,6 +11,7 @@ using Mambo.Core.Data;
 using Mambo.Core.Fakes;
 using Mambo.Core.Networking;
 using Mambo.Core.Persistence;
+using Mambo.Core.Reliability;
 using Mambo.Core.Session;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
@@ -30,6 +31,7 @@ namespace Mambo.App.Debug;
 internal static class PlaybackRefreshSmoke
 {
     private const string ItemId = "demo-movie-0007";
+    private const int LibrarySize = 130;
     private static readonly long InitialPosition = TimeSpan.FromSeconds(100).Ticks;
     private static readonly long SeekPosition = TimeSpan.FromMinutes(10).Ticks;
 
@@ -83,6 +85,7 @@ internal static class PlaybackRefreshSmoke
         QueryCache? cache = null;
         RequestScheduler? requests = null;
         EmbyApi? api = null;
+        StopOutbox? outbox = null;
         FixtureHttp? http = null;
         FakeLibraryPreferences? preferences = null;
         LibraryService? library = null;
@@ -104,7 +107,8 @@ internal static class PlaybackRefreshSmoke
             api = new EmbyApi(Guid.NewGuid(), http);
             requests = new RequestScheduler();
             cache = new QueryCache(scheduler, new QueryPersistence(paths), write: static (_, _, _) => Task.CompletedTask);
-            library = new LibraryService(accounts, api, requests, cache, scheduler, messenger);
+            outbox = new StopOutbox(paths, api);
+            library = new LibraryService(accounts, api, requests, cache, scheduler, messenger, outbox);
             messenger.Register<FixtureHttp, PlaybackStopped>(http, static (fixture, message) =>
             {
                 if (message.ItemId == ItemId) Interlocked.Increment(ref fixture.StoppedCount);
@@ -138,15 +142,25 @@ internal static class PlaybackRefreshSmoke
             libraryPage.OnNavigatedTo(new NavEntry(Route.Library(DemoCatalog.MoviesLibraryId)), NavigationMode.New, created: true);
             detail.OnNavigatedTo(detailEntry, NavigationMode.New, created: true);
 
-            report.Stage = "ObserveInitialXaml";
+            report.Stage = "ObserveInitialDetail";
             var initialFraction = (double)InitialPosition / duration;
-            await WaitAsync(() => PagesAt(detail, recent, libraryPage, initialFraction, InitialPosition), probeToken);
+            await WaitAsync(() => detail.IsLoaded && DetailAt(detail, initialFraction), probeToken);
             Require(report, "InitialDetailRingAndHint", DetailAt(detail, initialFraction));
+            report.Stage = "ObserveInitialRecent";
+            await WaitAsync(() => recent.IsLoaded && CardAt(recent, initialFraction, InitialPosition), probeToken);
             Require(report, "InitialRecentCardBinding", CardAt(recent, initialFraction, InitialPosition));
+            report.Stage = "ObserveInitialLibrary";
+            await WaitAsync(() => libraryPage.IsLoaded && CardAt(libraryPage, initialFraction, InitialPosition), probeToken);
             Require(report, "InitialLibraryCardBinding", CardAt(libraryPage, initialFraction, InitialPosition));
+            report.Stage = "LoadLibraryPages";
+            await libraryModel.LoadMoreAsync();
+            await WaitAsync(() => libraryModel.Cards.Items.Count >= 120, probeToken);
+            await libraryModel.LoadMoreAsync();
+            await WaitAsync(() => libraryModel.Cards.Items.Count == LibrarySize, probeToken);
             var hintBefore = detailModel.PlayHint;
             var recentItemBefore = recentModel.Cards.Items.Single().Item;
-            var libraryItemBefore = libraryModel.Cards.Items.Single().Item;
+            var libraryItemBefore = libraryModel.Cards.Items[0].Item;
+            var lastCardBefore = libraryModel.Cards.Items[^1];
             var detailRequestsBefore = Volatile.Read(ref http.DetailRequests);
             var recentRequestsBefore = Volatile.Read(ref http.RecentRequests);
             var libraryRequestsBefore = Volatile.Read(ref http.LibraryRequests);
@@ -193,12 +207,14 @@ internal static class PlaybackRefreshSmoke
             await WaitAsync(() => PagesAt(detail, recent, libraryPage, fraction, finalPosition), probeToken);
             Require(report, "StoppedAutomaticallyRefetchesDetail", http.DetailRequests > detailRequestsBefore);
             Require(report, "StoppedAutomaticallyRefetchesRecent", http.RecentRequests > recentRequestsBefore);
-            Require(report, "StoppedAutomaticallyRefetchesLibrary", http.LibraryRequests > libraryRequestsBefore);
+            Require(report, "StoppedPreservesLibraryWithoutRefetch", http.LibraryRequests == libraryRequestsBefore &&
+                libraryModel.Cards.Items.Count == LibrarySize && libraryModel.Cards.Items[0].Id == ItemId &&
+                ReferenceEquals(lastCardBefore, libraryModel.Cards.Items[^1]));
             Require(report, "DetailRingAndContinueHintUpdated", DetailAt(detail, fraction) && hintBefore != detailModel.PlayHint);
             Require(report, "RecentProgressUpdatedByNewItem", CardAt(recent, fraction, finalPosition) &&
                 !ReferenceEquals(recentItemBefore, recentModel.Cards.Items.Single().Item));
             Require(report, "LibraryProgressAndSubtitleUpdatedByNewItem", CardAt(libraryPage, fraction, finalPosition) &&
-                !ReferenceEquals(libraryItemBefore, libraryModel.Cards.Items.Single().Item));
+                !ReferenceEquals(libraryItemBefore, libraryModel.Cards.Items[0].Item));
             Require(report, "SyntheticHttpOnly", http.RejectedRequests == 0);
         }
         catch (Exception error)
@@ -233,6 +249,7 @@ internal static class PlaybackRefreshSmoke
             }
             if (preferences is not null) Cleanup(preferences.Dispose);
             if (requests is not null) Cleanup(requests.Dispose);
+            if (outbox is not null) Cleanup(outbox.Dispose);
             if (api is not null) Cleanup(api.Dispose);
             if (accounts is not null) Cleanup(accounts.Dispose);
             Check(report, "GlobalPageAndHistoryUnchanged", ReferenceEquals(entryBefore, navigation.Current) &&
@@ -268,12 +285,10 @@ internal static class PlaybackRefreshSmoke
             item.Item.UserData.PlaybackPositionTicks != position || Math.Abs(item.ProgressFraction - fraction) > 0.000001)
             return false;
         var art = card.FindName("Art").As<Grid>();
-        foreach (var child in art.Children)
+        // 海报进度位于 Overlays 内且按需加载。只检查已生成的视觉树，避免 FindName 触发 x:Load。
+        foreach (var progress in Descendants(art).OfType<Grid>())
         {
-            Grid progress;
-            try { progress = child.As<Grid>(); }
-            catch (InvalidCastException) { continue; }
-            if (progress.ColumnDefinitions.Count != 2 || progress.Height != 4) continue;
+            if (progress.Name != "Progress" || progress.ColumnDefinitions.Count != 2) continue;
             var done = progress.ColumnDefinitions[0].Width;
             var rest = progress.ColumnDefinitions[1].Width;
             var subtitleMatches = page is not LibraryPage || Descendants(card).OfType<TextBlock>()
@@ -343,7 +358,13 @@ internal static class PlaybackRefreshSmoke
                 uri.Query.Contains("ParentId=" + DemoCatalog.MoviesLibraryId, StringComparison.Ordinal))
             {
                 Interlocked.Increment(ref LibraryRequests);
-                return Respond(new EmbyItems { Items = [item], TotalRecordCount = 1 }, EmbyJsonContext.Default.EmbyItems);
+                var parameters = uri.Query.TrimStart('?').Split('&').Select(pair => pair.Split('=', 2))
+                    .ToDictionary(parts => parts[0], parts => parts[1], StringComparer.Ordinal);
+                if (!int.TryParse(parameters.GetValueOrDefault("StartIndex"), out var offset) || offset < 0 || offset >= LibrarySize ||
+                    !int.TryParse(parameters.GetValueOrDefault("Limit"), out var limit) || limit <= 0) return Reject();
+                var rows = Enumerable.Range(offset, Math.Min(limit, LibrarySize - offset))
+                    .Select(index => index == 0 ? item : item with { Id = $"fixture-{index}", UserData = null }).ToArray();
+                return Respond(new EmbyItems { Items = rows, TotalRecordCount = LibrarySize }, EmbyJsonContext.Default.EmbyItems);
             }
             return Reject();
         }

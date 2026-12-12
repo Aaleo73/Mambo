@@ -27,6 +27,8 @@ public sealed class MpvIpcClient : IAsyncDisposable
     private Task? disposal;
     private Task? resnapshot;
     private int resnapshotRunning;
+    private long positionRevision;
+    private bool awaitingRestart;
 
     public ChannelReader<EngineEvent> Events => events.Reader;
 
@@ -237,6 +239,7 @@ public sealed class MpvIpcClient : IAsyncDisposable
         {
             "start-file" when TryEntryId(root, out var entryId) => new EngineEvent.StartFile(entryId),
             "file-loaded" => new EngineEvent.FileLoaded(),
+            "seek" => new EngineEvent.PropertyChanged(EngineProperty.Seeking, new MpvValue.Flag(true)),
             "playback-restart" => new EngineEvent.PlaybackRestart(),
             "end-file" when TryEntryId(root, out var entryId) => new EngineEvent.EndFile(entryId, ReadEndReason(root),
                 ReadEndReason(root) == EngineEndReason.Error ? -1 : 0),
@@ -246,9 +249,44 @@ public sealed class MpvIpcClient : IAsyncDisposable
             _ => null,
         };
         if (eventName.GetString() == "shutdown") { Terminate(failure: false); return; }
-        if (value is not null) events.Writer.TryWrite(value);
+        if (value is EngineEvent.StartFile or EngineEvent.EndFile or EngineEvent.PlaybackRestart or
+            EngineEvent.PropertyChanged { Property: EngineProperty.Seeking or EngineProperty.TimePosition })
+        {
+            long refresh = 0;
+            lock (stateGate)
+            {
+                if (value is EngineEvent.StartFile or EngineEvent.EndFile) awaitingRestart = false;
+                if (value is EngineEvent.PropertyChanged { Property: EngineProperty.Seeking, Value: MpvValue.Flag { Value: true } })
+                    awaitingRestart = true;
+                if (value is not EngineEvent.PropertyChanged { Property: EngineProperty.Seeking, Value: MpvValue.Flag { Value: false } })
+                    positionRevision++;
+                if (value is EngineEvent.PlaybackRestart && awaitingRestart)
+                {
+                    awaitingRestart = false;
+                    refresh = positionRevision;
+                }
+                events.Writer.TryWrite(value);
+            }
+            if (refresh != 0) _ = RefreshPositionAsync(refresh);
+        }
+        else if (value is not null) events.Writer.TryWrite(value);
         if (value is EngineEvent.QueueOverflow && Interlocked.CompareExchange(ref resnapshotRunning, 1, 0) == 0)
             resnapshot = ResnapshotAsync();
+    }
+
+    // 暂停后实播时间与跳转中的暂时值相同时，mpv 不一定再发 time-pos。
+    // 读取循环不能等待自己的回复。换集、再次跳转或已收到新位置时丢弃迟到结果。
+    private async Task RefreshPositionAsync(long revision)
+    {
+        try
+        {
+            var position = await RequestAsync([new MpvValue.Text("get_property"), new MpvValue.Text("time-pos")],
+                cancellationToken: lifetimeToken).ConfigureAwait(false);
+            lock (stateGate)
+                if (revision == positionRevision && !terminated && position is not null)
+                    events.Writer.TryWrite(new EngineEvent.PropertyChanged(EngineProperty.TimePosition, position));
+        }
+        catch (Exception error) when (error is IOException or ObjectDisposedException or OperationCanceledException or TimeoutException or InvalidOperationException) { }
     }
 
     private async Task ResnapshotAsync()
@@ -310,9 +348,11 @@ public sealed class MpvIpcClient : IAsyncDisposable
 
     private static readonly Dictionary<string, EngineProperty> Properties = new(StringComparer.Ordinal)
     {
-        ["time-pos"] = EngineProperty.TimePosition, ["duration"] = EngineProperty.Duration,
+        // 和内置引擎一致，回读 time-pos 前先检查 seeking。
+        ["seeking"] = EngineProperty.Seeking, ["time-pos"] = EngineProperty.TimePosition,
+        ["duration"] = EngineProperty.Duration, ["core-idle"] = EngineProperty.CoreIdle,
         ["pause"] = EngineProperty.Pause, ["paused-for-cache"] = EngineProperty.PausedForCache,
-        ["seeking"] = EngineProperty.Seeking, ["core-idle"] = EngineProperty.CoreIdle,
+        ["seekable"] = EngineProperty.Seekable, ["partially-seekable"] = EngineProperty.PartiallySeekable,
         ["idle-active"] = EngineProperty.IdleActive, ["eof-reached"] = EngineProperty.EofReached,
         ["speed"] = EngineProperty.Speed, ["volume"] = EngineProperty.Volume, ["mute"] = EngineProperty.Mute,
         ["aid"] = EngineProperty.AudioTrack, ["sid"] = EngineProperty.SubtitleTrack,

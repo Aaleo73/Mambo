@@ -16,6 +16,8 @@
 | 播放与视频 | [ass-subtitle-compatibility.md](ass-subtitle-compatibility.md) | 缺失 `[Events]` 头的异常内封 ASS 内存自动兼容 |
 | 播放与视频 | [playback-issued-redirect.md](playback-issued-redirect.md) | 已认证登录服务器签发跨域 302 重定向的凭据边界 |
 | 播放与视频 | [P7-external-handoff.md](P7-external-handoff.md) | 外置 mpv 接管、原生 IPC 队列与 `mambo-playlist.lua` |
+| 播放与视频 | [stop-recovery.md](stop-recovery.md) | 跳转落点、停止记录恢复、补发与清除顺序、跨页进度同步 |
+| 数据与性能 | [settings-recovery.md](settings-recovery.md) | 新版或暂时不可读的设置文件、备份保护与临时偏好 |
 | 数据与性能 | [episode-pagination.md](episode-pagination.md) | 长篇剧集完整分页与防服务器短页截断 |
 | 数据与性能 | [library-filter-responsiveness.md](library-filter-responsiveness.md) | 资料库按需筛选、增量翻页、海报交付与大库性能测量 |
 | 更新与分发 | [component-updates.md](component-updates.md) | 安装版与便携版的分组件应用内原位更新与事务恢复 |

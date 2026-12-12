@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
+using Mambo.Core.Playback;
 
 namespace Mambo.Player.LibMpv;
 
@@ -35,10 +36,8 @@ public sealed class MpvCore : IAsyncDisposable
     public MpvCore(int pixelWidth, int pixelHeight, bool headless = false, bool enableAudio = true,
         IReadOnlyDictionary<string, string>? optionOverrides = null)
     {
-        var probe = MpvRuntime.Probe();
-        if (!probe.Available) throw new InvalidOperationException(probe.Message);
-        handle = new MpvHandle();
-        if (handle.IsInvalid) throw new InvalidOperationException("无法创建内置播放器。");
+        var probe = MpvRuntime.TryCreate(out var ready);
+        handle = ready ?? throw new InvalidOperationException(probe.Message);
         try
         {
             var options = new Dictionary<string, string>
@@ -61,7 +60,6 @@ public sealed class MpvCore : IAsyncDisposable
             {
                 options["gpu-api"] = "d3d11";
                 options["gpu-context"] = "d3d11";
-                options["d3d11-output-mode"] = "composition";
                 options["d3d11-composition-size"] = $"{Math.Max(1, pixelWidth)}x{Math.Max(1, pixelHeight)}";
                 var cache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                     "Mambo", "mpv", "shader-cache");
@@ -93,8 +91,9 @@ public sealed class MpvCore : IAsyncDisposable
     {
         var properties = new (string Name, MpvFormat Format)[]
         {
-            ("time-pos", MpvFormat.Double), ("duration", MpvFormat.Double), ("pause", MpvFormat.Flag),
-            ("paused-for-cache", MpvFormat.Flag), ("seeking", MpvFormat.Flag), ("core-idle", MpvFormat.Flag),
+            ("seeking", MpvFormat.Flag), ("time-pos", MpvFormat.Double), ("duration", MpvFormat.Double),
+            ("pause", MpvFormat.Flag), ("paused-for-cache", MpvFormat.Flag), ("core-idle", MpvFormat.Flag),
+            ("seekable", MpvFormat.Flag), ("partially-seekable", MpvFormat.Flag),
             ("idle-active", MpvFormat.Flag), ("eof-reached", MpvFormat.Flag), ("speed", MpvFormat.Double),
             ("volume", MpvFormat.Double), ("mute", MpvFormat.Flag), ("aid", MpvFormat.String),
             ("sid", MpvFormat.String), ("track-list", MpvFormat.Node), ("video-params", MpvFormat.Node),
@@ -251,6 +250,8 @@ public sealed class MpvCore : IAsyncDisposable
                     MpvEventId.StartFile => new MpvMessage.StartFile(*(long*)current.Data),
                     MpvEventId.EndFile => CopyEndFile(current.Data),
                     MpvEventId.FileLoaded => new MpvMessage.FileLoaded { ChapterList = ReadProperty("chapter-list") },
+                    // 属性通知会合并，必须先于跳转中的临时 time-pos 标记跳转开始。
+                    MpvEventId.Seek => new MpvMessage.PropertyChanged("seeking", new MpvValue.Flag(true)),
                     MpvEventId.PlaybackRestart => new MpvMessage.PlaybackRestart(),
                     MpvEventId.VideoReconfig => new MpvMessage.VideoReconfig(),
                     MpvEventId.PropertyChange => CopyProperty(current.Data),
@@ -269,6 +270,19 @@ public sealed class MpvCore : IAsyncDisposable
                 if (current.Id == MpvEventId.SetPropertyReply && current.ReplyUserData == 0 && current.Error < 0)
                     messages.Writer.TryWrite(new MpvMessage.Failure($"播放器属性设置失败（代码 {current.Error}）。"));
                 if (message is not null) messages.Writer.TryWrite(message);
+                if (current.Id == MpvEventId.FileLoaded)
+                {
+                    // 连播时属性值可能和上一集相同，不能依赖属性变化来初始化新条目。
+                    messages.Writer.TryWrite(new MpvMessage.PropertyChanged("seekable", ReadProperty("seekable")));
+                    messages.Writer.TryWrite(new MpvMessage.PropertyChanged("partially-seekable", ReadProperty("partially-seekable")));
+                }
+                if (current.Id == MpvEventId.PlaybackRestart)
+                {
+                    // 暂停时实际落点可能和跳转中报告的临时值相同，不再触发属性变化。
+                    var position = ReadProperty("time-pos");
+                    if (ReadProperty("seeking") is MpvValue.Flag { Value: false })
+                        messages.Writer.TryWrite(new MpvMessage.PropertyChanged("time-pos", position));
+                }
                 if (current.Id is MpvEventId.VideoReconfig or MpvEventId.FileLoaded) ReadSwapChain();
                 if (current.Id == MpvEventId.Shutdown) break;
             }

@@ -18,13 +18,13 @@ public sealed partial class PlaybackSession
         var source = entry.Candidate?.Candidate.MediaSource;
         var multipleSources = entry.Prepared.PlaybackInfo.MediaSources is { Length: > 1 };
         if (!multipleSources || source?.Chapters is { Length: > 0 })
-            background.Add(LoadPartAsync(() => reader.ChaptersAsync(account, itemId, source?.Chapters, multipleSources, token)));
+            Track(background, LoadPartAsync(() => reader.ChaptersAsync(account, itemId, source?.Chapters, multipleSources, token)));
         var sourceId = EmbyMapper.Identity(source?.Id);
         // 单版本可用 Emby 的默认预览集；多版本缺 ID 时不能拿另一剪辑的画面冒充。
         if (sourceId is not null || entry.Prepared.PlaybackInfo.MediaSources is { Length: 1 })
-            background.Add(LoadPartAsync(() => reader.ThumbnailsAsync(account, itemId, sourceId, token)));
+            Track(background, LoadPartAsync(() => reader.ThumbnailsAsync(account, itemId, sourceId, token), previewFrames));
 
-        async Task LoadPartAsync(Func<Task<PlaybackTimeline>> fetch)
+        async Task LoadPartAsync(Func<Task<PlaybackTimeline>> fetch, FrameRequests? onMissingThumbnails = null)
         {
             // 即使返回同步命中的资料，也不在播放命令通道上解析、排序时间轴。
             await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
@@ -32,7 +32,9 @@ public sealed partial class PlaybackSession
             {
                 token.ThrowIfCancellationRequested();
                 var part = await fetch().ConfigureAwait(false);
-                if (token.IsCancellationRequested || part.Chapters.IsEmpty && part.Thumbnails.IsEmpty) return;
+                if (token.IsCancellationRequested) return;
+                if (part.Thumbnails.IsEmpty) onMissingThumbnails?.RequestIndex();
+                if (part.Chapters.IsEmpty && part.Thumbnails.IsEmpty) return;
                 Post(() =>
                 {
                     if (!token.IsCancellationRequested && active == entry && !entry.Ended && !closing)
@@ -41,7 +43,11 @@ public sealed partial class PlaybackSession
                 });
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-            catch (AppException) { /* 无权限、未生成或无法读取的资料不影响播放和另一组时间点。 */ }
+            catch (AppException error)
+            {
+                // 只有明确缺图才提前读索引；超时、限流或鉴权错误不追加网络流量。
+                if (error.Error.Status == 404 && !token.IsCancellationRequested) onMissingThumbnails?.RequestIndex();
+            }
         }
     }
 

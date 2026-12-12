@@ -57,7 +57,7 @@ internal static class AssMatroskaFixture
     }
 
     // Two 16:9 I420 scenes. Leave the clusters well outside the header and place the seek index at EOF.
-    internal static byte[] IndexedScenes(bool mismatchedCue = false, bool large = false)
+    internal static byte[] IndexedScenes(bool mismatchedCue = false, bool large = false, int cuePadding = 0)
     {
         var ebml = Element(0x1a45dfa3, Join(UInt(0x4286, 1), UInt(0x42f7, 1), UInt(0x42f2, 4), UInt(0x42f3, 8),
             Text(0x4282, "matroska"), UInt(0x4287, 4), UInt(0x4285, 2)));
@@ -74,7 +74,8 @@ internal static class AssMatroskaFixture
         var gap = Element(0xec, new byte[128 * 1024]);
         int first = SeekHead(0).Length + info.Length + tracks.Length + gap.Length;
         int second = first + red.Length + gap.Length;
-        var cues = Element(0x1c53bb6b, Join(Cue(0, first), Cue(10_000, mismatchedCue ? first : second)));
+        var cues = Element(0x1c53bb6b, Join(Cue(0, first), cuePadding == 0 ? [] : Element(0xec, new byte[cuePadding]),
+            Cue(10_000, mismatchedCue ? first : second)));
         return Join(ebml, Element(0x18538067, Join(SeekHead(second + blue.Length + gap.Length), info, tracks,
             gap, red, gap, blue, gap, cues)));
 

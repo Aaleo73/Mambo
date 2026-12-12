@@ -15,26 +15,34 @@ public sealed partial class PlayerChoicePanel : UserControl
     private List<PlayerChoiceGroup> groups = [];
     private bool applyingColor;
 
-    public PlayerChoicePanel()
-    {
-        InitializeComponent();
-        SubtitleControls.PropertyChanged += OnSubtitlePropertyChanged;
-        UpdateColor();
-    }
+    public PlayerChoicePanel() => InitializeComponent();
 
-    public SubtitleControlsViewModel SubtitleControls { get; } = new();
+    public SubtitleControlsViewModel? Editor { get; private set; }
+    internal SubtitleControlsViewModel SubtitleControls => Editor ?? throw new InvalidOperationException("字幕面板尚未打开。");
 
     public void EnableSubtitleControls(IPlaybackSession session)
     {
+        if (Editor is not null) return;
         Width = 360;
-        SubtitleControls.Attach(session);
+        Editor = new();
+        Editor.Attach(session);
+        applyingColor = true;
+        try
+        {
+            Bindings.Update();
+            _ = FindName("SubtitleEditor");
+        }
+        finally { applyingColor = false; }
+        Editor.PropertyChanged += OnSubtitlePropertyChanged;
+        UpdateColor();
     }
 
     public void DisposeSubtitleControls()
     {
-        SubtitleControls.PropertyChanged -= OnSubtitlePropertyChanged;
+        if (Editor is null) return;
+        Editor.PropertyChanged -= OnSubtitlePropertyChanged;
         SubtitleFontInput.Dispose();
-        SubtitleControls.Dispose();
+        Editor.Dispose();
     }
 
     internal int ChoiceCount => groups.Sum(group => group.Choices.Count);
@@ -62,19 +70,18 @@ public sealed partial class PlayerChoicePanel : UserControl
             return;
         }
         groups = value;
-        GroupList.ItemsSource = SubtitleControls.IsVisible ? value.Take(1).ToList() : value;
-        TrailingGroupList.ItemsSource = SubtitleControls.IsVisible ? value.Skip(1).ToList() : new List<PlayerChoiceGroup>();
+        GroupList.ItemsSource = value;
     }
 
     /// <summary>收起后放掉选项：它们的回调捕获着播放层，不能留在缓存的弹出层里。</summary>
     public void Clear()
     {
         CloseFontDropdown(restoreFocus: false);
-        SubtitleControls.FlushPending();
+        Editor?.FlushPending();
         SetGroups([]);
     }
 
-    internal bool CloseFontDropdown(bool restoreFocus = true) => SubtitleFontInput.Close(restoreFocus, animate: false);
+    internal bool CloseFontDropdown(bool restoreFocus = true) => Editor is not null && SubtitleFontInput.Close(restoreFocus, animate: false);
 
     internal void ResetScroll() => PanelScroller.ChangeView(null, 0, null, disableAnimation: true);
 

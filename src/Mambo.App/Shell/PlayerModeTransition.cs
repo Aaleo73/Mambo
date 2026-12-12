@@ -8,22 +8,22 @@ using Microsoft.UI.Xaml.Hosting;
 
 namespace Mambo.App.Shell;
 
-/// <summary>两个面的中心 Y 轴翻折；只有独立的标量进度动画，矩阵和遮罩由合成器计算。</summary>
-internal sealed class PlayerFoldTransition : IDisposable
+/// <summary>浏览 ↔ 播放的空间景深模式切换；仅驱动单一标量进度，缩放、位移与标题淡变由 GPU 合成器计算。</summary>
+internal sealed class PlayerModeTransition : IDisposable
 {
-    // Row-vector convention: translate to origin, rotate, project, translate back.
-    private const string MatrixExpression =
-        "Matrix4x4(1,0,0,0, 0,1,0,0, 0,0,1,0, -face.Size.X/2,-face.Size.Y/2,0,1) * " +
-        "Matrix4x4(Cos(state.Angle),0,-Sin(state.Angle),0, 0,1,0,0, Sin(state.Angle),0,Cos(state.Angle),0, 0,0,0,1) * " +
-        "Matrix4x4(1,0,0,0, 0,1,0,0, 0,0,1,-1/1400.0, 0,0,0,1) * " +
-        "Matrix4x4(1,0,0,0, 0,1,0,0, 0,0,1,0, face.Size.X/2,face.Size.Y/2,0,1)";
+    private const string BrowseMatrixExpression =
+        "Matrix4x4(state.Scale,0,0,0, 0,state.Scale,0,0, 0,0,1,0, " +
+        "face.Size.X*(1-state.Scale)/2, face.Size.Y*(1-state.Scale)/2, 0, 1)";
+
+    private const string PlayerMatrixExpression =
+        "Matrix4x4(state.Scale,0,0,0, 0,state.Scale,0,0, 0,0,1,0, " +
+        "face.Size.X*(1-state.Scale)/2, face.Size.Y*(1-state.Scale)/2 + state.OffsetY, 0, 1)";
 
     private readonly FrameworkElement browse;
     private readonly FrameworkElement player;
     private readonly Visual browseVisual;
     private readonly Visual playerVisual;
-    private readonly Visual browseShade;
-    private readonly Visual playerShade;
+    private readonly Visual titleCenterVisual;
     private readonly CompositionPropertySet clock;
     private readonly CompositionPropertySet browseState;
     private readonly CompositionPropertySet playerState;
@@ -48,23 +48,22 @@ internal sealed class PlayerFoldTransition : IDisposable
     private bool observingLifetime;
     private bool disposed;
 
-    internal PlayerFoldTransition(FrameworkElement browse, FrameworkElement player,
-        FrameworkElement browseShade, FrameworkElement playerShade)
+    internal PlayerModeTransition(FrameworkElement browse, FrameworkElement player, FrameworkElement titleCenter)
     {
         this.browse = browse;
         this.player = player;
         dispatcher = browse.DispatcherQueue;
         browseVisual = ElementCompositionPreview.GetElementVisual(browse);
         playerVisual = ElementCompositionPreview.GetElementVisual(player);
-        this.browseShade = ElementCompositionPreview.GetElementVisual(browseShade);
-        this.playerShade = ElementCompositionPreview.GetElementVisual(playerShade);
+        titleCenterVisual = ElementCompositionPreview.GetElementVisual(titleCenter);
         var compositor = browseVisual.Compositor;
         clock = compositor.CreatePropertySet();
         clock.InsertScalar(nameof(Progress), 0);
         browseState = compositor.CreatePropertySet();
-        browseState.InsertScalar("Angle", 0);
+        browseState.InsertScalar("Scale", 1);
         playerState = compositor.CreatePropertySet();
-        playerState.InsertScalar("Angle", 0);
+        playerState.InsertScalar("Scale", 1);
+        playerState.InsertScalar("OffsetY", 0);
         // Observe the faces before their first load, not only after a request needs their layout.
         browse.Loaded += OnLoaded;
         player.Loaded += OnLoaded;
@@ -80,15 +79,15 @@ internal sealed class PlayerFoldTransition : IDisposable
     {
         get
         {
-            if (!clockRunning) return segmentFrom;
+            if (!clockRunning || segmentDuration <= TimeSpan.Zero) return segmentFrom;
             var elapsed = Stopwatch.GetElapsedTime(segmentStarted).TotalSeconds;
             var t = Math.Clamp(elapsed / segmentDuration.TotalSeconds, 0, 1);
-            var eased = t * t * (3 - 2 * t);
+            var eased = MotionCurves.SampleCubicBezier(Motion.ModeEase, t);
             return segmentFrom + ((segmentPlayer ? 1 : 0) - segmentFrom) * eased;
         }
     }
 
-    // Shell records intent before fullscreen/focus changes can synchronously settle the fold.
+    // Shell records intent before fullscreen/focus changes can synchronously settle the transition.
     // The running segment keeps its own target until PlayAsync replaces it.
     internal void RequestTarget(bool showPlayer)
     {
@@ -236,24 +235,25 @@ internal sealed class PlayerFoldTransition : IDisposable
             // Expressions are outside the finite animation batch: they have no completion.
             expressionsRunning = true;
             clock.InsertScalar(nameof(Progress), (float)segmentFrom);
-            StartExpression(browseState, "Angle", "Min(clock.Progress * 2, 1) * 1.570796327");
-            StartExpression(playerState, "Angle", "-Min((1 - clock.Progress) * 2, 1) * 1.570796327");
-            StartMatrix(browseVisual, browseState);
-            StartMatrix(playerVisual, playerState);
-            StartExpression(browseVisual, "Opacity", "clock.Progress < 0.5 ? 1 : 0");
-            StartExpression(playerVisual, "Opacity", "clock.Progress < 0.5 ? 0 : 1");
-            StartExpression(browseShade, "Opacity", "0.18 * (1 - Abs(2 * clock.Progress - 1))");
-            StartExpression(playerShade, "Opacity", "0.18 * (1 - Abs(2 * clock.Progress - 1))");
+            StartExpression(browseState, "Scale", "1 - 0.035 * Clamp(clock.Progress / 0.55, 0, 1)");
+            StartExpression(playerState, "Scale", "0.96 + 0.04 * Clamp((clock.Progress - 0.15) / 0.85, 0, 1)");
+            StartExpression(playerState, "OffsetY", "10 * (1 - Clamp((clock.Progress - 0.15) / 0.85, 0, 1))");
+            StartMatrix(browseVisual, browseState, BrowseMatrixExpression);
+            StartMatrix(playerVisual, playerState, PlayerMatrixExpression);
+            StartExpression(browseVisual, "Opacity", "1 - Clamp(clock.Progress / 0.55, 0, 1)");
+            StartExpression(playerVisual, "Opacity", "Clamp((clock.Progress - 0.12) / 0.58, 0, 1)");
+            // 标题居中区在中点 [0.44, 0.56] 保持完全透明，容忍计时器帧误差且避免文字与偏移跳变。
+            StartExpression(titleCenterVisual, "Opacity", "Clamp((Abs(2 * clock.Progress - 1) - 0.12) / 0.88, 0, 1)");
         }
 
         var target = segmentPlayer ? 1 : 0;
-        segmentDuration = TimeSpan.FromTicks((long)(Motion.Mode.Ticks * Math.Abs(target - segmentFrom)));
+        segmentDuration = TimeSpan.FromTicks(Math.Max(1, (long)(Motion.Mode.Ticks * Math.Abs(target - segmentFrom))));
         var compositor = browseVisual.Compositor;
         batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
         batchGeneration = version;
         batch.Completed += OnCompleted;
         using var animation = compositor.CreateScalarKeyFrameAnimation();
-        using var easing = Motion.CreateEasing(compositor, Motion.Symmetric);
+        using var easing = Motion.CreateEasing(compositor, Motion.ModeEase);
         animation.InsertKeyFrame(1, target, easing);
         animation.Duration = segmentDuration;
         animation.StopBehavior = AnimationStopBehavior.LeaveCurrentValue;
@@ -271,7 +271,7 @@ internal sealed class PlayerFoldTransition : IDisposable
     {
         var u = (0.5 - segmentFrom) / (target - segmentFrom);
         if (!(u > 0 && u < 1) && !(u == 0 && target < segmentFrom)) return;
-        var crossing = 0.5 - Math.Sin(Math.Asin(1 - 2 * u) / 3);
+        var crossing = MotionCurves.InvertCubicBezier(Motion.ModeEase, u);
         var due = TimeSpan.FromTicks((long)(segmentDuration.Ticks * crossing));
         var remaining = due - Stopwatch.GetElapsedTime(segmentStarted);
         facingTimer = dispatcher.CreateTimer();
@@ -303,9 +303,9 @@ internal sealed class PlayerFoldTransition : IDisposable
         target.StartAnimation(property, animation);
     }
 
-    private static void StartMatrix(Visual face, CompositionPropertySet state)
+    private static void StartMatrix(Visual face, CompositionPropertySet state, string expression)
     {
-        using var animation = face.Compositor.CreateExpressionAnimation(MatrixExpression);
+        using var animation = face.Compositor.CreateExpressionAnimation(expression);
         animation.SetReferenceParameter("face", face);
         animation.SetReferenceParameter("state", state);
         face.StartAnimation("TransformMatrix", animation);
@@ -366,11 +366,14 @@ internal sealed class PlayerFoldTransition : IDisposable
         if (expressionsRunning)
         {
             expressionsRunning = false;
-            browseState.StopAnimation("Angle");
-            playerState.StopAnimation("Angle");
+            browseState.StopAnimation("Scale");
+            playerState.StopAnimation("Scale");
+            playerState.StopAnimation("OffsetY");
         }
-        ResetFace(browseVisual, browseShade);
-        ResetFace(playerVisual, playerShade);
+        ResetFace(browseVisual);
+        ResetFace(playerVisual);
+        titleCenterVisual.StopAnimation("Opacity");
+        titleCenterVisual.Opacity = 1;
         if (commitTarget)
         {
             browse.Visibility = showPlayer ? Visibility.Collapsed : Visibility.Visible;
@@ -389,14 +392,12 @@ internal sealed class PlayerFoldTransition : IDisposable
         ChangeFacing(showPlayer);
     }
 
-    private static void ResetFace(Visual face, Visual shade)
+    private static void ResetFace(Visual face)
     {
         face.StopAnimation("TransformMatrix");
         face.StopAnimation("Opacity");
         face.TransformMatrix = Matrix4x4.Identity;
         face.Opacity = 1;
-        shade.StopAnimation("Opacity");
-        shade.Opacity = 0;
     }
 
     public void Dispose()

@@ -163,6 +163,7 @@ internal static partial class UiLabSmoke
         var coldButton = MotionDescendants<ToggleButton>(detail).First(button => button.Tag is string id && id == coldSeason.Id);
         await ClickMotionAsync(input, coldButton, token);
         var abandoned = fixture.EpisodeRequests[^1].Query;
+        MotionCheck(report, "ColdSeasonCannotPlayPreviousEpisode", !detail.ViewModel.CanPlay && detail.ViewModel.PlayItemId.Length == 0);
         MotionCheck(report, "ColdSeasonUsesOneStableRailSlot", skeleton.Visibility == Visibility.Visible && scroller.Visibility == Visibility.Collapsed &&
             Math.Abs(slot.ActualHeight - height) <= 2);
         await ClickMotionAsync(input, firstButton, token);
@@ -175,6 +176,7 @@ internal static partial class UiLabSmoke
         var read = fixture.EpisodeRequests[^1].Query;
         var pages = Enumerable.Range(1, 40).Select(index => episodeSource with
         {
+            SeasonId = coldSeason.Id,
             Id = "motion-episode-" + index.ToString(System.Globalization.CultureInfo.InvariantCulture),
             Name = "诊断分集 " + index.ToString(System.Globalization.CultureInfo.InvariantCulture),
             IndexNumber = index,
@@ -193,6 +195,7 @@ internal static partial class UiLabSmoke
             return bounds.Left >= -2 && bounds.Right <= scroller.ActualWidth + 2;
         }, token);
         MotionCheck(report, "PagedSelectedEpisodeIsActuallyPositioned", selected.Episode?.Id == pages[35].Id &&
+            detail.ViewModel.PlayItemId == pages[35].Id && detail.ViewModel.CanPlay &&
             skeleton.Visibility == Visibility.Collapsed && scroller.Visibility == Visibility.Visible && Math.Abs(slot.ActualHeight - height) <= 2);
         selected.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
         await AwaitNextRenderingAsync(token);

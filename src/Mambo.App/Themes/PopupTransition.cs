@@ -1,16 +1,19 @@
 using System.Numerics;
 using Microsoft.UI.Composition;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Hosting;
 
 namespace Mambo.App.Themes;
 
-/// <summary>单面轻弹层；宿主保留逻辑状态、输入和退场后的卸载所有权。rise 为 0 时只淡变、不位移。</summary>
+/// <summary>单面轻弹层；宿主保留逻辑状态、输入和退场后的卸载所有权。hiddenOffset 为 Zero 时只淡变、不位移。</summary>
 internal sealed class PopupTransition : IDisposable
 {
     private readonly Vector3 hiddenOffset;
     private readonly FrameworkElement panel;
     private readonly Visual visual;
+    private readonly bool deferOpenAnimation;
+    private readonly Action? beforeOpenReveal;
     private CompositionScopedBatch? batch;
     private TaskCompletionSource? completion;
     private long generation;
@@ -19,10 +22,17 @@ internal sealed class PopupTransition : IDisposable
     private bool disposed;
 
     internal PopupTransition(FrameworkElement panel, float rise = 4)
+        : this(panel, new Vector3(0, rise, 0), deferOpenAnimation: false, beforeOpenReveal: null)
+    {
+    }
+
+    internal PopupTransition(FrameworkElement panel, Vector3 hiddenOffset, bool deferOpenAnimation = false, Action? beforeOpenReveal = null)
     {
         ArgumentNullException.ThrowIfNull(panel);
         this.panel = panel;
-        hiddenOffset = new(0, rise, 0);
+        this.hiddenOffset = hiddenOffset;
+        this.deferOpenAnimation = deferOpenAnimation;
+        this.beforeOpenReveal = beforeOpenReveal;
         ElementCompositionPreview.SetIsTranslationEnabled(panel, true);
         visual = ElementCompositionPreview.GetElementVisual(panel);
         visual.Properties.InsertVector3("Translation", hiddenOffset);
@@ -47,8 +57,9 @@ internal sealed class PopupTransition : IDisposable
         }
         if (targetVisible == visible) return PendingTransition;
 
+        var wasCollapsed = panel.Visibility != Visibility.Visible;
         var superseded = completion;
-        generation++;
+        var version = ++generation;
         ReleaseBatch();
         targetVisible = visible;
         completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -57,21 +68,31 @@ internal sealed class PopupTransition : IDisposable
         panel.Visibility = Visibility.Visible;
         try
         {
-            var compositor = visual.Compositor;
-            batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
-            batchGeneration = generation;
-            batch.Completed += OnCompleted;
-            using var easing = Motion.CreateEasing(compositor, visible ? Motion.EaseOut : Motion.EaseIn);
-            using var fade = compositor.CreateScalarKeyFrameAnimation();
-            fade.Duration = visible ? Motion.Feedback : Motion.Exit;
-            fade.InsertKeyFrame(1, visible ? 1 : 0, easing);
-            using var move = compositor.CreateVector3KeyFrameAnimation();
-            move.Duration = fade.Duration;
-            move.InsertKeyFrame(1, visible ? Vector3.Zero : hiddenOffset, easing);
-            // No stop or starting keyframe: a reversal continues from the current presentation.
-            visual.StartAnimation("Opacity", fade);
-            visual.Properties.StartAnimation("Translation", move);
-            batch.End();
+            if (visible && deferOpenAnimation && wasCollapsed)
+            {
+                // 从 Collapsed 恢复时先在透明态完成首轮布局与虚拟化实现，避免子项在淡入中途闪现或跳滚。
+                visual.StopAnimation("Opacity");
+                visual.Properties.StopAnimation("Translation");
+                visual.Opacity = 0;
+                visual.Properties.InsertVector3("Translation", hiddenOffset);
+                panel.UpdateLayout();
+                if (!panel.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Normal, () =>
+                {
+                    if (disposed || version != generation) return;
+                    if (!Motion.AnimationsEnabled || !Motion.IsActive(panel) || Motion.IsEntranceSuppressed(panel))
+                    {
+                        Settle(visible);
+                        return;
+                    }
+                    beforeOpenReveal?.Invoke();
+                    StartAnimation(version, visible);
+                }))
+                {
+                    Settle(visible);
+                }
+                return result;
+            }
+            StartAnimation(version, visible);
         }
         catch
         {
@@ -79,6 +100,25 @@ internal sealed class PopupTransition : IDisposable
             throw;
         }
         return result;
+    }
+
+    private void StartAnimation(long version, bool visible)
+    {
+        var compositor = visual.Compositor;
+        batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+        batchGeneration = version;
+        batch.Completed += OnCompleted;
+        using var easing = Motion.CreateEasing(compositor, visible ? Motion.EaseOut : Motion.EaseIn);
+        using var fade = compositor.CreateScalarKeyFrameAnimation();
+        fade.Duration = visible ? Motion.Feedback : Motion.Exit;
+        fade.InsertKeyFrame(1, visible ? 1 : 0, easing);
+        using var move = compositor.CreateVector3KeyFrameAnimation();
+        move.Duration = fade.Duration;
+        move.InsertKeyFrame(1, visible ? Vector3.Zero : hiddenOffset, easing);
+        // No stop or starting keyframe: a reversal continues from the current presentation.
+        visual.StartAnimation("Opacity", fade);
+        visual.Properties.StartAnimation("Translation", move);
+        batch.End();
     }
 
     private void OnCompleted(object sender, CompositionBatchCompletedEventArgs args)

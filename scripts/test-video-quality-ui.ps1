@@ -45,6 +45,7 @@ try {
     $qualityStart.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
     $qualityStart.WorkingDirectory = $qualityRoot
     $qualityStart.ArgumentList.Add('--video-quality-ui-smoke')
+    $qualityStart.ArgumentList.Add('--fake')
     foreach ($qualityEnvironmentName in @('MAMBO_FAKE', 'MAMBO_UI_LAB_REPORT', 'MAMBO_STARTUP_REPORT', 'MAMBO_BULLET_CHAT_REPORT', 'MAMBO_FAKE_LIFETIME_REPORT_DIR')) {
         $null = $qualityStart.Environment.Remove($qualityEnvironmentName)
     }

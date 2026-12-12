@@ -3,7 +3,7 @@ using Mambo.Core.Contracts;
 namespace Mambo.Core.Data;
 
 /// <summary>保留上次值的演示读取；调用者取消自己的等待，观察作用域控制共享工作。</summary>
-public class ObservableQuery<T> : IQuery<T>
+public sealed class ObservableQuery<T> : IQuery<T>
 {
     private readonly object gate = new();
     private readonly IUiScheduler scheduler;

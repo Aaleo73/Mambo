@@ -61,10 +61,8 @@ public sealed class ImageFetcher : IImageService, IDisposable, IAsyncDisposable
         var width = RoundPixelWidth(pixelWidth);
         cancellationToken.ThrowIfCancellationRequested();
         var account = accounts.Current ?? throw new AppException(new(AppErrorKind.Auth, ErrorCodes.NotLoggedIn, "请先连接服务器。", false));
-        CancellationToken accountToken;
-        try { accountToken = account.Token; }
-        catch (ObjectDisposedException) { throw new AppException(new(AppErrorKind.Cancelled, ErrorCodes.SessionChanged, "账号已切换，请重新加载图片。", false)); }
-        var key = new ImageRequestKey(account.Address.Uri.AbsoluteUri, image.ItemId, image.Kind, image.Tag, width, Index: image.Index)
+        var accountToken = account.Token;
+        var key = new ImageRequestKey(account.Scope, image.ItemId, image.Kind, image.Tag, width, Index: image.Index)
             { PositionTicks = image.PositionTicks, MediaSourceId = image.MediaSourceId };
         using var scope = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, accountToken, shutdown.Token);
         var generation = cache.Generation;
@@ -86,7 +84,7 @@ public sealed class ImageFetcher : IImageService, IDisposable, IAsyncDisposable
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             scope.ThrowIfCancellationRequested();
-            var identity = string.Create(CultureInfo.InvariantCulture, $"{account.Scope}:{generation}:{hash}");
+            var identity = string.Create(CultureInfo.InvariantCulture, $"{generation}:{hash}");
             if (!flights.TryGetValue(identity, out flight!))
             {
                 // A previous flight may have published while this caller awaited its disk miss.

@@ -24,13 +24,16 @@ if ($NoAudio) { $kind += '-no-audio' }
 $reportPath = Join-Path $repoRoot "artifacts/p0-$kind-smoke.json"
 $reportStamp = if (Test-Path -LiteralPath $reportPath) { (Get-Item -LiteralPath $reportPath).LastWriteTimeUtc } else { [DateTime]::MinValue }
 $previousSample = $env:MAMBO_VIDEO_LAB_SAMPLE
+$previousFake = $env:MAMBO_FAKE
 $previousReport = $env:MAMBO_VIDEO_LAB_REPORT
 $previousCycles = $env:MAMBO_VIDEO_LAB_CYCLES
+$process = $null
 $dllPath = Join-Path $outputRoot 'mpv/libmpv-2.dll'
 $disabledPath = $dllPath + '.disabled'
 $renamed = $false
 try {
     $env:MAMBO_VIDEO_LAB_SAMPLE = $SamplePath
+    $env:MAMBO_FAKE = $null
     $env:MAMBO_VIDEO_LAB_REPORT = $reportPath
     $env:MAMBO_VIDEO_LAB_CYCLES = $Cycles.ToString()
     if ($MissingLibrary) {
@@ -41,7 +44,8 @@ try {
     $smokeArguments = @('--smoke')
     if ($NoAudio) { $smokeArguments += '--no-audio' }
     $process = Start-Process -FilePath $executable -ArgumentList $smokeArguments -WorkingDirectory $repoRoot -WindowStyle Hidden -PassThru
-    if (-not $process.WaitForExit(60000)) { throw 'Video Lab 冒烟超过 60 秒，请手动关闭测试窗口。' }
+    $null = $process.Handle
+    if (-not $process.WaitForExit(60000)) { throw 'Video Lab 超过 60 秒。' }
     if ($process.ExitCode -ne 0) { throw "Video Lab 进程失败，退出码 $($process.ExitCode)。" }
     if (-not (Test-Path -LiteralPath $reportPath) -or (Get-Item -LiteralPath $reportPath).LastWriteTimeUtc -le $reportStamp) { throw 'Video Lab 没有写出新的诊断报告。' }
     $report = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
@@ -53,8 +57,14 @@ try {
     Write-Host "Video Lab 画面或 DLL 缺失检查通过：$reportPath"
     if (-not $MissingLibrary) { Write-Host "资源稳定性：$($report.ResourcesStable)" }
 } finally {
-    if ($renamed) { Move-Item -LiteralPath $disabledPath -Destination $dllPath }
-    $env:MAMBO_VIDEO_LAB_SAMPLE = $previousSample
-    $env:MAMBO_VIDEO_LAB_REPORT = $previousReport
-    $env:MAMBO_VIDEO_LAB_CYCLES = $previousCycles
+    try {
+        if ($process -and -not $process.HasExited) { $process.Kill($false); $null = $process.WaitForExit(5000) }
+    } finally {
+        if ($process) { $process.Dispose() }
+        $env:MAMBO_VIDEO_LAB_SAMPLE = $previousSample
+        $env:MAMBO_FAKE = $previousFake
+        $env:MAMBO_VIDEO_LAB_REPORT = $previousReport
+        $env:MAMBO_VIDEO_LAB_CYCLES = $previousCycles
+        if ($renamed) { Move-Item -LiteralPath $disabledPath -Destination $dllPath }
+    }
 }

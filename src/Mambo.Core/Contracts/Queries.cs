@@ -27,7 +27,7 @@ public interface IQuery<out T> : IDisposable
     Task RefreshAsync(CancellationToken cancellationToken = default);
 }
 
-/// <summary>同一代的快照只在尾部追加；成功刷新会更换代次，即便条目数量相同。</summary>
+/// <summary>同一代的快照只在尾部追加。成功刷新或更改已加载条目的进度时更换代次。</summary>
 public readonly record struct PagedItemsSnapshot<T>(ImmutableArray<T> Items, long Generation);
 
 /// <summary>

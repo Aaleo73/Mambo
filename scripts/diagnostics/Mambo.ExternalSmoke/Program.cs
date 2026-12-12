@@ -313,8 +313,8 @@ internal static class Program
             var candidate = entry.Candidates[candidateIndex];
             return Task.FromResult(new ResolvedCandidate(candidate, new(candidate.Address, candidate.RequiredHeaders, 0), []));
         }
-        public Task<ImmutableArray<ResolvedSubtitle>> ResolveSubtitlesAsync(AccountSession account, PreparedEntry entry,
-            ResolvedCandidate selectedCandidate, CancellationToken cancellationToken) => Task.FromResult(ImmutableArray<ResolvedSubtitle>.Empty);
+        public IAsyncEnumerable<ResolvedSubtitle> ResolveSubtitlesAsync(AccountSession account, PreparedEntry entry,
+            ResolvedCandidate selectedCandidate, CancellationToken cancellationToken) => AsyncEnumerable.Empty<ResolvedSubtitle>();
         public Task ReleaseSubtitlesAsync(ImmutableArray<ResolvedSubtitle> subtitles) => Task.CompletedTask;
     }
 

@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using Mambo.Core.Contracts;
+using Mambo.Core.Data;
 
 namespace Mambo.Core.Fakes;
 
@@ -102,16 +103,21 @@ public sealed class FakeLibraryService : ILibraryService
         await operation.ExecuteAsync(cancellationToken).ConfigureAwait(false);
         RequireItem(itemId);
         catalog.ClearResume(itemId);
+        var progress = new MediaProgress(itemId, RequireItem(itemId).UserData);
         List<object> toRefresh = [];
+        List<ObservablePagedQuery<MediaItem>> pages = [];
         lock (gate)
         {
             for (var i = active.Count - 1; i >= 0; i--)
             {
                 if (!active[i].Target.TryGetTarget(out var target)) { active.RemoveAt(i); continue; }
-                if (active[i].Kind is "continue" or "recent" or "detail" or "nextup" or "episodes" or "library")
+                if (target is ObservablePagedQuery<MediaItem> page && active[i].Kind != "recent")
+                    pages.Add(page);
+                else if (active[i].Kind is "continue" or "recent" or "detail" or "nextup" or "latest")
                     toRefresh.Add(target);
             }
         }
+        foreach (var page in pages) page.UpdateItems(progress.Apply);
         var tasks = toRefresh.Select(RefreshTargetAsync).ToArray();
         if (tasks.Length > 0) await Task.WhenAll(tasks).ConfigureAwait(false);
     }
@@ -140,9 +146,9 @@ public sealed class FakeLibraryService : ILibraryService
         }, pageSize, scopeToken);
     }
 
-    private FakeQuery<T> Observe<T>(string kind, Func<T> getValue, CancellationToken scopeToken)
+    private ObservableQuery<T> Observe<T>(string kind, Func<T> getValue, CancellationToken scopeToken)
     {
-        var query = new FakeQuery<T>(scheduler, async cancellationToken =>
+        var query = new ObservableQuery<T>(scheduler, async cancellationToken =>
         {
             await operation.ExecuteAsync(cancellationToken).ConfigureAwait(false);
             return getValue();
@@ -152,17 +158,16 @@ public sealed class FakeLibraryService : ILibraryService
         return query;
     }
 
-    private FakePagedQuery<MediaItem> Paged(string kind, Func<ImmutableArray<MediaItem>> getItems, int pageSize,
+    private ObservablePagedQuery<MediaItem> Paged(string kind, Func<ImmutableArray<MediaItem>> getItems, int pageSize,
         CancellationToken scopeToken)
     {
-        if (pageSize is < 1 or > 500) throw new ArgumentOutOfRangeException(nameof(pageSize), "每页条数必须为 1 到 500。");
-        var query = new FakePagedQuery<MediaItem>(scheduler, async (offset, count, cancellationToken) =>
+        var query = new ObservablePagedQuery<MediaItem>(scheduler, async (offset, count, cancellationToken) =>
         {
             await operation.ExecuteAsync(cancellationToken).ConfigureAwait(false);
             var data = getItems();
             var page = data.Skip(offset).Take(count).ToImmutableArray();
-            return new FakePage<MediaItem>(page, data.Length, offset + page.Length < data.Length);
-        }, pageSize, scopeToken);
+            return new QueryPage<MediaItem>(page, data.Length, offset + page.Length < data.Length);
+        }, pageSize, scopeToken: scopeToken);
         Track(kind, query);
         _ = ObserveInitialAsync(query.LoadMoreAsync(CancellationToken.None));
         return query;

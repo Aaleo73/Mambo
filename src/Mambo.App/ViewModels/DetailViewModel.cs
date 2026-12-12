@@ -113,11 +113,31 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
 
     public async Task PlayAsync(bool fromBeginning = false)
     {
-        if (!CanPlay) return;
-        await launcher.PlayAsync(PlayItemId, fromBeginning ? 0 : null);
+        if (disposed || !CanPlay) return;
+        await launcher.PlayAsync(PlayItemId, fromBeginning ? 0 : null, BuildLaunchHint(PlayItemId));
     }
 
-    public Task PlayEpisodeAsync(string itemId) => launcher.PlayAsync(itemId);
+    public Task PlayEpisodeAsync(string itemId) => !disposed && Episodes.Any(episode => episode.Id == itemId)
+        ? launcher.PlayAsync(itemId, null, BuildLaunchHint(itemId))
+        : Task.CompletedTask;
+
+    private PlaybackLaunchHint BuildLaunchHint(string targetId)
+    {
+        var seriesName = seriesDetail?.Current?.Name
+            ?? (item?.Kind == MediaKind.Series ? item.Name : item?.SeriesName);
+        var isEpisodic = ShowEpisodeSection
+            || item?.Kind is MediaKind.Series or MediaKind.Season or MediaKind.Episode
+            || !string.IsNullOrEmpty(item?.SeriesId);
+        var matched = Episodes.FirstOrDefault(ep => ep.Id == targetId)?.Item;
+        if (isEpisodic && Episodes.Count > 1 && matched is not null)
+        {
+            ImmutableArray<PlaybackEntry> entries = [.. Episodes.Select(ep => PlaybackLaunchHint.FromMediaItem(ep.Item, seriesName))];
+            return new PlaybackLaunchHint(targetId, true, entries.FirstOrDefault(ep => ep.ItemId == targetId), entries);
+        }
+        var target = matched ?? (selectedEpisode?.Id == targetId ? selectedEpisode : item);
+        return new PlaybackLaunchHint(targetId, isEpisodic,
+            target is null ? null : PlaybackLaunchHint.FromMediaItem(target, seriesName));
+    }
 
     public void SelectEpisode(string itemId)
     {
@@ -268,6 +288,7 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
         notifiedEpisodeId = null;
         if (episodes is not null) { episodes.Updated -= OnEpisodesUpdated; episodes.Dispose(); }
         selectedSeasonId = id;
+        if (selectedEpisode?.SeasonId != id) selectedEpisode = null;
         Episodes.Clear();
         displayedEpisodes = default;
         episodes = library.ObserveEpisodes(id, 30, scope.Token);
@@ -303,6 +324,7 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
                 TargetEpisodeAvailable?.Invoke(this, EventArgs.Empty);
             }
         }
+        else if (IsEpisodesEmpty) selectedEpisode = null;
         else if (preferredEpisodeId is null && Episodes.Count > 0) selectedEpisode = Episodes[0].Item;
         else if (query is { IsInitialized: true, HasMore: false, Error: null } && Episodes.Count > 0)
         {
@@ -370,11 +392,19 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
         foreach (var episode in Episodes) episode.IsSelected = episode.Id == selectedEpisode?.Id;
     }
 
+    internal static MediaItem? PlaybackTarget(MediaItem entry, MediaItem? selected, string? seasonId)
+    {
+        if (entry.Kind is MediaKind.Movie or MediaKind.Video) return entry;
+        if (selected is not null && (seasonId is null || selected.SeasonId is null || selected.SeasonId == seasonId))
+            return selected;
+        return entry.Kind == MediaKind.Episode && (seasonId is null || entry.SeasonId == seasonId) ? entry : null;
+    }
+
     private void ApplyHero()
     {
         if (item is null || disposed) return;
         var heading = seriesDetail?.Current ?? item;
-        var target = selectedEpisode ?? (item.Kind is MediaKind.Movie or MediaKind.Video or MediaKind.Episode ? item : null);
+        var target = PlaybackTarget(item, selectedEpisode, selectedSeasonId);
         Title = heading.Kind == MediaKind.Episode && !string.IsNullOrEmpty(heading.SeriesName) ? heading.SeriesName! : heading.Name;
         Backdrop = ImagePicker.First(item, ImageKind.Backdrop) ?? ImagePicker.First(heading, ImageKind.Backdrop, ImageKind.Primary) ?? ImagePicker.First(item, ImageKind.Primary);
         Logo = ImagePicker.First(heading, ImageKind.Logo) ?? ImagePicker.First(item, ImageKind.Logo);

@@ -30,61 +30,58 @@
                 </DataTemplate>
     </UserControl.Resources>
     <ScrollViewer x:Name="PanelScroller" MaxHeight="520" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel>
+        <StackPanel Margin="0,0,0,10">
             <ItemsRepeater x:Name="GroupList" Margin="16,10,16,8" ItemTemplate="{StaticResource ChoiceGroupTemplate}">
                 <ItemsRepeater.Layout><StackLayout Spacing="6"/></ItemsRepeater.Layout>
             </ItemsRepeater>
-            <StackPanel x:Name="SubtitleEditor" Spacing="8" Margin="16,4,16,16" Visibility="{x:Bind SubtitleControls.IsVisible, Mode=OneWay}">
+            <StackPanel x:Name="SubtitleEditor" Spacing="8" Margin="16,4,16,16" x:Load="False">
                 <Border Style="{StaticResource PlayerPanelDivider}" Margin="0,0,0,4"/>
                 <TextBlock Text="字幕时间" Style="{StaticResource PlayerPanelHeader}" AutomationProperties.HeadingLevel="Level2"/>
                 <TextBlock Text="正数延后，负数提前 · 单位：秒" Style="{StaticResource PlayerPanelNote}"/>
                 <Grid ColumnSpacing="6">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                    <Button Content="提前" ToolTipService.ToolTip="提前 0.1 秒" AutomationProperties.Name="字幕提前 0.1 秒" Style="{StaticResource PlayerPanelButton}" Click="OnDelayEarlier" IsEnabled="{x:Bind SubtitleControls.CanAdjustDelay, Mode=OneWay}"/>
-                    <TextBox x:Name="SubtitleDelayInput" CornerRadius="8" IsEnabled="{x:Bind SubtitleControls.CanAdjustDelay, Mode=OneWay}" Grid.Column="1" Text="{x:Bind SubtitleControls.DelayText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" MaxLength="8" IsSpellCheckEnabled="False" AutomationProperties.Name="字幕偏移秒数" KeyDown="OnEditorKeyDown"/>
-                    <Button Grid.Column="2" Content="延后" ToolTipService.ToolTip="延后 0.1 秒" AutomationProperties.Name="字幕延后 0.1 秒" Style="{StaticResource PlayerPanelButton}" Click="OnDelayLater" IsEnabled="{x:Bind SubtitleControls.CanAdjustDelay, Mode=OneWay}"/>
-                    <Button Grid.Column="3" Content="归零" Style="{StaticResource PlayerPanelButton}" Click="OnDelayReset" IsEnabled="{x:Bind SubtitleControls.CanAdjustDelay, Mode=OneWay}"/>
+                    <Button Content="提前" ToolTipService.ToolTip="提前 0.1 秒" AutomationProperties.Name="字幕提前 0.1 秒" Style="{StaticResource PlayerPanelButton}" Click="OnDelayEarlier" IsEnabled="{x:Bind Editor.CanAdjustDelay, Mode=OneWay}"/>
+                    <TextBox x:Name="SubtitleDelayInput" CornerRadius="8" IsEnabled="{x:Bind Editor.CanAdjustDelay, Mode=OneWay}" Grid.Column="1" Text="{x:Bind Editor.DelayText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" MaxLength="8" IsSpellCheckEnabled="False" AutomationProperties.Name="字幕偏移秒数" KeyDown="OnEditorKeyDown"/>
+                    <Button Grid.Column="2" Content="延后" ToolTipService.ToolTip="延后 0.1 秒" AutomationProperties.Name="字幕延后 0.1 秒" Style="{StaticResource PlayerPanelButton}" Click="OnDelayLater" IsEnabled="{x:Bind Editor.CanAdjustDelay, Mode=OneWay}"/>
+                    <Button Grid.Column="3" Content="归零" Style="{StaticResource PlayerPanelButton}" Click="OnDelayReset" IsEnabled="{x:Bind Editor.CanAdjustDelay, Mode=OneWay}"/>
                 </Grid>
-                <TextBlock Text="{x:Bind SubtitleControls.DelayError, Mode=OneWay}" Style="{StaticResource PlayerPanelNote}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                <TextBlock Text="{x:Bind Editor.DelayError, Mode=OneWay}" Style="{StaticResource PlayerPanelNote}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
                 <Border Style="{StaticResource PlayerPanelDivider}" Margin="0,4"/>
                 <TextBlock Text="字幕样式" Style="{StaticResource PlayerPanelHeader}" AutomationProperties.HeadingLevel="Level2"/>
-                <TextBlock Text="{x:Bind SubtitleControls.StyleNote, Mode=OneWay}" Style="{StaticResource PlayerPanelNote}" TextWrapping="Wrap"/>
-                <CheckBox x:Name="SubtitleOverrideToggle" Content="覆盖字幕原样式" IsChecked="{x:Bind SubtitleControls.OverrideAssStyle, Mode=TwoWay}" IsEnabled="{x:Bind SubtitleControls.CanOverrideAss, Mode=OneWay}" AutomationProperties.Name="覆盖字幕原样式"/>
+                <TextBlock Text="{x:Bind Editor.StyleNote, Mode=OneWay}" Style="{StaticResource PlayerPanelNote}" TextWrapping="Wrap"/>
+                <CheckBox x:Name="SubtitleOverrideToggle" Content="覆盖字幕原样式" IsChecked="{x:Bind Editor.OverrideAssStyle, Mode=TwoWay}" IsEnabled="{x:Bind Editor.CanOverrideAss, Mode=OneWay}" AutomationProperties.Name="覆盖字幕原样式"/>
                 <StackPanel Spacing="8">
                     <TextBlock Text="字体" Style="{StaticResource PlayerPanelLabel}"/>
-                    <controls:AnchoredChoice x:Name="SubtitleFontInput" IsEnabled="{x:Bind SubtitleControls.CanEditStyle, Mode=OneWay}"
-                                             ItemsSource="{x:Bind SubtitleControls.Fonts, Mode=OneWay}" Label="{x:Bind SubtitleControls.FontFamily, Mode=TwoWay}"
+                    <controls:AnchoredChoice x:Name="SubtitleFontInput" IsEnabled="{x:Bind Editor.CanChooseFont, Mode=OneWay}"
+                                             ItemsSource="{x:Bind Editor.Fonts, Mode=OneWay}" Label="{x:Bind Editor.FontFamily, Mode=TwoWay}"
                                              Height="36" CornerRadius="8"
                                              MenuBackground="{ThemeResource PlayerElevatedSurfaceBrush}"
                                              MenuBorderBrush="{ThemeResource PlayerElevatedStrokeBrush}"
                                              HorizontalAlignment="Stretch" AccessibleLabel="字幕字体" MaxMenuHeight="240"/>
                     <Grid ColumnSpacing="10">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                        <StackPanel Spacing="4"><TextBlock Text="字号 · 18–72" Style="{StaticResource PlayerPanelNote}"/><TextBox x:Name="SubtitleSizeInput" CornerRadius="8" IsEnabled="{x:Bind SubtitleControls.CanEditStyle, Mode=OneWay}" Text="{x:Bind SubtitleControls.FontSizeText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" MaxLength="8" IsSpellCheckEnabled="False" AutomationProperties.Name="字幕字号" KeyDown="OnEditorKeyDown"/></StackPanel>
-                        <StackPanel Grid.Column="1" Spacing="4"><TextBlock Text="描边 · 0–6" Style="{StaticResource PlayerPanelNote}"/><TextBox x:Name="SubtitleOutlineInput" CornerRadius="8" IsEnabled="{x:Bind SubtitleControls.CanEditStyle, Mode=OneWay}" Text="{x:Bind SubtitleControls.OutlineText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" MaxLength="8" IsSpellCheckEnabled="False" AutomationProperties.Name="字幕描边粗细" KeyDown="OnEditorKeyDown"/></StackPanel>
+                        <StackPanel Spacing="4"><TextBlock Text="字号 · 18–72" Style="{StaticResource PlayerPanelNote}"/><TextBox x:Name="SubtitleSizeInput" CornerRadius="8" IsEnabled="{x:Bind Editor.CanEditStyle, Mode=OneWay}" Text="{x:Bind Editor.FontSizeText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" MaxLength="8" IsSpellCheckEnabled="False" AutomationProperties.Name="字幕字号" KeyDown="OnEditorKeyDown"/></StackPanel>
+                        <StackPanel Grid.Column="1" Spacing="4"><TextBlock Text="描边 · 0–6" Style="{StaticResource PlayerPanelNote}"/><TextBox x:Name="SubtitleOutlineInput" CornerRadius="8" IsEnabled="{x:Bind Editor.CanEditStyle, Mode=OneWay}" Text="{x:Bind Editor.OutlineText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" MaxLength="8" IsSpellCheckEnabled="False" AutomationProperties.Name="字幕描边粗细" KeyDown="OnEditorKeyDown"/></StackPanel>
                     </Grid>
                     <StackPanel Spacing="4">
                         <TextBlock Text="底部距离 · 0–180" Style="{StaticResource PlayerPanelNote}"/>
-                        <TextBox x:Name="SubtitleMarginInput" CornerRadius="8" IsEnabled="{x:Bind SubtitleControls.CanEditStyle, Mode=OneWay}" Text="{x:Bind SubtitleControls.MarginText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" MaxLength="8" IsSpellCheckEnabled="False" AutomationProperties.Name="字幕底部距离" KeyDown="OnEditorKeyDown"/>
+                        <TextBox x:Name="SubtitleMarginInput" CornerRadius="8" IsEnabled="{x:Bind Editor.CanEditStyle, Mode=OneWay}" Text="{x:Bind Editor.MarginText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" MaxLength="8" IsSpellCheckEnabled="False" AutomationProperties.Name="字幕底部距离" KeyDown="OnEditorKeyDown"/>
                     </StackPanel>
                     <TextBlock Text="文字颜色" Style="{StaticResource PlayerPanelNote}" Margin="0,2,0,0"/>
                     <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Button Style="{StaticResource PlayerColorSwatchButton}" Background="#FFFFFFFF" Tag="#FFFFFF" IsEnabled="{x:Bind SubtitleControls.CanEditStyle, Mode=OneWay}" Click="OnColorPresetClick" ToolTipService.ToolTip="纯白" AutomationProperties.Name="纯白字幕"/>
-                        <Button Style="{StaticResource PlayerColorSwatchButton}" Background="#FFFDE68A" Tag="#FDE68A" IsEnabled="{x:Bind SubtitleControls.CanEditStyle, Mode=OneWay}" Click="OnColorPresetClick" ToolTipService.ToolTip="暖黄" AutomationProperties.Name="暖黄字幕"/>
-                        <Button Style="{StaticResource PlayerColorSwatchButton}" Background="#FFBAE6FD" Tag="#BAE6FD" IsEnabled="{x:Bind SubtitleControls.CanEditStyle, Mode=OneWay}" Click="OnColorPresetClick" ToolTipService.ToolTip="冰蓝" AutomationProperties.Name="冰蓝字幕"/>
-                        <Button Style="{StaticResource PlayerColorSwatchButton}" Background="#FFBBF7D0" Tag="#BBF7D0" IsEnabled="{x:Bind SubtitleControls.CanEditStyle, Mode=OneWay}" Click="OnColorPresetClick" ToolTipService.ToolTip="浅绿" AutomationProperties.Name="浅绿字幕"/>
-                        <Button Style="{StaticResource PlayerColorSwatchButton}" Background="#FFFBCFE8" Tag="#FBCFE8" IsEnabled="{x:Bind SubtitleControls.CanEditStyle, Mode=OneWay}" Click="OnColorPresetClick" ToolTipService.ToolTip="柔粉" AutomationProperties.Name="柔粉字幕"/>
-                        <Button Style="{StaticResource PlayerColorSwatchButton}" Background="#FFE2E8F0" Tag="#E2E8F0" IsEnabled="{x:Bind SubtitleControls.CanEditStyle, Mode=OneWay}" Click="OnColorPresetClick" ToolTipService.ToolTip="柔灰" AutomationProperties.Name="柔灰字幕"/>
+                        <Button Style="{StaticResource PlayerColorSwatchButton}" Background="#FFFFFFFF" Tag="#FFFFFF" IsEnabled="{x:Bind Editor.CanEditStyle, Mode=OneWay}" Click="OnColorPresetClick" ToolTipService.ToolTip="纯白" AutomationProperties.Name="纯白字幕"/>
+                        <Button Style="{StaticResource PlayerColorSwatchButton}" Background="#FFFDE68A" Tag="#FDE68A" IsEnabled="{x:Bind Editor.CanEditStyle, Mode=OneWay}" Click="OnColorPresetClick" ToolTipService.ToolTip="暖黄" AutomationProperties.Name="暖黄字幕"/>
+                        <Button Style="{StaticResource PlayerColorSwatchButton}" Background="#FFBAE6FD" Tag="#BAE6FD" IsEnabled="{x:Bind Editor.CanEditStyle, Mode=OneWay}" Click="OnColorPresetClick" ToolTipService.ToolTip="冰蓝" AutomationProperties.Name="冰蓝字幕"/>
+                        <Button Style="{StaticResource PlayerColorSwatchButton}" Background="#FFBBF7D0" Tag="#BBF7D0" IsEnabled="{x:Bind Editor.CanEditStyle, Mode=OneWay}" Click="OnColorPresetClick" ToolTipService.ToolTip="浅绿" AutomationProperties.Name="浅绿字幕"/>
+                        <Button Style="{StaticResource PlayerColorSwatchButton}" Background="#FFFBCFE8" Tag="#FBCFE8" IsEnabled="{x:Bind Editor.CanEditStyle, Mode=OneWay}" Click="OnColorPresetClick" ToolTipService.ToolTip="柔粉" AutomationProperties.Name="柔粉字幕"/>
+                        <Button Style="{StaticResource PlayerColorSwatchButton}" Background="#FFE2E8F0" Tag="#E2E8F0" IsEnabled="{x:Bind Editor.CanEditStyle, Mode=OneWay}" Click="OnColorPresetClick" ToolTipService.ToolTip="柔灰" AutomationProperties.Name="柔灰字幕"/>
                     </StackPanel>
-                    <ColorPicker x:Name="SubtitleColorPicker" IsEnabled="{x:Bind SubtitleControls.CanEditStyle, Mode=OneWay}" IsAlphaEnabled="False" IsMoreButtonVisible="False" IsColorSliderVisible="False" IsAlphaSliderVisible="False" IsColorChannelTextInputVisible="False" IsHexInputVisible="False" HorizontalAlignment="Stretch" ColorChanged="OnColorChanged" AutomationProperties.Name="字幕文字颜色"/>
-                    <TextBox x:Name="SubtitleColorInput" CornerRadius="8" IsEnabled="{x:Bind SubtitleControls.CanEditStyle, Mode=OneWay}" Text="{x:Bind SubtitleControls.TextColor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" MaxLength="7" IsSpellCheckEnabled="False" AutomationProperties.Name="字幕颜色 RGB" KeyDown="OnEditorKeyDown"/>
+                    <ColorPicker x:Name="SubtitleColorPicker" IsEnabled="{x:Bind Editor.CanEditStyle, Mode=OneWay}" IsAlphaEnabled="False" IsMoreButtonVisible="False" IsColorSliderVisible="False" IsAlphaSliderVisible="False" IsColorChannelTextInputVisible="False" IsHexInputVisible="False" HorizontalAlignment="Stretch" ColorChanged="OnColorChanged" AutomationProperties.Name="字幕文字颜色"/>
+                    <TextBox x:Name="SubtitleColorInput" CornerRadius="8" IsEnabled="{x:Bind Editor.CanEditStyle, Mode=OneWay}" Text="{x:Bind Editor.TextColor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" MaxLength="7" IsSpellCheckEnabled="False" AutomationProperties.Name="字幕颜色 RGB" KeyDown="OnEditorKeyDown"/>
                 </StackPanel>
-                <TextBlock Text="{x:Bind SubtitleControls.StyleError, Mode=OneWay}" Style="{StaticResource PlayerPanelNote}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
-                <Button Content="恢复默认样式" Style="{StaticResource PlayerPanelButton}" IsEnabled="{x:Bind SubtitleControls.CanResetStyle, Mode=OneWay}" Click="OnStyleReset" HorizontalAlignment="Left" Margin="0,2,0,0"/>
+                <TextBlock Text="{x:Bind Editor.StyleError, Mode=OneWay}" Style="{StaticResource PlayerPanelNote}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                <Button Content="恢复默认样式" Style="{StaticResource PlayerPanelButton}" IsEnabled="{x:Bind Editor.CanResetStyle, Mode=OneWay}" Click="OnStyleReset" HorizontalAlignment="Left" Margin="0,2,0,0"/>
             </StackPanel>
-            <ItemsRepeater x:Name="TrailingGroupList" Margin="16,0,16,10" ItemTemplate="{StaticResource ChoiceGroupTemplate}">
-                <ItemsRepeater.Layout><StackLayout Spacing="6"/></ItemsRepeater.Layout>
-            </ItemsRepeater>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

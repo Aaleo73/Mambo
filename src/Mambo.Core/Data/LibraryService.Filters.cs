@@ -72,9 +72,16 @@ public sealed partial class LibraryService
         private readonly SemaphoreSlim serial = new(1);
         private readonly List<MediaItem> items = [];
         private readonly HashSet<string> ids = new(StringComparer.Ordinal);
+        private Dictionary<string, MediaProgress>? progress;
         private int rawOffset;
         private bool complete;
         public DateTimeOffset CreatedAt { get; } = DateTimeOffset.UtcNow;
+
+        // 扫描可跨筛选组合复用。更新不等待串行网络读取，下一批投影时覆盖旧页和在途页中的状态。
+        public void UpdateProgress(MediaProgress change)
+        {
+            lock (owner.gate) (progress ??= new(StringComparer.Ordinal))[change.ItemId] = change;
+        }
 
         public async Task<ScanPage> ReadAsync(int offset, CancellationToken token)
         {
@@ -98,6 +105,16 @@ public sealed partial class LibraryService
                     complete = !more;
                 }
                 var page = items.Skip(offset).Take(500).ToImmutableArray();
+                lock (owner.gate)
+                {
+                    if (progress is not null)
+                    {
+                        var updated = page.ToBuilder();
+                        for (var i = 0; i < page.Length; i++)
+                            if (progress.TryGetValue(page[i].Id, out var change)) updated[i] = change.Apply(page[i]);
+                        page = updated.ToImmutable();
+                    }
+                }
                 return new(page, offset + page.Length < items.Count || !complete);
             }
             finally { serial.Release(); }
@@ -191,7 +208,12 @@ public sealed partial class LibraryService
 
         private void QueryUpdated(object? sender, EventArgs args)
         { if (!Disposed && !Lifetime.IsCancellationRequested) Updated?.Invoke(this, args); }
-        public override bool IsPaged => true;
+        public override void UpdateProgress(MediaProgress progress)
+        {
+            // 当前读者可能仍持有已从八项缓存淘汰的扫描。
+            (query.LastPage as LibraryPage)?.Scan?.UpdateProgress(progress);
+            query.UpdateItems(progress.Apply);
+        }
         public ImmutableArray<MediaItem> Items => query.Items;
         public PagedItemsSnapshot<MediaItem> ItemsSnapshot => query.ItemsSnapshot;
         public int? TotalCount => query.TotalCount;

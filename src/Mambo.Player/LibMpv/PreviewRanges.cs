@@ -38,6 +38,22 @@ internal sealed class PreviewRanges(ResolvedPlaybackUrl source) : IAsyncDisposab
         return (int)(range.To!.Value - range.From!.Value + 1);
     }
 
+    // 服务端可能对 206 主动截短。后续沿用已知上限，避免按未实际交付的长度耗尽读取预算。
+    internal async Task ReadExactlyAsync(long offset, Memory<byte> remaining, int limit, CancellationToken token)
+    {
+        while (!remaining.IsEmpty)
+        {
+            using var part = await OpenAsync(offset, Math.Min(limit, remaining.Length), token).ConfigureAwait(false);
+            int count = Size(part);
+            await using var stream = await part.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+            await stream.ReadExactlyAsync(remaining[..count], token).ConfigureAwait(false);
+            offset += count;
+            remaining = remaining[count..];
+            // 极短响应也必须消耗足够的请求预算，不能让一次定位产生几千次往返。
+            limit = Math.Max(count, 64 * 1024);
+        }
+    }
+
     internal async Task<HttpResponseMessage> OpenAsync(long start, int size, CancellationToken token)
     {
         // A previous keyframe can already be on screen while its bounded response is completing.

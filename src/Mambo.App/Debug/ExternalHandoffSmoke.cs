@@ -20,7 +20,6 @@ using Mambo.Player.LibMpv;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.UI.Dispatching;
-using MpvValue = Mambo.Core.Playback.MpvValue;
 
 namespace Mambo.App.Debug;
 
@@ -315,7 +314,8 @@ internal static class ExternalHandoffSmoke
             return Task.FromResult(new ResolvedCandidate(entry.Candidates[candidateIndex], new(sample, ImmutableDictionary<string, string>.Empty, 0),
                 [new("force-media-title", entry.Entry.Title), new("start", Starts[index].ToString(CultureInfo.InvariantCulture)), new("http-header-fields", Headers[index])]));
         }
-        public Task<ImmutableArray<ResolvedSubtitle>> ResolveSubtitlesAsync(AccountSession account, PreparedEntry entry, ResolvedCandidate selectedCandidate, CancellationToken cancellationToken) => Task.FromResult(ImmutableArray<ResolvedSubtitle>.Empty);
+        public IAsyncEnumerable<ResolvedSubtitle> ResolveSubtitlesAsync(AccountSession account, PreparedEntry entry,
+            ResolvedCandidate selectedCandidate, CancellationToken cancellationToken) => AsyncEnumerable.Empty<ResolvedSubtitle>();
         public Task ReleaseSubtitlesAsync(ImmutableArray<ResolvedSubtitle> subtitles) => Task.CompletedTask;
     }
 }

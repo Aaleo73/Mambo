@@ -33,13 +33,14 @@ public sealed class BulletChatHistory : IDisposable
     private readonly TimeProvider clock;
     private readonly SemaphoreSlim writer = new(1, 1);
     private readonly object gate = new();
-    private readonly Dictionary<string, BulletChatMemory> entries;
+    // 首次访问由 gate 串行化。启动和只用外置播放器时不读匹配历史。
+    private Dictionary<string, BulletChatMemory>? loaded;
+    private Dictionary<string, BulletChatMemory> Entries => loaded ??= Load(paths.BulletChatHistory);
 
     public BulletChatHistory(AppPaths paths, TimeProvider? clock = null)
     {
         this.paths = paths;
         this.clock = clock ?? TimeProvider.System;
-        entries = Load(paths.BulletChatHistory);
     }
 
     public static string SeasonKey(string scope, string seriesId, int? season) => scope + "|season|" + seriesId + "|" + (season ?? 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -47,7 +48,7 @@ public sealed class BulletChatHistory : IDisposable
 
     public BulletChatMemory? Find(string key)
     {
-        lock (gate) return entries.GetValueOrDefault(key);
+        lock (gate) return Entries.GetValueOrDefault(key);
     }
 
     /// <summary>自动匹配的结果不会覆盖用户手动指定的记忆。</summary>
@@ -56,6 +57,7 @@ public sealed class BulletChatHistory : IDisposable
         byte[] bytes;
         lock (gate)
         {
+            var entries = Entries;
             if (!memory.Manual && entries.GetValueOrDefault(key) is { Manual: true }) return;
             var stamped = memory with { UsedUtcTicks = clock.GetUtcNow().UtcTicks };
             if (entries.GetValueOrDefault(key) is { } existing && existing with { UsedUtcTicks = 0 } == stamped with { UsedUtcTicks = 0 }) return;

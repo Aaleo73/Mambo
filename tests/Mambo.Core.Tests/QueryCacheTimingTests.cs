@@ -46,8 +46,7 @@ public sealed class QueryCacheTimingTests
     public async Task SwrRefreshStartsAtExactStaleBoundaryAndKeepsValueUntilSharedRefreshCompletes()
     {
         using var directory = new TimingDirectory();
-        using var account = new AccountSession(new SessionSecret("https://" + Guid.NewGuid().ToString("N") + ".invalid/emby",
-            Guid.NewGuid().ToString("N"), "synthetic-user", "合成用户", Guid.NewGuid().ToString("N")));
+        using var account = Account();
         var clock = new FakeTimeProvider();
         var scheduler = new TimingScheduler();
         using var cache = new QueryCache(scheduler, new QueryPersistence(new AppPaths(directory.Root), clock), clock);
@@ -62,21 +61,22 @@ public sealed class QueryCacheTimingTests
             _ => Task.FromResult(9),
         };
         var key = new QueryKey(account.Scope, "detail", "swr-boundary");
-        using var first = cache.Observe(key, account, Load, staleAfter: staleAfter, scopeToken: TestContext.Current.CancellationToken);
+        IQuery<int> Observe() => cache.Observe(key, account, Load, staleAfter: staleAfter, scopeToken: TestContext.Current.CancellationToken);
+        using var first = Observe();
         var initialWait = first.RefreshAsync(TestContext.Current.CancellationToken);
         firstResponse.SetResult(7);
         await initialWait;
         scheduler.Drain();
 
         clock.Advance(staleAfter - TimeSpan.FromTicks(1));
-        using var fresh = cache.Observe(key, account, Load, staleAfter: staleAfter, scopeToken: TestContext.Current.CancellationToken);
+        using var fresh = Observe();
         Assert.Equal(1, calls);
         Assert.Equal(7, fresh.Current);
         Assert.False(fresh.IsRefreshing);
 
         clock.Advance(TimeSpan.FromTicks(1));
-        using var stale = cache.Observe(key, account, Load, staleAfter: staleAfter, scopeToken: TestContext.Current.CancellationToken);
-        using var coalesced = cache.Observe(key, account, Load, staleAfter: staleAfter, scopeToken: TestContext.Current.CancellationToken);
+        using var stale = Observe();
+        using var coalesced = Observe();
         Assert.Equal(2, calls);
         Assert.True(stale.IsInitialized);
         Assert.True(stale.IsRefreshing);
@@ -84,34 +84,26 @@ public sealed class QueryCacheTimingTests
         Assert.Equal(7, first.Current);
         Assert.Null(stale.Error);
         var notifications = new List<object?>();
-        first.Updated += (sender, _) => notifications.Add(sender);
-        fresh.Updated += (sender, _) => notifications.Add(sender);
-        stale.Updated += (sender, _) => notifications.Add(sender);
-        coalesced.Updated += (sender, _) => notifications.Add(sender);
+        var subscriptions = new[] { first, fresh, stale, coalesced };
+        foreach (var query in subscriptions) query.Updated += (sender, _) => notifications.Add(sender);
         var refreshWait = stale.RefreshAsync(TestContext.Current.CancellationToken);
         clock.Advance(TimeSpan.FromSeconds(5));
         refreshedResponse.SetResult(8);
         await refreshWait;
         Assert.Equal(2, calls);
-        Assert.Equal(8, first.Current);
-        Assert.Equal(8, fresh.Current);
-        Assert.Equal(8, stale.Current);
-        Assert.Equal(8, coalesced.Current);
+        Assert.All(subscriptions, query => Assert.Equal(8, query.Current));
         Assert.False(stale.IsRefreshing);
         Assert.Empty(notifications);
         scheduler.Drain();
-        Assert.Contains(first, notifications);
-        Assert.Contains(fresh, notifications);
-        Assert.Contains(stale, notifications);
-        Assert.Contains(coalesced, notifications);
+        Assert.All(subscriptions, query => Assert.Contains(query, notifications));
 
         // 新鲜期从刷新成功时开始，后台加载耗时不会缩短下一次新鲜期。
         clock.Advance(staleAfter - TimeSpan.FromTicks(1));
-        using var stillFresh = cache.Observe(key, account, Load, staleAfter: staleAfter, scopeToken: TestContext.Current.CancellationToken);
+        using var stillFresh = Observe();
         Assert.Equal(2, calls);
         Assert.Equal(8, stillFresh.Current);
         clock.Advance(TimeSpan.FromTicks(1));
-        using var expiredAgain = cache.Observe(key, account, Load, staleAfter: staleAfter, scopeToken: TestContext.Current.CancellationToken);
+        using var expiredAgain = Observe();
         Assert.Equal(3, calls);
         Assert.Equal(9, expiredAgain.Current);
     }
@@ -229,6 +221,65 @@ public sealed class QueryCacheTimingTests
         Assert.Equal(2, foregroundCalls);
         Assert.Equal(0, backgroundCalls);
         Assert.Equal(2, prefetch.Current);
+    }
+
+    [Fact]
+    public async Task FlushOnlyPersistsNewResultsAndRetriesFailedWrites()
+    {
+        using var directory = new TimingDirectory();
+        using var account = Account();
+        var token = TestContext.Current.CancellationToken;
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var persistence = new QueryPersistence(new AppPaths(directory.Root), clock);
+        await persistence.SaveAsync(account.Scope, new(StringComparer.Ordinal)
+        {
+            ["libraries|"] = new() { Kind = "libraries", UpdatedAt = clock.GetUtcNow(),
+                Libraries = [new("cached", "缓存", LibraryKind.Movies)] },
+        }, token);
+        var writes = 0;
+        await using var cache = new QueryCache(new TimingScheduler(), persistence, clock, (_, _, _) =>
+            ++writes == 1 ? Task.FromException(new IOException()) : Task.CompletedTask);
+        using var query = cache.Observe(new(account.Scope, "libraries"), account,
+            _ => Task.FromResult(ImmutableArray.Create(new MediaLibrary("fresh", "更新", LibraryKind.Movies))), scopeToken: token);
+        Assert.Equal("cached", Assert.Single(query.Current).Id);
+        await cache.FlushAsync(token);
+        Assert.Equal(0, writes);
+        await query.RefreshAsync(token);
+        await Assert.ThrowsAsync<IOException>(() => cache.FlushAsync(token));
+        await cache.FlushAsync(token);
+        await cache.FlushAsync(token);
+        Assert.Equal(2, writes);
+    }
+
+    [Fact]
+    public async Task RefreshDuringFlushStillWritesTheNewerSnapshot()
+    {
+        using var directory = new TimingDirectory();
+        using var account = Account();
+        var token = TestContext.Current.CancellationToken;
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var written = new List<string>();
+        Task Write(string scope, Dictionary<string, QuerySnapshot> values, CancellationToken cancellation)
+        {
+            written.Add(values["libraries|"].Libraries.Single().Id);
+            return release.Task.WaitAsync(cancellation);
+        }
+        await using var cache = new QueryCache(new TimingScheduler(), new(new AppPaths(directory.Root), clock), clock, Write);
+        var id = "old";
+        using var query = cache.Observe(new(account.Scope, "libraries"), account,
+            _ => Task.FromResult(ImmutableArray.Create(new MediaLibrary(id, "媒体库", LibraryKind.Movies))), scopeToken: token);
+        var first = cache.FlushAsync(token);
+        try
+        {
+            Assert.Equal("old", Assert.Single(written));
+            id = "new";
+            await query.RefreshAsync(token);
+        }
+        finally { release.SetResult(); }
+        await first;
+        await cache.FlushAsync(token);
+        Assert.Equal(["old", "new"], written);
     }
 
     [Fact]

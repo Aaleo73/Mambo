@@ -12,7 +12,8 @@ public sealed partial class PlayerOverlay
     internal Microsoft.UI.Xaml.FrameworkElement VideoViewportElement => VideoHost;
     internal string KeyHintText => KeyHintLabel.Text;
     internal double SeekTipSeconds => seekTipSeconds;
-    internal bool EpisodeGridVisible => EpisodeGridScroll.Visibility == Microsoft.UI.Xaml.Visibility.Visible;
+    internal bool EpisodeGridVisible => EpisodeGridLayout.Visibility == Microsoft.UI.Xaml.Visibility.Visible &&
+        EpisodeGridScroll.Visibility == Microsoft.UI.Xaml.Visibility.Visible;
     internal bool ErrorPanelVisible => ErrorPanel.Visibility == Microsoft.UI.Xaml.Visibility.Visible;
     internal bool OpeningPanelVisible => OpeningPanel.Visibility == Microsoft.UI.Xaml.Visibility.Visible;
     internal bool SlowOpeningVisible => OpeningPanelVisible && SlowOpeningHint.Visibility == Microsoft.UI.Xaml.Visibility.Visible;
@@ -83,7 +84,7 @@ public sealed partial class PlayerOverlay
     internal async Task SetEpisodeGridForSmokeAsync(bool grid)
     {
         SetEpisodeLayout(grid);
-        await layoutSave;
+        await Task.WhenAll(layoutSave, episodeGridTransition.PendingTransition, episodeListTransition.PendingTransition);
     }
 
     internal async Task DispatchSmokeEpisodeAsync(string itemId)

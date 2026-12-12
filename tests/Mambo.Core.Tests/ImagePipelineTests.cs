@@ -134,12 +134,36 @@ public sealed partial class ImagePipelineTests
     public void EveryImageIdentityFieldChangesTheCacheKeyAndDisplayIsRedacted()
     {
         var original = Key("item-1", "v1");
-        ImageRequestKey[] keys = [original, original with { Server = "https://other.example.invalid" },
+        ImageRequestKey[] keys = [original, original with { AccountScope = new string('B', 64) },
             original with { ItemId = "item-2" }, original with { Type = ImageKind.Backdrop }, original with { Tag = "v2" },
             original with { MaxWidth = 240 }, original with { MaxHeight = 240 }, original with { Index = 1 }, original with { Quality = 80 }];
         Assert.Equal(keys.Length, keys.Select(key => key.Hash).Distinct(StringComparer.Ordinal).Count());
         Assert.All(keys, key => Assert.Equal(64, key.Hash.Length));
-        Assert.DoesNotContain("example.invalid", original.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(original.AccountScope, original.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task MemoryCacheSeparatesUsersAndSurvivesSameUserReauthentication()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var sandbox = new Sandbox();
+        using var accounts = new AccountContext();
+        var first = Account();
+        accounts.Set(first);
+        await using var cache = new ImageByteCache(sandbox.Paths);
+        var calls = 0;
+        using var handler = new Handler((_, _) => Task.FromResult(Bytes((byte)Interlocked.Increment(ref calls))));
+        await using var fetcher = new ImageFetcher(accounts, cache, Guid.NewGuid(), handler: handler);
+        var image = new ImageRef("same-item", ImageKind.Primary);
+        var original = await fetcher.FetchAsync(image, 160, cancellationToken: token);
+        accounts.Set(new AccountSession(first.Secret with { UserId = Guid.NewGuid().ToString("N") }));
+        var other = await fetcher.FetchAsync(image, 160, cancellationToken: token);
+        accounts.Set(Account());
+        var restored = await fetcher.FetchAsync(image, 160, cancellationToken: token);
+        Assert.Equal(1, original.Span[0]);
+        Assert.Equal(2, other.Span[0]);
+        Assert.Equal(1, restored.Span[0]);
+        Assert.Equal(2, calls);
     }
 
     [Fact]
@@ -234,7 +258,7 @@ public sealed partial class ImagePipelineTests
         finally { release.TrySetResult(); }
         await cache.WaitForPendingWritesAsync().WaitAsync(deadline.Token);
         using var reopened = new ImageByteCache(sandbox.Paths);
-        var key = new ImageRequestKey(accounts.Current!.Address.Uri.AbsoluteUri, cover.ItemId, cover.Kind, cover.Tag, 160);
+        var key = new ImageRequestKey(accounts.Current!.Scope, cover.ItemId, cover.Kind, cover.Tag, 160);
         Assert.Equal(new byte[] { 1 }, (await reopened.TryGetAsync(key, token))!.Value.ToArray());
     }
 
@@ -375,7 +399,7 @@ public sealed partial class ImagePipelineTests
         await using var cache = new ImageByteCache(sandbox.Paths);
         using var handler = new Handler((_, _) => throw new InvalidOperationException("同一张图片重复下载。"));
         await using var fetcher = new ImageFetcher(accounts, cache, Guid.NewGuid(), handler: handler);
-        var key = new ImageRequestKey(account.Address.Uri.AbsoluteUri, "cover", ImageKind.Primary, "v1", 160);
+        var key = new ImageRequestKey(account.Scope, "cover", ImageKind.Primary, "v1", 160);
         var generation = cache.Generation;
         Assert.Null(await cache.TryGetAsync(key, token));
         cache.PublishDownloaded(key, [1, 2, 3], generation, account.Token);
@@ -555,7 +579,7 @@ public sealed partial class ImagePipelineTests
         Assert.Equal(2, calls);
     }
 
-    private static ImageRequestKey Key(string item, string? tag = null) => new("https://media.example.invalid", item, ImageKind.Primary, tag, 160);
+    private static ImageRequestKey Key(string item, string? tag = null) => new(new string('A', 64), item, ImageKind.Primary, tag, 160);
     private static AccountSession Account() => new(new SessionSecret("https://media.example.invalid", "server", "user", "演示", Guid.NewGuid().ToString("N")));
     private static HttpResponseMessage Bytes(params byte[] bytes) => new(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
     private sealed class Handler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler

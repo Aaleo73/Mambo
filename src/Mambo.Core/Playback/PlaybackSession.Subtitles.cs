@@ -133,7 +133,7 @@ public sealed partial class PlaybackSession
                                     new TrackChoice(false, LocalSubtitleId: first.Id), trackEpoch, true, account.Token).ConfigureAwait(false);
                         }
                         if (active is { Loaded: true, Ended: false } entry && entry.Generation == context.Generation &&
-                            entry.Prepared.Entry.ItemId == group.Key && !switching)
+                            entry.Prepared.Entry.ItemId == group.Key && IsNativeEntryCurrent(entry))
                         {
                             foreach (var imported in group) entry.LocalFiles[imported.File.Id] = imported.File;
                             if (!newer && context.Revision == Volatile.Read(ref subtitleActionRevision))
@@ -151,26 +151,21 @@ public sealed partial class PlaybackSession
         catch (Exception) { LogSubtitleFailure("playback.subtitle_import_failed"); }
     }
 
-    private async Task LoadLocalSubtitlesAsync(LoadedEntry entry)
+    private async Task LoadLocalSubtitlesAsync(LoadedEntry entry, CancellationToken token)
     {
         if (LocalSubtitles is not { } library) return;
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, account.Token);
         var expectedGeneration = entry.Generation;
         try
         {
-            var stored = await library.GetForItemAsync(account, entry.Prepared.Entry.ItemId, linked.Token).ConfigureAwait(false);
-            Post(async () =>
+            await library.GetForItemAsync(account, entry.Prepared.Entry.ItemId, (file, adopted) => Post(async () =>
             {
-                if (closing || active != entry || entry.Ended || entry.Generation != expectedGeneration) return;
-                // 已完成的新导入拥有更新的采用项，读取旧索引的结果不得覆盖它。
-                entry.AdoptedSubtitleId ??= stored.AdoptedSubtitleId;
-                foreach (var file in stored.Files)
-                {
-                    entry.LocalFiles.TryAdd(file.Id, file);
-                    await LoadLocalFileAsync(entry, file).ConfigureAwait(false);
-                }
+                if (closing || active != entry || entry.Ended || entry.Generation != expectedGeneration || !IsNativeEntryCurrent(entry)) return;
+                // 不覆盖读取期间用户新导入的采用项。
+                entry.AdoptedSubtitleId ??= adopted;
+                entry.LocalFiles.TryAdd(file.Id, file);
+                await LoadLocalFileAsync(entry, file).ConfigureAwait(false);
                 await ApplyTrackSelectionAsync().ConfigureAwait(false);
-            });
+            }), token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { }
         catch (Exception) { LogSubtitleFailure("playback.subtitle_library_read_failed"); }

@@ -14,6 +14,8 @@ internal sealed class PlaybackVideoBridge : IDisposable
     private readonly DispatcherQueueTimer retry;
     private LibMpvEngine? engine;
     private HdrController? hdr;
+    private AppSettings? appliedSettings;
+    private MpvSwapChain? target;
     private int bindingAttempts;
     private bool disposed;
 
@@ -21,6 +23,7 @@ internal sealed class PlaybackVideoBridge : IDisposable
     {
         this.surface = surface; this.session = session; queue = surface.DispatcherQueue;
         retry = queue.CreateTimer(); retry.Interval = TimeSpan.FromMilliseconds(50);
+        retry.IsRepeating = false;
         retry.Tick += OnRetry;
         session.EngineChanged += EngineChanged;
         session.Detaching += DetachAsync;
@@ -32,15 +35,10 @@ internal sealed class PlaybackVideoBridge : IDisposable
     private void EngineChanged(IPlayerEngine? value)
     {
         if (!queue.HasThreadAccess) { queue.TryEnqueue(() => EngineChanged(value)); return; }
-        if (disposed || !ReferenceEquals(session.Engine, value)) return;
-        if (engine is { } previous)
-        {
-            previous.SwapChainChanged -= SwapChainChanged;
-            previous.VideoAspectChanged -= VideoAspectChanged;
-        }
-        hdr?.Detach();
+        if (disposed || !ReferenceEquals(session.Engine, value) || ReferenceEquals(engine, value)) return;
+        ReleaseEngine();
         engine = value as LibMpvEngine;
-        bindingAttempts = 0;
+        appliedSettings = null;
         if (engine is null) { surface.ClearNativeSwapChain(); return; }
         engine.SwapChainChanged += SwapChainChanged;
         engine.VideoAspectChanged += VideoAspectChanged;
@@ -51,13 +49,21 @@ internal sealed class PlaybackVideoBridge : IDisposable
         SettingsChanged(this, EventArgs.Empty);
         var size = surface.PixelSize;
         engine.SetCompositionSize(size.Width, size.Height);
-        TryBind(); retry.Start();
+        BindLatest();
     }
-    private void SwapChainChanged(MpvSwapChain reference)
+    private void SwapChainChanged(MpvSwapChain _) => queue.TryEnqueue(BindLatest);
+
+    private void BindLatest()
     {
-        // reference 由引擎持有；队列只使用当前引擎的最新指针，不保存旧引用。
-        queue.TryEnqueue(() => { if (!disposed) { bindingAttempts = 0; TryBind(); retry.Start(); } });
+        if (disposed || engine is null || !ReferenceEquals(session.Engine, engine)) return;
+        var latest = engine.CurrentSwapChain;
+        if (ReferenceEquals(latest, target)) return;
+        retry.Stop();
+        target = latest;
+        bindingAttempts = 0;
+        TryBind();
     }
+
     private void VideoAspectChanged(double aspect)
     {
         // 和交换链通知一样，只读取当前引擎最新值，忽略排队中的旧引擎通知。
@@ -70,16 +76,15 @@ internal sealed class PlaybackVideoBridge : IDisposable
     }
     private void TryBind()
     {
-        if (disposed || engine is null) { retry.Stop(); return; }
-        var reference = engine.CurrentSwapChain;
-        if (reference is null || reference.IsInvalid) return;
-        try
+        if (disposed || engine is not { } owner || !ReferenceEquals(session.Engine, owner) ||
+            target is not { IsClosed: false, IsInvalid: false } current || !ReferenceEquals(owner.CurrentSwapChain, current)) return;
+        try { surface.Attach(current.Address); }
+        catch (Exception error)
         {
-            surface.Attach(reference.Address);
-            retry.Stop();
+            // 面板可晚于交换链初始化。只有实际失败的当前交换链需要重试。
+            if (++bindingAttempts <= 60) retry.Start();
+            else session.ReportVideoBindingFailure(owner, error.HResult, () => ReferenceEquals(owner.CurrentSwapChain, current));
         }
-        catch (Exception) when (++bindingAttempts <= 60) { /* WinUI 面板可晚于交换链初始化完成。 */ }
-        catch (Exception) { retry.Stop(); surface.ReportDiagnosticError("视频画面绑定失败，请重新打开播放。"); }
     }
     private void SizeRequested(int width, int height)
     {
@@ -90,8 +95,12 @@ internal sealed class PlaybackVideoBridge : IDisposable
         if (disposed || engine is null) return;
         var settings = session.Settings?.Current;
         if (settings is null) return;
-        hdr?.SetMode((HdrMode)(int)settings.HdrMode);
-        engine.Core.SetProperty("hwdec", settings.HardwareDecoding == HardwareDecodingMode.Off ? "no" : "d3d11va");
+        // 保存选集等界面偏好也会通知这里，不能因此让 mpv 重新配置画面或解码器。
+        if (settings.HdrMode != appliedSettings?.HdrMode)
+            hdr?.SetMode(settings.HdrMode);
+        if (settings.HardwareDecoding != appliedSettings?.HardwareDecoding)
+            engine.Core.SetProperty("hwdec", settings.HardwareDecoding == HardwareDecodingMode.Off ? "no" : "d3d11va");
+        appliedSettings = settings;
     }
     private Task DetachAsync()
     {
@@ -123,6 +132,7 @@ internal sealed class PlaybackVideoBridge : IDisposable
         }
         hdr?.Detach();
         engine = null;
+        target = null;
     }
     public void Dispose()
     {

@@ -1,3 +1,4 @@
+using Mambo.Core.Playback;
 using Mambo.Player.LibMpv;
 using Xunit;
 

@@ -48,7 +48,7 @@ internal sealed class WindowChrome : IDisposable
 
     public void UpdateRegions()
     {
-        if (shell.XamlRoot is not { } root || shell.ActualWidth <= 0) return;
+        if (this.root is not { } root || shell.ActualWidth <= 0) return;
         if (window.AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen)
         {
             source.SetRegionRects(NonClientRegionKind.Caption, []);

@@ -365,6 +365,9 @@ try {
         $installerResult.manifestSha256 = (Get-FileHash -LiteralPath $previousManifestPath).Hash.ToLowerInvariant()
         Assert-InstallerManifest $PreviousPublishDirectory
     }
+    if (-not $LifecycleOnly -and $installerManifest.files.path -notcontains 'Windowing/LabWindow.xbf') {
+        Stop-InstallerUnsupported 'DiagnosticsRequiredUseLifecycleOnly'
+    }
     $installerResult.initialVersion = $installerManifest.version
     $installerStage = '在内存中保存原有用户数据哈希'
     $knownLocalAppData = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)

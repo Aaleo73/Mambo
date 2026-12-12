@@ -18,15 +18,32 @@ public sealed partial class PlayerOverlay
     private PlaybackTimeline seekTimeline = PlaybackTimeline.Empty;
     private long timelineDuration, timelineGeneration;
     private double timelineWidth;
-    // 每个条目最多保留 24 个结果，包括短暂的失败记录；换片和关闭时全部释放。
+    private long seekTipSecond = -1;
     private readonly LinkedList<(FrameSource Source, BitmapSource? Bitmap, long RetryAt)> seekFrameCache = new();
-    private readonly record struct FrameSource(ImageRef? Image, int PixelWidth, long Ticks);
-    private readonly record struct FrameTarget(ImageRef? Frame, ImageRef? Chapter, int PixelWidth, long? Bucket);
-    private FrameTarget? seekFrameTarget;
-    private FrameSource? pendingSeekFrame;
+    private readonly FrameLane seekImages = new(), seekVideo = new();
+    private SeekPreview? seekFrameTarget;
+    private int seekFrameWidth;
+    private bool seekReverse;
     private DispatcherQueueTimer? seekFrameTimer;
-    private long nextSeekFrameAt;
-    private CancellationTokenSource? seekFrameRequest;
+    private long seekTargetChangedAt, seekWakeAt;
+
+    // 服务器图片与独立取帧各至多一项。慢章节图不能挡住取帧，迟到的时间轴也能直接接管。
+    private sealed class FrameLane
+    {
+        internal FrameSource? Active;
+        internal CancellationTokenSource? Request;
+        internal bool Prefetch;
+        internal long NextStart;
+
+        internal void Cancel()
+        {
+            var request = Request;
+            Request = null;
+            Active = null;
+            request?.Cancel();
+        }
+    }
+
     private double SeekTrackWidth => Math.Max(0, SeekHost.ActualWidth - 2 * SeekInset);
 
     private void RefreshSeekTimeline()
@@ -84,8 +101,11 @@ public sealed partial class PlayerOverlay
     private void PositionSeekTip()
     {
         var x = SeekInset + (SeekSlider.Maximum > 0 ? seekTipSeconds / SeekSlider.Maximum : 0) * SeekTrackWidth;
-        Canvas.SetLeft(SeekTip, Math.Clamp(x - SeekTip.ActualWidth / 2, 0, Math.Max(0, SeekHost.ActualWidth - SeekTip.ActualWidth)));
-        Canvas.SetTop(SeekTip, -SeekTip.ActualHeight - 2);
+        SeekTipOffset.X = Math.Clamp(x - SeekTip.ActualWidth / 2, 0, Math.Max(0, SeekHost.ActualWidth - SeekTip.ActualWidth));
+        SeekTipOffset.Y = -SeekTip.ActualHeight - BottomBar.RowSpacing - TransportRow.ActualHeight - 8;
+        SeekGuide.Visibility = draggingSeek ? Visibility.Collapsed : Visibility.Visible;
+        SeekGuideOffset.X = x - SeekGuide.Width / 2;
+        SeekGuideOffset.Y = (SeekHost.ActualHeight - SeekGuide.Height) / 2;
     }
 
     private void ResetSeekInteraction()
@@ -102,125 +122,262 @@ public sealed partial class PlayerOverlay
 
     private void HideSeekTip()
     {
-        SeekTip.Visibility = Visibility.Collapsed;
+        if (!SeekTipVisible) return;
+        SeekTip.Visibility = SeekGuide.Visibility = Visibility.Collapsed;
         seekFrameTarget = null;
-        nextSeekFrameAt = 0;
-        pendingSeekFrame = null;
+        seekReverse = false;
         seekFrameTimer?.Stop();
-        var request = seekFrameRequest;
-        seekFrameRequest = null;
-        request?.Cancel();
-        ShowSeekFrame(null);
+        seekImages.Cancel();
+        seekVideo.Cancel();
+        ShowSeekFrame(null, false, "");
+        if (ViewModel.ShowUpNext) UpdateStatus();
     }
 
-    private void SelectSeekFrame(ImageRef? frame, ImageRef? fallback, long ticks)
+    private void SelectSeekFrame(long ticks)
     {
-        var pixelWidth = frame is not null && XamlRoot is { } root
-            ? ImageLoader.GetPixelWidth(SeekFrame.Width, root.RasterizationScale) : 0;
-        long? bucket = session is IPlaybackFramePreview && !ViewModel.IsExternal && timelineDuration > 0
-            ? SeekPreview.FrameBucket(ticks, timelineDuration) : null;
-        var target = new FrameTarget(frame, fallback, pixelWidth, bucket);
-        if (seekFrameTarget == target) return;
-        if (seekFrameTarget is null) nextSeekFrameAt = Environment.TickCount64 + 35;
+        var preview = session as IPlaybackFramePreview;
+        var target = SeekPreview.At(seekTimeline, ticks, timelineDuration, preview?.CanPreviewFrames(timelineGeneration) == true);
+        // 关键帧可能在一秒中间切换。按真实指针查索引，不能把分桶起点的上一帧当成当前帧。
+        var lookup = target.Bucket.HasValue ? preview!.LookupFrame(timelineGeneration, ticks) : default;
+        if (lookup.SampleId is int id) target = target.ForSample(ticks, id, seekFrameTarget);
+        var width = (target.Thumbnail is not null || target.Chapter?.Image is not null) && XamlRoot is { } root
+            ? Math.Min(320, ImageLoader.GetPixelWidth(SeekFrameBox.Width, root.RasterizationScale)) : 0;
+        if (seekFrameTarget == target && seekFrameWidth == width) return;
+        if (seekFrameTarget is { } previous && previous.ThumbnailIndex != target.ThumbnailIndex)
+            seekReverse = target.ThumbnailIndex < previous.ThumbnailIndex;
+        if (seekFrameTarget is null || seekFrameTarget.Value.Chapter != target.Chapter)
+        {
+            SeekChapterText.Text = target.Chapter?.Name ?? "";
+            SeekChapterText.Visibility = target.Chapter is null ? Visibility.Collapsed : Visibility.Visible;
+        }
+        seekTargetChangedAt = Environment.TickCount64;
+        if (seekFrameTarget is null) seekVideo.NextStart = seekTargetChangedAt + 35;
         seekFrameTarget = target;
-        ResolveSeekFrame(target);
+        seekFrameWidth = width;
+        ResolveSeekFrame(lookup.SampleId is not null ? lookup : null);
     }
 
-    private void ResolveSeekFrame(FrameTarget target)
+    private void ResolveSeekFrame(PlaybackPreviewLookup? known = null)
     {
-        pendingSeekFrame = null;
-        if (target.PixelWidth > 0 && (localSeekImages ?? ImageLoader.Current) is { } loader)
+        if (seekFrameTarget is not { } target) return;
+        var now = Environment.TickCount64;
+        var loader = localSeekImages ?? ImageLoader.Current;
+        FrameSource? image = null, video = null;
+        BitmapSource? bitmap = null;
+        var status = "";
+        var isChapter = false;
+        if (seekFrameWidth > 0 && loader is not null)
         {
-            if (target.Frame is { } image && ShowOrQueueFrame(new(image, target.PixelWidth, 0), loader)) return;
-            if (target.Chapter is { } chapter && chapter != target.Frame &&
-                ShowOrQueueFrame(new(chapter, target.PixelWidth, 0), loader)) return;
-        }
-        if (target.Bucket is { } ticks && ShowOrQueueFrame(new(null, 0, ticks), null)) return;
-        ShowSeekFrame(null, target.Frame is not null || target.Bucket.HasValue ? "预览暂不可用" : "");
-    }
-
-    // false 表示该来源刚刚失败，可继续尝试下一来源。命中有效位图则直接复用。
-    private bool ShowOrQueueFrame(FrameSource source, ImageLoader? loader)
-    {
-        for (var node = seekFrameCache.First; node is not null; node = node.Next)
-        {
-            if (node.Value.Source != source) continue;
-            seekFrameCache.Remove(node);
-            if (node.Value.Bitmap is null && Environment.TickCount64 >= node.Value.RetryAt) break;
-            seekFrameCache.AddFirst(node);
-            if (node.Value.Bitmap is not { } bitmap) return false;
-            ShowSeekFrame(bitmap);
-            return true;
-        }
-        if (source.Image is { } image && loader?.TryGetDecoded(image, source.PixelWidth) is { } cached)
-        {
-            ShowSeekFrame(cached);
-            return true;
+            if (target.Thumbnail is { } thumbnail)
+                image = new(thumbnail.Image, thumbnail.StartTicks, seekFrameWidth);
+            if (image is { } frame && !LookupFrame(frame, out bitmap)) image = null;
+            if (image is null && target.Chapter is { Image: { } art } chapter)
+            {
+                var cover = new FrameSource(art, chapter.StartTicks, seekFrameWidth);
+                if (LookupFrame(cover, out bitmap))
+                {
+                    image = cover;
+                    isChapter = true;
+                }
+            }
         }
 
-        pendingSeekFrame = source;
-        ShowSeekFrame(null, "正在加载预览…");
-        // 按启动间隔限流。慢请求完成后，最新位置不再额外等一轮节流。
-        if (seekFrameRequest is not null || seekFrameTimer is { IsRunning: true }) return true;
+        var coarse = isChapter || target.IsApproximate;
+        var decodeAt = now;
+        if (target.Bucket is long ticks && (image is null || coarse || bitmap is null) && session is IPlaybackFramePreview preview)
+        {
+            var lookup = known ?? preview.LookupFrame(timelineGeneration, ticks);
+            var sample = new FrameSource(null, ticks, SampleId: lookup.SampleId, ChapterStart: target.Chapter?.StartTicks ?? 0);
+            var canLoad = LookupFrame(sample, out var decoded);
+            if (decoded is null && lookup.Frame is { } hit)
+            {
+                canLoad = false;
+                if (sample.Accepts(hit.SampleTicks))
+                {
+                    decoded = VideoBitmap(hit);
+                    CacheFrame(sample with { SampleTicks = hit.SampleTicks }, decoded);
+                }
+            }
+            else if (lookup.SampleTicks is long time && !sample.Accepts(time)) canLoad = false;
+            if (decoded is not null)
+            {
+                bitmap = decoded;
+                image = null;
+                coarse = false;
+            }
+            else if (canLoad && (image is null || coarse && ticks > image.Value.Ticks))
+            {
+                video = sample;
+                // 有现成粗图时，仅在指针停稳后读视频，不随扫动额外开流。
+                if (image is not null) decodeAt = seekTargetChangedAt + 180;
+            }
+        }
+
+        var fetchImage = bitmap is null ? image : null;
+        var prefetch = false;
+        if (bitmap is not null && image is not null && !isChapter && video is null &&
+            target.Neighbor(seekTimeline, seekReverse) is { } neighbor)
+        {
+            var next = new FrameSource(neighbor.Image, neighbor.StartTicks, seekFrameWidth);
+            if (LookupFrame(next, out var cached) && cached is null)
+            {
+                fetchImage = next;
+                prefetch = true;
+            }
+        }
+        if (bitmap is not null && coarse) status = isChapter ? "章节图" : "参考画面";
+        if ((bitmap is null && fetchImage is not null || video is not null) &&
+            NearbyFrame(target, bitmap is null ? -1 : image.GetValueOrDefault().Ticks) is { } nearby)
+        {
+            bitmap = nearby;
+            status = "附近画面";
+        }
+        ShowSeekFrame(bitmap, fetchImage is not null || video is not null, status);
+
+        var imageAt = ScheduleFrame(seekImages, fetchImage, prefetch ? seekTargetChangedAt + 75 : now, now, prefetch);
+        var videoAt = ScheduleFrame(seekVideo, video, decodeAt, now, false);
+        var wakeAt = Math.Min(imageAt, videoAt);
+        if (wakeAt == long.MaxValue)
+        {
+            seekFrameTimer?.Stop();
+            return;
+        }
+        if (seekFrameTimer is { IsRunning: true } && seekWakeAt <= wakeAt) return;
         if (seekFrameTimer is null)
         {
             seekFrameTimer = DispatcherQueue.CreateTimer();
             seekFrameTimer.IsRepeating = false;
             seekFrameTimer.Tick += OnSeekFrameTick;
         }
-        seekFrameTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(1, nextSeekFrameAt - Environment.TickCount64));
+        seekWakeAt = wakeAt;
+        seekFrameTimer.Stop();
+        seekFrameTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(1, wakeAt - now));
         seekFrameTimer.Start();
+    }
+
+    // false 表示近期失败；true + null 表示需要加载。
+    private bool LookupFrame(FrameSource source, out BitmapSource? bitmap)
+    {
+        for (var node = seekFrameCache.First; node is not null; node = node.Next)
+        {
+            if (!node.Value.Source.Matches(source)) continue;
+            seekFrameCache.Remove(node);
+            if (node.Value.Bitmap is null && Environment.TickCount64 >= node.Value.RetryAt) break;
+            seekFrameCache.AddFirst(node);
+            bitmap = node.Value.Bitmap;
+            return bitmap is not null;
+        }
+        bitmap = source.Image is { } image ? (localSeekImages ?? ImageLoader.Current)?.TryGetDecoded(image, source.PixelWidth) : null;
         return true;
     }
 
-    private async void OnSeekFrameTick(DispatcherQueueTimer sender, object args)
+    private BitmapSource? NearbyFrame(SeekPreview target, long best)
     {
-        if (pendingSeekFrame is not { } source || seekFrameRequest is not null || !SeekTipVisible) return;
-        nextSeekFrameAt = Environment.TickCount64 + 90;
-        using var request = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        BitmapSource? nearest = null;
+        foreach (var (source, bitmap, _) in seekFrameCache)
+        {
+            var actual = source.Image is null ? source.SampleTicks : source.Ticks;
+            if (bitmap is null || source.Image?.Kind == ImageKind.Chapter || actual is not long ticks ||
+                ticks <= best || !target.CanBridge(ticks, timelineDuration)) continue;
+            best = ticks;
+            nearest = bitmap;
+        }
+        return nearest;
+    }
+
+    private void OnSeekFrameTick(DispatcherQueueTimer sender, object args)
+    {
+        seekWakeAt = long.MaxValue;
+        ResolveSeekFrame();
+    }
+
+    private long ScheduleFrame(FrameLane lane, FrameSource? source, long due, long now, bool prefetch)
+    {
+        if (source is null)
+        {
+            lane.Cancel();
+            return long.MaxValue;
+        }
+        if (lane.Active is { } active && active.Matches(source.Value))
+        {
+            if (!prefetch) lane.Prefetch = false;
+            return long.MaxValue;
+        }
+        // 连续扫动时让正在取的样本完成；停住后打断旧位置，不等其网络超时。
+        if (lane.Active is not null && !lane.Prefetch) due = Math.Max(due, seekTargetChangedAt + 120);
+        due = Math.Max(due, lane.NextStart);
+        if (due > now) return due;
+        lane.Cancel();
+        lane.Active = source;
+        lane.Prefetch = prefetch;
+        lane.NextStart = now + (source.Value.Image is null ? 90 : 50);
+        ReadSeekFrame(lane, source.Value);
+        return long.MaxValue;
+    }
+
+    private async void ReadSeekFrame(FrameLane lane, FrameSource source)
+    {
+        using var request = new CancellationTokenSource(TimeSpan.FromSeconds(source.Image is null ? 10 : 3));
         var token = request.Token;
-        seekFrameRequest = request;
+        lane.Request = request;
         BitmapSource? result = null;
         try
         {
+            // 即使服务同步命中，也等本轮两条通道都完成调度再重新选择画面。
+            await Task.Yield();
+            token.ThrowIfCancellationRequested();
             if (source.Image is { } image)
             {
                 if ((localSeekImages ?? ImageLoader.Current) is { } loader)
-                    result = await loader.LoadAsync(image, source.PixelWidth, 1, ImagePriority.Visible, token);
+                    result = await loader.LoadAsync(image, source.PixelWidth, 1,
+                        lane.Prefetch ? ImagePriority.Prefetch : ImagePriority.Visible, token);
             }
             else if (session is IPlaybackFramePreview preview)
             {
                 var frame = await preview.GetFrameAsync(timelineGeneration, source.Ticks, token);
-                if (frame is not null && !token.IsCancellationRequested)
+                if (frame is not null && !token.IsCancellationRequested && source.Accepts(frame.SampleTicks))
                 {
-                    // 原生读取不占用 UI 线程；XAML 位图及其像素缓冲只在恢复到调度线程后操作。
-                    var bitmap = new WriteableBitmap(frame.Width, frame.Height);
-                    using var pixels = bitmap.PixelBuffer.AsStream();
-                    pixels.Write(frame.Pixels.Span);
-                    bitmap.Invalidate();
-                    result = bitmap;
+                    result = VideoBitmap(frame);
+                    source = source with { SampleId = frame.SampleId, SampleTicks = frame.SampleTicks };
                 }
             }
         }
         catch (OperationCanceledException) { }
-        catch (AppException) { } // 取预览失败不是主播放错误，也不假定是网络故障。
+        catch (AppException) { } // 预览失败不影响主播放。
         finally
         {
-            if (ReferenceEquals(seekFrameRequest, request) && seekFrameTarget is { } target)
+            if (ReferenceEquals(lane.Request, request))
             {
-                seekFrameRequest = null;
-                if (seekFrameCache.Count >= 24) seekFrameCache.RemoveLast();
-                seekFrameCache.AddFirst((source, result, Environment.TickCount64 + 30_000));
-                ResolveSeekFrame(target);
+                lane.Request = null;
+                lane.Active = null;
+                if (!lane.Prefetch || result is not null)
+                    CacheFrame(result is null ? source with { SampleId = null } : source, result);
+                if (!lane.Prefetch) ResolveSeekFrame();
             }
         }
     }
 
-    private void ShowSeekFrame(BitmapSource? bitmap, string status = "")
+    private static WriteableBitmap VideoBitmap(PlaybackPreviewFrame frame)
     {
-        SeekFrame.Source = bitmap;
-        SeekFrame.Visibility = bitmap is null ? Visibility.Collapsed : Visibility.Visible;
+        var bitmap = new WriteableBitmap(frame.Width, frame.Height);
+        using var pixels = bitmap.PixelBuffer.AsStream();
+        pixels.Write(frame.Pixels.Span);
+        bitmap.Invalidate();
+        return bitmap;
+    }
+
+    private void CacheFrame(FrameSource source, BitmapSource? bitmap)
+    {
+        if (seekFrameCache.Count >= 48) seekFrameCache.RemoveLast();
+        seekFrameCache.AddFirst((source, bitmap, Environment.TickCount64 + 5_000));
+    }
+
+    private void ShowSeekFrame(BitmapSource? bitmap, bool loading, string status)
+    {
+        if (!ReferenceEquals(SeekFrame.Source, bitmap)) SeekFrame.Source = bitmap;
+        SeekFrameBox.Visibility = bitmap is not null || loading ? Visibility.Visible : Visibility.Collapsed;
+        SeekLoading.IsActive = bitmap is null && loading;
         SeekFrameStatus.Text = status;
-        SeekFrameStatus.Visibility = status.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        SeekFrameBadge.Visibility = status.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 }

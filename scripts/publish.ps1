@@ -40,7 +40,7 @@ try {
     & dotnet restore $project -p:Platform=x64 --locked-mode | Out-Host
     if ($LASTEXITCODE -ne 0) { throw '锁定依赖还原失败。' }
     $fileVersion = ($Version -split '-')[0] + '.0'
-    & dotnet publish $project --no-restore -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:PublishAot=true -p:WindowsAppSDKSelfContained=true "-p:Version=$Version" "-p:FileVersion=$fileVersion" "-p:InformationalVersion=$Version" "-p:UpdateRepository=$UpdateRepository" -p:TrimmerSingleWarn=false -o $appRoot | Out-Host
+    & dotnet publish $project --no-restore -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:PublishAot=true -p:WindowsAppSDKSelfContained=true -p:MamboIncludeDiagnostics=false "-p:Version=$Version" "-p:FileVersion=$fileVersion" "-p:InformationalVersion=$Version" "-p:UpdateRepository=$UpdateRepository" -p:TrimmerSingleWarn=false -o $appRoot | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'AOT 发布失败。' }
     $updaterProject = Join-Path $repoRoot 'src/Mambo.Updater/Mambo.Updater.csproj'
     & dotnet restore $updaterProject -p:Platform=x64 --locked-mode | Out-Host
@@ -66,6 +66,7 @@ foreach ($symbol in (Get-ChildItem -LiteralPath $appRoot -Filter '*.pdb' -File))
 foreach ($relative in @('Mambo.exe', 'Mambo.pri', 'App.xbf', 'mpv/libmpv-2.dll', 'Microsoft.UI.Xaml.dll', 'Microsoft.WindowsAppRuntime.dll')) {
     if (-not (Test-Path -LiteralPath (Join-Path $appRoot $relative) -PathType Leaf)) { throw "发布文件缺失：$relative" }
 }
+if (Test-Path -LiteralPath (Join-Path $appRoot 'Windowing/LabWindow.xbf')) { throw '正式发布目录混入诊断页面，请使用干净的输出目录。' }
 $fontSources = Get-ChildItem -LiteralPath (Join-Path $repoRoot 'src/Mambo.App/Assets/Fonts') -Filter '*.ttf' -File
 if ($fontSources.Count -eq 0) { throw '仓库没有 MiSans 字体。' }
 foreach ($font in $fontSources) {

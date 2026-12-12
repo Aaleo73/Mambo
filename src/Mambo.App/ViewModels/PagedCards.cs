@@ -183,6 +183,18 @@ public sealed partial class PagedCards : ObservableObject, IDisposable
     // 原地对账并按展示字段比较，避免刷新生成新 record 引起其余卡片重建与封面闪烁。
     private void SyncItems(ImmutableArray<MediaItem> raw)
     {
+        // 局部更新保留顺序，避免为数千张已有卡片重建 ID 集合与中间列表。
+        if (actions is null && cards.Count == raw.Length)
+        {
+            var i = 0;
+            for (; i < raw.Length; i++)
+            {
+                CountExistingCardInspection();
+                if (cards[i].Id != raw[i].Id) break;
+                UpdateCard(i, raw[i]);
+            }
+            if (i == raw.Length) return;
+        }
         var seen = new HashSet<string>(raw.Length, StringComparer.Ordinal);
         var distinct = new List<MediaItem>(raw.Length);
         foreach (var item in raw)

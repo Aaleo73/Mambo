@@ -7,15 +7,15 @@ using Mambo.Core.Persistence;
 
 namespace Mambo.Core.Images;
 
-public sealed record ImageRequestKey(string Server, string ItemId, ImageKind Type, string? Tag,
+public sealed record ImageRequestKey(string AccountScope, string ItemId, ImageKind Type, string? Tag,
     int MaxWidth, int MaxHeight = 0, int Index = 0, int Quality = 90)
 {
     public long? PositionTicks { get; init; }
     public string? MediaSourceId { get; init; }
 
     public string Hash => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Type == ImageKind.Thumbnail
-        ? string.Create(CultureInfo.InvariantCulture, $"frame:{Server.Length}:{Server}:{ItemId.Length}:{ItemId}:{Tag?.Length}:{Tag}:{MaxWidth}:{MaxHeight}:{Quality}:{PositionTicks}:{MediaSourceId?.Length}:{MediaSourceId}")
-        : string.Create(CultureInfo.InvariantCulture, $"{Server}|{ItemId}|{Type}|{Tag}|{MaxWidth}|{MaxHeight}|{Index}|{Quality}")))).ToLowerInvariant();
+        ? string.Create(CultureInfo.InvariantCulture, $"frame:{AccountScope.Length}:{AccountScope}:{ItemId.Length}:{ItemId}:{Tag?.Length}:{Tag}:{MaxWidth}:{MaxHeight}:{Quality}:{PositionTicks}:{MediaSourceId?.Length}:{MediaSourceId}")
+        : string.Create(CultureInfo.InvariantCulture, $"{AccountScope}|{ItemId}|{Type}|{Tag}|{MaxWidth}|{MaxHeight}|{Index}|{Quality}")))).ToLowerInvariant();
     public override string ToString() => $"ImageRequestKey {{ {Hash} }}";
 }
 
@@ -29,6 +29,7 @@ public sealed class ImageByteCache : IDisposable, IAsyncDisposable
     private const int HeaderSize = 16;
     private const int MaxConcurrentIo = 8;
     private static readonly TimeSpan AccessTimeTouchInterval = TimeSpan.FromMinutes(15);
+    private readonly AppPaths paths;
     private readonly string directory;
     private readonly TimeProvider clock;
     private readonly ImageCacheLimits limits;
@@ -62,7 +63,8 @@ public sealed class ImageByteCache : IDisposable, IAsyncDisposable
         int maxPendingEntries = 32, long maxPendingBytes = 32 * 1024 * 1024)
     {
         ArgumentNullException.ThrowIfNull(paths);
-        directory = paths.Images;
+        this.paths = paths;
+        directory = paths.ImageDirectory;
         clock = timeProvider ?? TimeProvider.System;
         this.limits = limits ?? new();
         this.writeFile = writeFile;
@@ -269,13 +271,10 @@ public sealed class ImageByteCache : IDisposable, IAsyncDisposable
                 lru.Clear();
                 memoryBytes = 0;
             }
-            if (Directory.Exists(directory))
+            foreach (var file in paths.ImageFiles())
             {
-                foreach (var file in Directory.EnumerateFiles(directory, "*.img", SearchOption.AllDirectories))
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    File.Delete(file);
-                }
+                cancellationToken.ThrowIfCancellationRequested();
+                file.Delete();
             }
             writtenSinceCheck = 0;
         }
@@ -340,8 +339,7 @@ public sealed class ImageByteCache : IDisposable, IAsyncDisposable
 
     private void TrimDisk(CancellationToken token)
     {
-        if (!Directory.Exists(directory)) return;
-        var files = Directory.EnumerateFiles(directory, "*.img", SearchOption.AllDirectories).Select(path => new FileInfo(path))
+        var files = paths.ImageFiles()
             .OrderBy(file => file.LastWriteTimeUtc).ThenBy(file => file.FullName, StringComparer.Ordinal).ToArray();
         var total = files.Sum(file => file.Length);
         if (total <= limits.DiskBytes) return;

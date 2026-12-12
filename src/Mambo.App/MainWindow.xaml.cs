@@ -40,10 +40,8 @@ public sealed partial class MainWindow : Window
 
     public MainWindow(ServiceProvider services)
     {
-        MarkStartup("MainWindowConstructor");
         this.services = services;
         InitializeComponent();
-        MarkStartup("WindowInitializeComponent");
         hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         WindowIcon.Apply(hwnd);
         theme = services.GetRequiredService<ThemeService>();
@@ -60,33 +58,27 @@ public sealed partial class MainWindow : Window
         // XAML 模板里的图片和卡片经静态入口取得这两个服务，先创建它们。
         _ = services.GetRequiredService<Images.ImageLoader>();
         _ = services.GetRequiredService<CardActions>();
-        MarkStartup("WindowBasicServicesResolved");
+
+        // 先订阅会话变化，让后台恢复与窗口配置并行。无凭据时也不会漏掉登录引导通知。
+        var shellViewModel = services.GetRequiredService<ShellViewModel>();
+        StartSession();
 
         // Window 已带有 OverlappedPresenter；替换它会让系统重复配置同一个窗口。
-        var currentPresenter = AppWindow.Presenter;
-        MarkStartup("WindowPresenterRead");
-        presenter = currentPresenter.As<OverlappedPresenter>();
-        MarkStartup("WindowPresenterProjected");
+        presenter = AppWindow.Presenter.As<OverlappedPresenter>();
         presenter.SetBorderAndTitleBar(true, false);
-        MarkStartup("SystemTitleBarHidden");
-        MarkStartup("WindowPresenterConfigured");
 
         var pages = services.GetRequiredService<PageFactory>();
-        shell = new ShellView(services.GetRequiredService<ShellViewModel>(), services.GetRequiredService<Navigator>(),
+        shell = new ShellView(shellViewModel, services.GetRequiredService<Navigator>(),
             services.GetRequiredService<ToastService>(), services.GetRequiredService<DialogService>(), pages.Create,
             services.GetRequiredService<IPlaybackService>(), context, services.GetRequiredService<BrowseTransitionCoordinator>(), services.GetRequiredService<ISettingsService>(),
             services.GetRequiredService<IBulletChatService>(), services.GetRequiredService<AppShutdownCoordinator>().ReportPageFailure);
-        MarkStartup("ShellCreated");
         Content = shell;
-        MarkStartup("WindowContentAssigned");
         services.GetRequiredService<TitleBarService>().Attach(shell.SetCenterContent);
         backdrop = new MamboBackdrop();
         backdrop.AvailabilityChanged += OnBackdropAvailabilityChanged;
         SystemBackdrop = backdrop;
-        MarkStartup("BackdropAttached");
         chrome = new WindowChrome(this, presenter, shell, hwnd);
         resizeHook = new WindowResizeHook(hwnd, shell.SetLiveResize);
-        MarkStartup("ChromeReady");
         shell.MinimizeRequested += (_, _) => presenter.Minimize();
         shell.CloseRequested += OnShellCloseRequested;
         shell.Loaded += (_, _) => { if (shell.XamlRoot is { } root) root.Changed += (_, _) => ApplyMinimumSize(); };
@@ -94,17 +86,14 @@ public sealed partial class MainWindow : Window
         ApplyTheme();
         theme.Changed += OnThemeChanged;
         RestorePlacement();
-        MarkStartup("PlacementRestored");
         AppWindow.Changed += OnAppWindowChanged;
         AppWindow.Closing += OnClosing;
         Closed += OnClosed;
         Program.Instance?.Attach(() => DispatcherQueue.TryEnqueue(ActivateExistingInstance));
     }
 
-    /// <summary>启动后调用一次 RestoreAsync；失败时状态由会话服务公开，首页据此显示。</summary>
-    public async void StartSession()
+    private async void StartSession()
     {
-        _ = services.GetRequiredService<Mambo.App.ViewModels.AppUpdateViewModel>().CheckOnStartupAsync();
         try { await services.GetRequiredService<ISessionService>().RestoreAsync(); }
         catch (AppException) { }
         catch (OperationCanceledException) { }
@@ -202,47 +191,54 @@ public sealed partial class MainWindow : Window
             closeRequest = null;
             return;
         }
-        await ShutdownResourcesAsync(savePlacement: true);
+        try
+        {
+            await ShutdownResourcesAsync(savePlacement: true);
 #if MAMBO_DIAGNOSTICS
-        // 只有本轮假 UI 诊断可延迟最终关窗写报告；正常应用不经过这个回调。
-        var beforeClose = BeforeFinalCloseForSmoke;
-        BeforeFinalCloseForSmoke = null;
-        if (Program.Arguments.Contains("--ui-smoke", StringComparer.Ordinal) && beforeClose is not null)
-            await beforeClose();
+            // 只有本轮假 UI 诊断可延迟最终关窗写报告。
+            var beforeClose = BeforeFinalCloseForSmoke;
+            BeforeFinalCloseForSmoke = null;
+            if (Program.Arguments.Contains("--ui-smoke", StringComparer.Ordinal) && beforeClose is not null)
+                await beforeClose();
 #endif
-        MarkLifetime("WindowCloseQueued");
-        if (!DispatcherQueue.TryEnqueue(Close)) throw new InvalidOperationException("WindowCloseCouldNotBeQueued");
+        }
+        finally
+        {
+            finalClose = true;
+            MarkLifetime("WindowCloseQueued");
+            if (!DispatcherQueue.TryEnqueue(Close))
+            {
+                Environment.ExitCode = 1;
+                Application.Current.Exit();
+            }
+        }
     }
 
     private async Task ShutdownResourcesAsync(bool savePlacement)
     {
         MarkLifetime("ShutdownStarted");
+        var lifecycle = services.GetRequiredService<AppShutdownCoordinator>();
         if (savePlacement)
         {
             var placement = new WindowPlacement(normalBounds.X, normalBounds.Y, normalBounds.Width, normalBounds.Height,
                 presenter.State == OverlappedPresenterState.Maximized);
-            try { await settings.UpdateAsync(s => s with { Window = placement }); }
-            catch (AppException) { }
-            MarkLifetime("PlacementSaved");
+            await RunStepAsync("保存窗口位置", "PlacementSaved", () => settings.UpdateAsync(s => s with { Window = placement }));
         }
-        try
+        // 一步失败仍要继续停播、卸载页面并释放容器，不能再向即将释放的通知栏发消息。
+        await RunStepAsync("保存播放偏好", "PreferencesSaved", shell.FlushPlaybackPreferencesAsync);
+        await RunStepAsync("关闭播放与保存状态", "BackendClosed", lifecycle.CloseAsync);
+        await RunStepAsync("卸载外壳", "ShellDisposed", () => { shell.Dispose(); return Task.CompletedTask; });
+        await RunStepAsync("释放应用服务", "ServicesDisposed", () => services.DisposeAsync().AsTask());
+#if MAMBO_DIAGNOSTICS
+        HasCompletedShutdownForSmoke = true;
+        ShutdownFailureForSmoke = lifecycle.ShutdownFailure;
+        if (ShutdownFailureForSmoke is { } failure) Debug.LifetimeProbe.Record(failure);
+#endif
+
+        async Task RunStepAsync(string stage, string completed, Func<Task> action)
         {
-            await shell.FlushPlaybackPreferencesAsync();
-            await services.GetRequiredService<AppShutdownCoordinator>().CloseAsync();
-            MarkLifetime("BackendClosed");
-        }
-        catch (Exception error) when (error is AppException or IOException or TimeoutException or InvalidOperationException)
-        {
-            if (!savePlacement) throw;
-            services.GetRequiredService<ToastService>().Show(ToastKind.Error, "退出时部分清理未完成，进度将在下次启动时补发。");
-        }
-        finally
-        {
-            shell.Dispose();
-            MarkLifetime("ShellDisposed");
-            await services.DisposeAsync();
-            MarkLifetime("ServicesDisposed");
-            finalClose = true;
+            try { await action(); MarkLifetime(completed); }
+            catch (Exception error) { lifecycle.RecordShutdownFailure(stage, error); }
         }
     }
 
@@ -272,18 +268,10 @@ public sealed partial class MainWindow : Window
     }
 
     [System.Diagnostics.Conditional("MAMBO_DIAGNOSTICS")]
-    private static void MarkStartup(string phase)
-    {
-#if MAMBO_DIAGNOSTICS
-        Debug.StartupTimeline.Mark(phase);
-#endif
-    }
-
-    [System.Diagnostics.Conditional("MAMBO_DIAGNOSTICS")]
     private static void MarkLifetime(string stage)
     {
 #if MAMBO_DIAGNOSTICS
-        Debug.FakeLifetimeProbe.Mark(stage);
+        Debug.LifetimeProbe.Mark(stage);
 #endif
     }
 
@@ -291,7 +279,8 @@ public sealed partial class MainWindow : Window
     internal ServiceProvider Services => services;
 #if MAMBO_DIAGNOSTICS
     internal bool IsCloseRequestPendingForSmoke => closing && !finalClose && !isClosed;
-    internal bool HasCompletedShutdownForSmoke => finalClose;
+    internal bool HasCompletedShutdownForSmoke { get; private set; }
+    internal Exception? ShutdownFailureForSmoke { get; private set; }
     internal int CloseRequestCountForSmoke { get; private set; }
     internal Func<Task>? BeforeFinalCloseForSmoke { get; set; }
     internal async Task CloseForSmokeAsync()
@@ -299,7 +288,10 @@ public sealed partial class MainWindow : Window
         // 诊断也走完整窗口释放；真实启动测量不改用户窗口位置。
         // finalClose 先置位，随后写报告、Close，不再触及已释放的 SettingsStore。
         closing = true;
-        await ShutdownResourcesAsync(savePlacement: false);
+        try { await ShutdownResourcesAsync(savePlacement: false); }
+        finally { finalClose = true; }
+        if (ShutdownFailureForSmoke is { } error)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error);
     }
 #endif
 

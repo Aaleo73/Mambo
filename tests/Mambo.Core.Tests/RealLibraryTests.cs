@@ -6,12 +6,13 @@ using Mambo.Core.Contracts;
 using Mambo.Core.Data;
 using Mambo.Core.Networking;
 using Mambo.Core.Persistence;
+using Mambo.Core.Reliability;
 using Mambo.Core.Session;
 using Xunit;
 
 namespace Mambo.Core.Tests;
 
-public sealed class RealLibraryTests
+public sealed partial class RealLibraryTests
 {
     [Fact]
     public void MappingKeepsOwnImagesBeforeParentAndSeriesAndNeverMapsSources()
@@ -265,6 +266,63 @@ public sealed class RealLibraryTests
         }
         Assert.Null(query.Error);
         Assert.Equal(rows.Select(item => item.Id), query.Items.Select(item => item.Id));
+    }
+
+    [Fact]
+    public async Task EpisodeBrowsingProbesShortPagesWithoutTotalUntilEmpty()
+    {
+        var rows = Enumerable.Range(1, 35).Select(number => Episode("e" + number, "series", number)).ToArray();
+        var offsets = new ConcurrentQueue<int>();
+        using var harness = new LibraryHarness((request, _) =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/Items/series", StringComparison.Ordinal))
+                return Task.FromResult(Item(new() { Id = "series", Name = "剧集", Type = "Series" }));
+            var offset = int.Parse(Parameters(request)["StartIndex"], System.Globalization.CultureInfo.InvariantCulture);
+            offsets.Enqueue(offset);
+            return Task.FromResult(Items(rows.Skip(offset).Take(20).ToArray()));
+        });
+        var token = TestContext.Current.CancellationToken;
+        using var query = harness.Library.ObserveEpisodes("season", 30, token);
+        await InitializedAsync(query);
+        Assert.True(query.HasMore);
+        await query.LoadMoreAsync(token);
+        Assert.Equal("e35", query.Items[^1].Id);
+        await query.LoadMoreAsync(token);
+        Assert.False(query.HasMore);
+        Assert.Null(query.Error);
+        Assert.Equal([0, 20, 35], offsets.ToArray());
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(4)]
+    public async Task EpisodeRepeatedPageStopsOrRetriesAtTheSameOffset(int? total)
+    {
+        var rows = Enumerable.Range(1, 3).Select(number => Episode("e" + number, "series", number)).ToArray();
+        var offsets = new ConcurrentQueue<int>();
+        using var harness = new LibraryHarness((request, _) =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/Items/series", StringComparison.Ordinal))
+                return Task.FromResult(Item(new() { Id = "series", Name = "剧集", Type = "Series" }));
+            offsets.Enqueue(int.Parse(Parameters(request)["StartIndex"], System.Globalization.CultureInfo.InvariantCulture));
+            return Task.FromResult(Items(offsets.Count <= 2 ? rows[..2] : rows[1..], total));
+        });
+        var token = TestContext.Current.CancellationToken;
+        using var query = harness.Library.ObserveEpisodes("season", 2, token);
+        await InitializedAsync(query);
+        await query.LoadMoreAsync(token);
+        Assert.Equal([0, 2], offsets.ToArray());
+        Assert.Equal(2, query.Items.Length);
+        if (total is not null)
+        {
+            Assert.NotNull(query.Error);
+            Assert.True(query.HasMore);
+            await query.LoadMoreAsync(token);
+            Assert.Equal([0, 2, 2], offsets.ToArray());
+            Assert.Equal(["e1", "e2", "e3"], query.Items.Select(item => item.Id));
+        }
+        Assert.Null(query.Error);
+        Assert.False(query.HasMore);
     }
 
     [Fact]
@@ -807,6 +865,28 @@ public sealed class RealLibraryTests
     }
 
     [Fact]
+    public async Task EpisodeWithoutParentIdsRefreshesActiveSeasonAndNextUp()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var version = 1;
+        using var harness = new LibraryHarness((request, _) =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/Items/series", StringComparison.Ordinal))
+                return Task.FromResult(Item(new() { Id = "series", Name = "剧集", Type = "Series" }));
+            return Task.FromResult(Items([Episode("e" + Volatile.Read(ref version), "series", 1)], 1));
+        });
+        using var episodes = harness.Library.ObserveEpisodes("season", 30, token);
+        using var next = harness.Library.ObserveNextUp("series", token);
+        await InitializedAsync(episodes);
+        await next.RefreshAsync(token);
+        Assert.Equal("e1", Assert.Single(episodes.Items).Id);
+        Assert.Equal("e1", next.Current?.Id);
+        Volatile.Write(ref version, 2);
+        harness.Messenger.Send(new PlaybackStopped(new PlaybackEntry("e1", "首集") { EpisodeName = "首集" }));
+        await UntilAsync(() => next.Current?.Id == "e2" && episodes.Items.FirstOrDefault()?.Id == "e2", harness.Scheduler);
+    }
+
+    [Fact]
     public async Task AccountSwitchTerminatesOldObservationWithoutPublishingNewAccountData()
     {
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1045,6 +1125,7 @@ public sealed class RealLibraryTests
         public AccountContext Accounts { get; } = new();
         public IMessenger Messenger { get; } = new WeakReferenceMessenger();
         public QueryCache Cache { get; }
+        public StopOutbox Outbox { get; }
         public LibraryService Library { get; }
         private readonly EmbyApi api;
         private readonly RequestScheduler requests = new();
@@ -1053,12 +1134,13 @@ public sealed class RealLibraryTests
             Accounts.Set(NewAccount("old-user"));
             api = new(Guid.NewGuid(), new LibraryHandler(handler));
             Cache = new(Scheduler, new QueryPersistence(Paths));
-            Library = new(Accounts, api, requests, Cache, Scheduler, Messenger);
+            Outbox = new(Paths, api);
+            Library = new(Accounts, api, requests, Cache, Scheduler, Messenger, Outbox);
         }
         public static AccountSession NewAccount(string userId) => new(new SessionSecret("https://example.invalid/emby", "generated-server", userId, "合成用户", Guid.NewGuid().ToString("N")));
         public void Dispose()
         {
-            Library.Dispose(); Cache.Dispose(); requests.Dispose(); api.Dispose(); Accounts.Dispose();
+            Library.Dispose(); Cache.Dispose(); requests.Dispose(); Outbox.Dispose(); api.Dispose(); Accounts.Dispose();
             var path = Path.GetFullPath(Paths.Root);
             if (path.StartsWith(Path.GetFullPath(Path.GetTempPath()), StringComparison.OrdinalIgnoreCase) && Directory.Exists(path)) Directory.Delete(path, true);
         }

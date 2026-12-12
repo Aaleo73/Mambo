@@ -68,6 +68,12 @@ HDR 包装是 **Mambo 自定义处理，并非 Anime4K 官方原生 HDR**：
 - 发布目录携带 `mpv/shaders/Mambo_Clear.glsl`、`Mambo_Anime.glsl`、manifest，以及 `LICENSES/` 下 CAS/Anime4K MIT 和两个 AutoDownscale 文件的 Unlicense；首次播放无需联网。
 - Video Lab 提供相同三预设入口，供本地片源、HDR 模式、窗口尺寸和跨屏检查；正式 UI 则通过会话契约管理记忆。
 
+## 回归边界
+
+默认测试比对运行目录与程序集嵌入的两份着色器资源。来源、生成结果和锁定哈希仍由 `scripts/build-video-shaders.ps1 -Verify` 检查。
+
+`scripts/test-media-diagnostics.ps1 -Suite Gpu` 以同尺寸、同一暂停帧对照标准、清晰和动画模式的平坦区与纹理变化，覆盖 PQ 和 HLG。线性光检查使用临时副本，在 GLSL 内调用真实 CAS 函数和动画模式最后一段恢复逻辑，将越界、亮度增益和颜色比例检查结果编码为黑白掩码后读回。原始着色器与锁文件保持不变。这样可避免独立的 C# 公式与实际实现脱节。该检查不覆盖所有输入，也不能替代 HDR 显示器上的观感验收。
+
 ## 自动验证记录
 
 本次本机验证包含真实 D3D11 composition，不把 `vo=null` 属性测试称为 GPU 验收。系统枚举到 NVIDIA GeForce RTX 4060 Laptop GPU（驱动 32.0.16.1714）和虚拟显示适配器；未覆盖 AMD/Intel。诊断全部使用隔离假账号和本地片源；不修改真实账号设置。

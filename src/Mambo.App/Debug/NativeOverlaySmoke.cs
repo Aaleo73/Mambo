@@ -28,7 +28,6 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using WinRT;
-using NativeValue = Mambo.Player.LibMpv.MpvValue;
 
 namespace Mambo.App.Debug;
 
@@ -160,13 +159,13 @@ internal static class NativeOverlaySmoke
             report.NativeVolume = NativeNumber(engine.Core.GetProperty("volume")) ?? 0;
             InvokeButton(player, player.ViewModel.MuteAccessibleName);
             await WaitAsync(() => session.Snapshot.IsMuted && player.ViewModel.Snapshot.IsMuted
-                && engine.Core.GetProperty("mute") is NativeValue.Flag { Value: true }, token);
+                && engine.Core.GetProperty("mute") is MpvValue.Flag { Value: true }, token);
             report.MuteButton = true;
             InvokeButton(player, player.ViewModel.MuteAccessibleName);
             await WaitAsync(() => !session.Snapshot.IsMuted && !player.ViewModel.Snapshot.IsMuted
-                && engine.Core.GetProperty("mute") is NativeValue.Flag { Value: false }, token);
+                && engine.Core.GetProperty("mute") is MpvValue.Flag { Value: false }, token);
             report.UnmuteButton = true;
-            report.NativeUnmuted = engine.Core.GetProperty("mute") is NativeValue.Flag { Value: false };
+            report.NativeUnmuted = engine.Core.GetProperty("mute") is MpvValue.Flag { Value: false };
 
             report.Stage = "真实控件暂停和跳转";
             player.ShowControlsForSmoke();
@@ -176,7 +175,7 @@ internal static class NativeOverlaySmoke
             await player.DispatchSmokeSeekAsync(2);
             await WaitAsync(() => session.Snapshot.PositionTicks >= TimeSpan.TicksPerSecond, token);
             report.SeekControl = true;
-            await VerifyViewportChangesAsync(window, player, report, HoldAsync, token);
+            await VerifyViewportChangesAsync(window, player, engine, report, HoldAsync, token);
             await VerifyVideoQualityAsync(player, session, engine, fixture, report, token);
             await VerifyFramePreviewAsync(window, player, session, engine, fixture.ReportPath, report, token);
             InvokeButton(player, player.ViewModel.PauseAccessibleName);
@@ -185,7 +184,7 @@ internal static class NativeOverlaySmoke
             report.Stage = "确认恢复后真实音频继续输出";
             var audioStart = NativeNumber(engine.Core.GetProperty("time-pos")) ?? 0;
             await WaitAsync(() => ReadAudioState(engine.Core, session.Snapshot, report)
-                && engine.Core.GetProperty("mute") is NativeValue.Flag { Value: false }
+                && engine.Core.GetProperty("mute") is MpvValue.Flag { Value: false }
                 && NativeNumber(engine.Core.GetProperty("time-pos")) is { } position && position >= audioStart + .1, token);
             report.AudioPlaybackAdvanced = true;
 
@@ -312,15 +311,28 @@ internal static class NativeOverlaySmoke
             await WaitAsync(() => player.SeekTipVisible && frame.Visibility == Visibility.Visible && frame.ActualHeight > 0 &&
                 frame.Source is WriteableBitmap { PixelWidth: > 0, PixelHeight: > 0 }, deadline.Token);
             var first = frame.Source;
+            var firstTime = player.SeekTipSeconds;
+            var duration = TimeSpan.FromTicks(session.Snapshot.DurationTicks).TotalSeconds;
+            var nearby = Math.Min(.27, .25 + 1 / duration);
+            if (!session.Snapshot.Timeline.Chapters.Any(c => c.StartTicks > .25 * session.Snapshot.DurationTicks &&
+                c.StartTicks <= nearby * session.Snapshot.DurationTicks))
+            {
+                player.DispatchSmokeSeekHover(nearby);
+                if (!ReferenceEquals(first, frame.Source) || player.SeekTipSeconds <= firstTime)
+                    throw new NativeOverlayCheckException("preview.nearby_frame_dropped");
+            }
             player.DispatchSmokeSeekHover(.52);
             player.DispatchSmokeSeekHover(.74);
             await WaitAsync(() => player.SeekTipVisible && frame.Visibility == Visibility.Visible && frame.ActualHeight > 0 &&
                 frame.Source is WriteableBitmap { PixelWidth: > 0, PixelHeight: > 0 } && !ReferenceEquals(first, frame.Source), deadline.Token);
             report.SeekFrameDecoded = true;
             await UiLabSmoke.ShotAsync(window, Path.GetDirectoryName(reportPath)!, "native-seek-preview", new UiLabReport(), deadline.Token);
+            player.DispatchSmokeSeekExit();
             player.DispatchSmokeSeekHover(.25);
-            if (!ReferenceEquals(first, frame.Source)) throw new NativeOverlayCheckException("preview.revisit_cache_miss");
-            report.SeekPreviewPositionPreserved = session.Snapshot.IsPaused && engine.Core.GetProperty("pause") is NativeValue.Flag { Value: true }
+            if (!ReferenceEquals(first, frame.Source) || player.FindName("SeekLoading").As<ProgressRing>().IsActive ||
+                player.FindName("SeekFrameBadge").As<Border>().Visibility != Visibility.Collapsed)
+                throw new NativeOverlayCheckException("preview.revisit_cache_miss");
+            report.SeekPreviewPositionPreserved = session.Snapshot.IsPaused && engine.Core.GetProperty("pause") is MpvValue.Flag { Value: true }
                 && start is { } before && NativeNumber(engine.Core.GetProperty("time-pos")) is { } after && Math.Abs(before - after) < .001;
         }
         finally { player.DispatchSmokeSeekExit(); }
@@ -337,9 +349,10 @@ internal static class NativeOverlaySmoke
             && Math.Abs(player.ViewportElement.ActualHeight - player.VideoViewportElement.ActualHeight) < .75
             && Math.Abs(surface.ActualWidth * surface.DpiScale - expected.Width) < .75
             && Math.Abs(surface.ActualHeight * surface.DpiScale - expected.Height) < .75
-            && surface.RenderTransform is CompositeTransform { ScaleX: 1, ScaleY: 1 } transform
-            && Math.Abs(transform.TranslateX * surface.DpiScale - frame.X) < .01
-            && Math.Abs(transform.TranslateY * surface.DpiScale - frame.Y) < .01
+            && surface.RenderTransform is CompositeTransform transform && transform.ScaleX == transform.ScaleY
+            && Math.Abs(transform.ScaleX - Math.Min((double)frame.Width / expected.Width, (double)frame.Height / expected.Height)) < .00001
+            && Math.Abs(2 * transform.TranslateX * surface.DpiScale + expected.Width * transform.ScaleX - (2 * frame.X + frame.Width)) < .01
+            && Math.Abs(2 * transform.TranslateY * surface.DpiScale + expected.Height * transform.ScaleY - (2 * frame.Y + frame.Height)) < .01
             && FrameInsideRoundedViewport(player);
     }
 
@@ -363,8 +376,8 @@ internal static class NativeOverlaySmoke
             && Inside(frame.X, frame.Y + frame.Height) && Inside(frame.X + frame.Width, frame.Y + frame.Height);
     }
 
-    private static async Task VerifyViewportChangesAsync(MainWindow window, PlayerOverlay player, NativeOverlayReport report,
-        Func<string, Task> holdAsync, CancellationToken token)
+    private static async Task VerifyViewportChangesAsync(MainWindow window, PlayerOverlay player, LibMpvEngine engine,
+        NativeOverlayReport report, Func<string, Task> holdAsync, CancellationToken token)
     {
         async Task ObserveAsync(string stage)
         {
@@ -373,12 +386,64 @@ internal static class NativeOverlaySmoke
             await Task.Delay(700, token);
             report.FrameInsideRoundedViewport &= FrameInsideRoundedViewport(player);
         }
+
+        async Task SlideAsync(bool open, string stage, bool reverse = false)
+        {
+            report.Stage = stage;
+            var panel = player.FindName("EpisodePanel").As<Grid>();
+            var surface = player.VideoSurface;
+            var buffer = surface.BufferSize;
+            var chain = engine.CurrentSwapChain;
+            // 当前已暂停并完成定位。合成器可移动和缩放，mpv 不应再 Present 一帧。
+            var presents = surface.LastPresentCount;
+            var stable = true;
+            var frames = 0;
+            void OnSizeRequest(int width, int height) => report.EpisodeResizeRequests++;
+            void Sample(object? sender, object args)
+            {
+                if (panel.Opacity is > 0 and < 1) frames++;
+                stable &= surface.PixelSize == buffer && ReferenceEquals(engine.CurrentSwapChain, chain) && ViewportMatched(player);
+            }
+
+            surface.PixelSizeRequested += OnSizeRequest;
+            CompositionTarget.Rendering += Sample;
+            try
+            {
+                InvokeButton(window.Shell, open && !reverse ? "展开选集" : "收起选集");
+                if (reverse)
+                {
+                    await WaitAsync(() => player.EpisodePanelCollapsed && panel.Opacity < 1, token);
+                    player.ToggleEpisodes();
+                }
+                await WaitAsync(() => player.EpisodePanelVisible == open && panel.Opacity == (open ? 1 : 0), token);
+                await player.FlushPreferencesAsync();
+                await ObserveAsync(stage);
+                report.EpisodeMotionFrames += frames;
+                if (!stable || report.EpisodeResizeRequests != 0 || !ReferenceEquals(engine.CurrentSwapChain, chain) ||
+                    surface.BufferSize != buffer || !ViewportMatched(player))
+                    throw new NativeOverlayCheckException("viewport.episode-buffer-or-aspect-changed");
+                report.EpisodePausedPresents += surface.LastPresentCount - presents;
+                if (report.EpisodePausedPresents != 0)
+                    throw new NativeOverlayCheckException("viewport.episode-redrawn-while-paused");
+                if (report.AnimationsEnabled && window.Services.GetRequiredService<WindowContext>().IsActive && frames == 0)
+                    throw new NativeOverlayCheckException("viewport.episode-no-intermediate-frame");
+            }
+            finally
+            {
+                CompositionTarget.Rendering -= Sample;
+                surface.PixelSizeRequested -= OnSizeRequest;
+            }
+        }
+
         await ObserveAsync("初始选集展开");
         var expanded = player.VideoViewportElement.ActualWidth;
         report.ExpandedCornerRadius = player.VideoSurface.EffectiveCornerRadius;
-        InvokeButton(window.Shell, "收起选集");
-        await WaitAsync(() => !player.EpisodePanelVisible && player.VideoViewportElement.ActualWidth > expanded + 180, token);
-        await ObserveAsync("选集收起");
+        await SlideAsync(true, "选集收起途中重新展开", reverse: true);
+        if (Math.Abs(player.VideoViewportElement.ActualWidth - expanded) >= 1)
+            throw new NativeOverlayCheckException("viewport.episode-reversal-width");
+        await SlideAsync(false, "选集收起");
+        if (player.VideoViewportElement.ActualWidth <= expanded + 180)
+            throw new NativeOverlayCheckException("viewport.episode-collapse-width");
         report.EpisodeCollapseViewportMatched = true;
         report.CollapsedCornerRadius = player.VideoSurface.EffectiveCornerRadius;
         report.EpisodeCornerRadiusConsistent = report.ExpandedCornerRadius == report.CollapsedCornerRadius;
@@ -397,15 +462,20 @@ internal static class NativeOverlaySmoke
         report.NearFillViewportMatched = report.NearFillCornerRadius is > 0 and < 12;
         var frame = player.VideoSurface.VideoFrame;
         var height = (int)Math.Round(player.VideoViewportElement.ActualHeight * scale);
-        report.NearFillNaturalSizePreserved = Math.Min(nearWidth, height * report.VideoAspect) <= frame.Width
-            && Math.Min(height, nearWidth / report.VideoAspect) <= frame.Height;
+        var buffer = player.VideoSurface.BufferSize;
+        var zoom = player.VideoSurface.RenderTransform.As<CompositeTransform>().ScaleX;
+        var naturalWidth = Math.Min(nearWidth, height * report.VideoAspect);
+        var naturalHeight = Math.Min(height, nearWidth / report.VideoAspect);
+        report.NearFillNaturalSizePreserved = naturalWidth <= frame.Width && naturalHeight <= frame.Height
+            && Math.Abs(naturalWidth - Math.Min(buffer.Width, buffer.Height * report.VideoAspect) * zoom) < 1
+            && Math.Abs(naturalHeight - Math.Min(buffer.Height, buffer.Width / report.VideoAspect) * zoom) < 1;
         await holdAsync("近似铺满停留供截图");
         if (player.EpisodePanelVisible || !player.EpisodePanelCollapsed)
             throw new NativeOverlayCheckException("viewport.episode-state-changed-during-capture");
         // 保持同一个窗口尺寸展开选集：即便此时黑边充足，也必须沿用收起时的小圆角。
-        InvokeButton(window.Shell, "展开选集");
-        await WaitAsync(() => player.EpisodePanelVisible && player.VideoViewportElement.ActualWidth * scale < nearWidth - 180 * scale, token);
-        await ObserveAsync("近似铺满选集展开");
+        await SlideAsync(true, "近似铺满选集展开");
+        if (player.VideoViewportElement.ActualWidth * scale >= nearWidth - 180 * scale)
+            throw new NativeOverlayCheckException("viewport.episode-expand-width");
         report.NearFillExpandedCornerRadius = player.VideoSurface.EffectiveCornerRadius;
         report.NearFillEpisodeCornerRadiusConsistent = report.NearFillExpandedCornerRadius == report.NearFillCornerRadius;
         frame = player.VideoSurface.VideoFrame;
@@ -441,7 +511,7 @@ internal static class NativeOverlaySmoke
     {
         report.Stage = "正式画质菜单与真实着色器切换";
         await WaitAsync(() => !session.Snapshot.IsSeeking && player.ViewModel.CanChangeVideoQuality &&
-            engine.Core.GetProperty("pause") is NativeValue.Flag { Value: true } &&
+            engine.Core.GetProperty("pause") is MpvValue.Flag { Value: true } &&
             NativeNumber(engine.Core.GetProperty("time-pos")) is >= 1, token);
         var position = NativeNumber(engine.Core.GetProperty("time-pos"))!.Value;
         var snapshotPosition = session.Snapshot.PositionTicks;
@@ -467,7 +537,7 @@ internal static class NativeOverlaySmoke
             AssertNativeQuality(engine.Core, mode);
             if (engine.Core.ShaderFailureVersion != shaderFailures) throw new NativeOverlayCheckException("quality.shader-rendering-failed");
             if (!session.Snapshot.IsPaused || !player.ViewModel.IsPaused ||
-                engine.Core.GetProperty("pause") is not NativeValue.Flag { Value: true })
+                engine.Core.GetProperty("pause") is not MpvValue.Flag { Value: true })
                 throw new NativeOverlayCheckException("quality.pause-state-changed");
             if (NativeNumber(engine.Core.GetProperty("time-pos")) is not { } currentPosition ||
                 Math.Abs(currentPosition - position) > .05 || Math.Abs(session.Snapshot.PositionTicks - snapshotPosition) > TimeSpan.TicksPerMillisecond * 100)
@@ -501,25 +571,25 @@ internal static class NativeOverlaySmoke
 
     private static void AssertNativeQuality(MpvCore core, VideoQualityMode mode)
     {
-        if (core.GetProperty("glsl-shaders") is not NativeValue.Array shaders)
+        if (core.GetProperty("glsl-shaders") is not MpvValue.Array shaders)
             throw new NativeOverlayCheckException("quality.native.shader-list-format");
         var standard = mode == VideoQualityMode.Standard;
-        if (core.GetProperty("scale") is not NativeValue.Text scale || scale.Value != (standard ? "lanczos" : "ewa_lanczossharp"))
+        if (core.GetProperty("scale") is not MpvValue.Text scale || scale.Value != (standard ? "lanczos" : "ewa_lanczossharp"))
             throw new NativeOverlayCheckException("quality.native.scale");
         if (NativeNumber(core.GetProperty("scale-antiring")) is not { } antiring || Math.Abs(antiring - (standard ? 0 : .6)) > .00001)
             throw new NativeOverlayCheckException("quality.native.antiring");
-        if (core.GetProperty("dscale") is not NativeValue.Text { Value: "hermite" })
+        if (core.GetProperty("dscale") is not MpvValue.Text { Value: "hermite" })
             throw new NativeOverlayCheckException("quality.native.dscale");
         // SCALER_INHERIT 的字符串形式为空；固定 libmpv 在 NODE API 中将它返回为 INT64 0。
-        if (core.GetProperty("cscale") is not (NativeValue.WholeNumber { Value: 0 } or NativeValue.Text { Value: "" }))
+        if (core.GetProperty("cscale") is not (MpvValue.WholeNumber { Value: 0 } or MpvValue.Text { Value: "" }))
             throw new NativeOverlayCheckException("quality.native.cscale-inherit");
         if (standard)
         {
             if (shaders.Values.Count != 0) throw new NativeOverlayCheckException("quality.standard.shaders-not-cleared");
-            if (core.GetProperty("glsl-shader-opts") is not NativeValue.Map { Values.Count: 0 })
+            if (core.GetProperty("glsl-shader-opts") is not MpvValue.Map { Values.Count: 0 })
                 throw new NativeOverlayCheckException("quality.standard.shader-options-not-cleared");
         }
-        else if (shaders.Values.Count != 1 || shaders.Values[0] is not NativeValue.Text shader ||
+        else if (shaders.Values.Count != 1 || shaders.Values[0] is not MpvValue.Text shader ||
             Path.GetFileName(shader.Value) != (mode == VideoQualityMode.Clear ? "Mambo_Clear.glsl" : "Mambo_Anime.glsl"))
         {
             throw new NativeOverlayCheckException("quality.native.shader-path");
@@ -533,7 +603,7 @@ internal static class NativeOverlaySmoke
 
     private static bool ReadAudioState(MpvCore core, SessionSnapshot snapshot, NativeOverlayReport report)
     {
-        report.AudioOutputDriver = core.GetProperty("current-ao") is NativeValue.Text text ? text.Value : "";
+        report.AudioOutputDriver = core.GetProperty("current-ao") is MpvValue.Text text ? text.Value : "";
         report.AudioOutputAvailable = report.AudioOutputDriver.Length > 0
             && !report.AudioOutputDriver.Equals("null", StringComparison.OrdinalIgnoreCase);
         var aid = NativeNumber(core.GetProperty("aid"));
@@ -541,24 +611,24 @@ internal static class NativeOverlaySmoke
         var id = report.SelectedAudioTrackId.ToString(CultureInfo.InvariantCulture);
         report.AudioTrackSelected = report.SelectedAudioTrackId > 0 && snapshot.SelectedAudioTrackId == id
             && snapshot.AudioTracks.Any(track => track.Id == id);
-        report.ExternalAudioTrackSelected = core.GetProperty("track-list") is NativeValue.Array tracks
-            && tracks.Values.OfType<NativeValue.Map>().Any(track =>
-                track.Values.GetValueOrDefault("type") is NativeValue.Text { Value: "audio" }
+        report.ExternalAudioTrackSelected = core.GetProperty("track-list") is MpvValue.Array tracks
+            && tracks.Values.OfType<MpvValue.Map>().Any(track =>
+                track.Values.GetValueOrDefault("type") is MpvValue.Text { Value: "audio" }
                 && NativeNumber(track.Values.GetValueOrDefault("id")) == report.SelectedAudioTrackId
-                && track.Values.GetValueOrDefault("external") is NativeValue.Flag { Value: true }
-                && track.Values.GetValueOrDefault("selected") is NativeValue.Flag { Value: true });
-        var output = core.GetProperty("audio-out-params") as NativeValue.Map;
+                && track.Values.GetValueOrDefault("external") is MpvValue.Flag { Value: true }
+                && track.Values.GetValueOrDefault("selected") is MpvValue.Flag { Value: true });
+        var output = core.GetProperty("audio-out-params") as MpvValue.Map;
         report.AudioOutputSampleRate = (int)Math.Clamp(NativeNumber(output?.Values.GetValueOrDefault("samplerate")) ?? 0, 0, int.MaxValue);
         report.AudioOutputChannels = (int)Math.Clamp(NativeNumber(output?.Values.GetValueOrDefault("channel-count")) ?? 0, 0, int.MaxValue);
         return report.AudioOutputAvailable && report.AudioTrackSelected && report.ExternalAudioTrackSelected
             && report.AudioOutputSampleRate > 0 && report.AudioOutputChannels > 0;
     }
 
-    private static double? NativeNumber(NativeValue? value) => value switch
+    private static double? NativeNumber(MpvValue? value) => value switch
     {
-        NativeValue.WholeNumber number => number.Value,
-        NativeValue.Number number when double.IsFinite(number.Value) => number.Value,
-        NativeValue.Text text when double.TryParse(text.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
+        MpvValue.WholeNumber number => number.Value,
+        MpvValue.Number number when double.IsFinite(number.Value) => number.Value,
+        MpvValue.Text text when double.TryParse(text.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
             && double.IsFinite(number) => number,
         _ => null,
     };
@@ -699,11 +769,8 @@ internal static class NativeOverlaySmoke
             return Task.FromResult(new ResolvedCandidate(entry.Candidates[candidateIndex],
                 new(sample, new Dictionary<string, string>(), 0), options.ToImmutable()));
         }
-        public Task<ImmutableArray<ResolvedSubtitle>> ResolveSubtitlesAsync(AccountSession account, PreparedEntry entry, ResolvedCandidate selectedCandidate, CancellationToken cancellationToken)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            return Task.FromResult(ImmutableArray<ResolvedSubtitle>.Empty);
-        }
+        public IAsyncEnumerable<ResolvedSubtitle> ResolveSubtitlesAsync(AccountSession account, PreparedEntry entry,
+            ResolvedCandidate selectedCandidate, CancellationToken cancellationToken) => AsyncEnumerable.Empty<ResolvedSubtitle>();
         public Task ReleaseSubtitlesAsync(ImmutableArray<ResolvedSubtitle> subtitles) => Task.CompletedTask;
     }
 
@@ -774,6 +841,9 @@ internal sealed class NativeOverlayReport
     public bool RestoredViewportMatched { get; set; }
     public bool EpisodeCollapseViewportMatched { get; set; }
     public bool EpisodeExpandViewportMatched { get; set; }
+    public int EpisodeMotionFrames { get; set; }
+    public int EpisodeResizeRequests { get; set; }
+    public uint EpisodePausedPresents { get; set; }
     public bool ResizeViewportMatched { get; set; }
     public bool NativeReleaseBeforeShellAwait { get; set; }
     public bool FrozenFaceRenderingObserved { get; set; }

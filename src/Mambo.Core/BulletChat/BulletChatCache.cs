@@ -37,10 +37,18 @@ public sealed class BulletChatCache(AppPaths paths, TimeProvider? clock = null)
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or AppException) { }
     }
 
-    public void Clear()
+    public void Clear(CancellationToken cancellationToken = default)
     {
-        try { foreach (var file in Directory.EnumerateFiles(paths.BulletChatCache, "*.json")) Delete(file); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        try
+        {
+            foreach (var file in paths.BulletChatFiles())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                file.Delete();
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        { throw new AppException(new(AppErrorKind.Persistence, ErrorCodes.PersistenceFailed, "无法清除弹幕缓存，请检查文件占用或权限。", true)); }
     }
 
     // 每个进程清一次早已过期的文件，避免缓存目录只增不减。
@@ -49,8 +57,8 @@ public sealed class BulletChatCache(AppPaths paths, TimeProvider? clock = null)
         try
         {
             var limit = clock.GetUtcNow().UtcDateTime - Retention;
-            foreach (var file in Directory.EnumerateFiles(paths.BulletChatCache, "*.json"))
-                if (File.GetLastWriteTimeUtc(file) < limit) Delete(file);
+            foreach (var file in paths.BulletChatFiles())
+                if (file.LastWriteTimeUtc < limit) Delete(file.FullName);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }

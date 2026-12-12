@@ -3,6 +3,7 @@ using System.Globalization;
 using CommunityToolkit.Mvvm.Messaging;
 using Mambo.Core.Contracts;
 using Mambo.Core.Networking;
+using Mambo.Core.Reliability;
 using Mambo.Core.Session;
 
 namespace Mambo.Core.Data;
@@ -14,6 +15,7 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
     private readonly AccountContext accounts;
     private readonly EmbyApi api;
     private readonly RequestScheduler requests;
+    private readonly StopOutbox outbox;
     private readonly QueryCache cache;
     private readonly IUiScheduler scheduler;
     private readonly IMessenger messenger;
@@ -27,9 +29,10 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
     private bool disposed;
 
     public LibraryService(AccountContext accounts, EmbyApi api, RequestScheduler requests, QueryCache cache,
-        IUiScheduler scheduler, IMessenger messenger)
+        IUiScheduler scheduler, IMessenger messenger, StopOutbox outbox)
     {
         this.accounts = accounts; this.api = api; this.requests = requests;
+        this.outbox = outbox;
         this.cache = cache; this.scheduler = scheduler; this.messenger = messenger;
         accounts.Changed += AccountChanged;
         messenger.Register<LibraryService, PlaybackStopped>(this, static (service, message) => service.Stopped(message));
@@ -42,7 +45,7 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
         {
             var response = await GetItemsAsync(account, RequestPriority.Foreground, token,
                 ("Recursive", "true"), ("IncludeItemTypes", "Movie,Series,Video"), ("SortBy", "Random"),
-                ("Limit", "32"), ("Fields", EmbyApi.ResumeFields + ",RunTimeTicks,CommunityRating,ProductionYear,OfficialRating"));
+                ("Limit", "32"), ("Fields", EmbyApi.HeroFields));
             var items = (await MapItemsAsync(account, response.Items ?? [], null, token)).Where(item => !item.Images.IsEmpty).ToArray();
             Random.Shared.Shuffle(items);
             return items.OrderBy(item => item.Images.Any(image => image.Kind == ImageKind.Backdrop) ? 0 :
@@ -52,8 +55,7 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
         Observe("continue", "", async (account, token) =>
         {
             var response = await GetItemsAsync(account, RequestPriority.Foreground, token, ResumeParameters(0, 16));
-            return (await MapItemsAsync(account, response.Items ?? [], null, token)).Where(Resumable)
-                .DistinctBy(item => item.SeriesId ?? item.Id, StringComparer.Ordinal).ToImmutableArray();
+            return await ResumeCardsAsync(account, response.Items ?? [], home: true, token).ConfigureAwait(false);
         }, scope: scopeToken);
     public IQuery<ImmutableArray<MediaItem>> ObserveLatest(string libraryId, CancellationToken scopeToken = default) =>
         Observe("latest", libraryId, async (account, token) =>
@@ -134,7 +136,8 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
         using var scope = Scope(account, cancellationToken);
         await requests.RunAsync(async ct =>
         {
-            await api.ClearResumeAsync(account, itemId, ct).ConfigureAwait(false);
+            await outbox.ClearResumeAsync(account, itemId, inner => api.ClearResumeAsync(account, itemId, inner), ct)
+                .ConfigureAwait(false);
             return true;
         }, RequestPriority.Foreground, idempotent: false, scopeToken: scope.Token).ConfigureAwait(false);
         await InvalidateResumeAsync(account, itemId).ConfigureAwait(false);
@@ -173,11 +176,11 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
         IQuery<QueryPage<MediaItem>> first = account is null ? new ObservableQuery<QueryPage<MediaItem>>(scheduler,
             _ => Task.FromException<QueryPage<MediaItem>>(NotLoggedIn()), cancellation.Token) :
             cache.Observe(new(account.Scope, kind, args + "|size=" + Number(pageSize)), account,
-                ct => PageAsync(account, fetch, 0, pageSize, libraryId, searchTerm, ImmutableHashSet<string>.Empty, ct), scopeToken: cancellation.Token);
+                ct => PageAsync(account, fetch, 0, pageSize, libraryId, searchTerm, kind, ImmutableHashSet<string>.Empty, ct), scopeToken: cancellation.Token);
         var initial = first.IsInitialized ? first.Current : null;
         var observation = new PageObservation(this, account, kind, args, cancellation, first, scheduler, pageSize, initial,
             (offset, seen, token) => account is null ? Task.FromException<QueryPage<MediaItem>>(NotLoggedIn()) :
-                PageAsync(account, fetch, offset, pageSize, libraryId, searchTerm, seen, token),
+                PageAsync(account, fetch, offset, pageSize, libraryId, searchTerm, kind, seen, token),
             libraryId is not null && kind is "library-first" or "library" ? () => InvalidateScans(account, libraryId) : null);
         Register(observation);
         if (initial is null) Start(() => observation.LoadMoreAsync(CancellationToken.None));
@@ -194,7 +197,7 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
 
     private async Task<QueryPage<MediaItem>> PageAsync(AccountSession account,
         Func<AccountSession, int, int, CancellationToken, Task<EmbyItems>> fetch, int offset, int pageSize,
-        string? libraryId, string? searchTerm, ImmutableHashSet<string> seen, CancellationToken token)
+        string? libraryId, string? searchTerm, string kind, ImmutableHashSet<string> seen, CancellationToken token)
     {
         var known = seen.ToBuilder();
         var totalUnknown = false;
@@ -203,8 +206,8 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
             token.ThrowIfCancellationRequested();
             var response = await fetch(account, offset, pageSize, token).ConfigureAwait(false);
             var raw = response.Items ?? [];
-            if (raw.Length > pageSize || response.TotalRecordCount < 0) throw InvalidResponse();
-            var next = checked(offset + raw.Length);
+            if (raw.Length > pageSize || response.TotalRecordCount < 0 || offset > int.MaxValue - raw.Length) throw InvalidResponse();
+            var next = offset + raw.Length;
             var more = response.TotalRecordCount is { } total ? next < total : raw.Length == pageSize;
             if (raw.Length == 0 && more) throw InvalidResponse();
             if (searchTerm is not null)
@@ -214,8 +217,11 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
             }
             var candidates = libraryId is not null ? raw.Where(item =>
                 EmbyMapper.Kind(item.Type) is MediaKind.Movie or MediaKind.Series or MediaKind.Video).ToArray() : raw;
-            var mapped = await MapItemsAsync(account, candidates, libraryId, token).ConfigureAwait(false);
+            var mapped = kind == "recent"
+                ? await ResumeCardsAsync(account, candidates, home: false, token, known).ConfigureAwait(false)
+                : await MapItemsAsync(account, candidates, libraryId, token).ConfigureAwait(false);
             var distinct = mapped.Where(item => known.Add(item.Id)).ToImmutableArray();
+            if (kind == "episodes") more = EmbyEpisodeReader.HasMore(offset, raw.Length, response.TotalRecordCount, !distinct.IsEmpty);
             totalUnknown |= distinct.Length != raw.Length;
             if (!distinct.IsEmpty || !more)
                 return new LibraryPage(distinct, totalUnknown ? null : response.TotalRecordCount, more, known.ToImmutable()) { NextOffset = next };
@@ -280,23 +286,77 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
     private Task<EmbyItems> GetItemsAsync(AccountSession account, RequestPriority priority, CancellationToken token,
         params (string Name, string Value)[] parameters) => requests.RunAsync(ct => api.ItemsAsync(account,
             "Users/" + EmbyApi.Escape(account.Secret.UserId) + "/Items?" + Query(parameters), ct), priority, scopeToken: token);
-    private async Task<MediaItem> FetchDetailAsync(AccountSession account, string itemId, RequestPriority priority, CancellationToken token)
+    private Task<MediaItem> FetchDetailAsync(AccountSession account, string itemId, RequestPriority priority, CancellationToken token)
+        => FetchDetailAsync(account, itemId, priority, null, token);
+
+    private async Task<MediaItem> FetchDetailAsync(AccountSession account, string itemId, RequestPriority priority,
+        Action<UserDataState>? onProgress, CancellationToken token)
     {
         ValidateId(itemId);
         var dto = await requests.RunAsync(ct => api.DetailAsync(account, itemId, ct), priority, scopeToken: token).ConfigureAwait(false);
+        if (dto.Id != itemId) throw InvalidResponse();
         MediaItem? series = null;
         if (dto.Type?.Equals("Episode", StringComparison.OrdinalIgnoreCase) == true && EmbyMapper.Identity(dto.SeriesId) is { } seriesId && seriesId != itemId)
-            series = await SeriesImagesAsync(account, seriesId, token).ConfigureAwait(false);
-        return EmbyMapper.Item(dto, series: series) ?? throw InvalidResponse();
+        {
+            try { series = await SeriesImagesAsync(account, seriesId, token).ConfigureAwait(false); }
+            catch (AppException error) when (onProgress is not null && error.Error.Kind != AppErrorKind.Auth && !token.IsCancellationRequested)
+            { /* 只在停播回读时允许缺少父剧图片，保留可信的单集状态。 */ }
+        }
+        var item = EmbyMapper.Item(dto, series: series) ?? throw InvalidResponse();
+        if (onProgress is null) return item;
+        if (dto.UserData?.PlaybackPositionTicks is >= 0) onProgress(item.UserData);
+        else if (cache.FindItem(account, itemId) is { } previous) item = item with { UserData = previous.UserData };
+        return item;
     }
     private Task<MediaItem> SeriesImagesAsync(AccountSession account, string seriesId, CancellationToken token) =>
         cache.FetchAsync(new(account.Scope, "series-images", seriesId), account, async ct =>
         {
-            var dto = await requests.RunAsync(requestToken => api.DetailAsync(account, seriesId, requestToken),
+            var dto = await requests.RunAsync(requestToken => api.SeriesArtworkAsync(account, seriesId, requestToken),
                 RequestPriority.Visible, scopeToken: ct).ConfigureAwait(false);
-            if (EmbyMapper.Kind(dto.Type) != MediaKind.Series) throw InvalidResponse();
+            if (dto.Id != seriesId || EmbyMapper.Kind(dto.Type) != MediaKind.Series) throw InvalidResponse();
             return EmbyMapper.Item(dto) ?? throw InvalidResponse();
         }, token);
+
+    private async Task<ImmutableArray<MediaItem>> ResumeCardsAsync(AccountSession account, EmbyItem[] rows,
+        bool home, CancellationToken token, ImmutableHashSet<string>.Builder? known = null)
+    {
+        var cards = ImmutableArray.CreateBuilder<MediaItem>(rows.Length);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var missing = new List<(int Index, EmbyItem Row, string SeriesId)>();
+        foreach (var row in rows)
+        {
+            if (EmbyMapper.Item(row) is not { } item || known?.Contains(item.Id) == true) continue;
+            if (home && !Resumable(item)) continue;
+            if (!seen.Add(home ? item.SeriesId ?? item.Id : item.Id)) continue;
+            cards.Add(item);
+            // 续播横卡优先使用单集自己的剧照。父级 Primary 不等同于单集剧照。
+            if (item.Kind == MediaKind.Episode && item.SeriesId is { } seriesId && seriesId != item.Id &&
+                (item.SeriesName is null || !item.Images.Any(image => image.Kind == ImageKind.Primary && image.ItemId == item.Id)))
+                missing.Add((cards.Count - 1, row, seriesId));
+        }
+        if (missing.Count == 0) return cards.DrainToImmutable();
+
+        // 同一页先去重再补图，所有可选请求共用等待预算。其他详情观察可继续共用在途读取。
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
+        budget.CancelAfter(TimeSpan.FromSeconds(3));
+        var parents = missing.Select(x => x.SeriesId).Distinct(StringComparer.Ordinal)
+            .ToDictionary(id => id, FetchOptionalAsync, StringComparer.Ordinal);
+        await Task.WhenAll(parents.Values).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        foreach (var (index, row, id) in missing)
+            if (await parents[id].ConfigureAwait(false) is { } parent)
+                cards[index] = EmbyMapper.Item(row, series: parent)!;
+        return cards.DrainToImmutable();
+
+        async Task<MediaItem?> FetchOptionalAsync(string id)
+        {
+            try { return await SeriesImagesAsync(account, id, budget.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (budget.IsCancellationRequested && !token.IsCancellationRequested) { return null; }
+            catch (AppException error) when (error.Error.Kind is AppErrorKind.Network or AppErrorKind.Server or AppErrorKind.Contract)
+            { return null; }
+        }
+    }
+
     private async Task<ImmutableArray<MediaItem>> MapItemsAsync(AccountSession account, EmbyItem[] items, string? libraryId, CancellationToken token)
     {
         var mapped = await Task.WhenAll(items.Select(async dto =>
@@ -394,41 +454,6 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
         }
         foreach (var item in old) item.Cancel();
     }
-    private void Stopped(PlaybackStopped message)
-    {
-        var account = accounts.Current;
-        if (account is null) return;
-        lock (gate) scans.Clear();
-        bool Related(string kind, string args) => kind is "continue" or "recent" or "library-first" or "library" ||
-            kind == "detail" && args == message.ItemId || kind == "nextup" && args == message.SeriesId ||
-            kind == "episodes" && message.SeasonId is not null && args.StartsWith(message.SeasonId + "|", StringComparison.Ordinal);
-        cache.Invalidate(key => key.Scope == account.Scope && Related(key.Kind, key.Args));
-        Observation[] active;
-        lock (gate) active = observations.Where(item => ReferenceEquals(item.Account, account) &&
-            item.IsPaged && Related(item.Kind, item.Args + "|")).ToArray();
-        foreach (var item in active) item.Refresh();
-    }
-
-    private async Task InvalidateResumeAsync(AccountSession account, string itemId)
-    {
-        lock (gate) scans.Clear();
-        bool Related(string kind, string args) => kind is "continue" or "recent" or "library-first" or "library" or "nextup" or "episodes" ||
-            kind == "detail" && args == itemId;
-        cache.Invalidate(key => key.Scope == account.Scope && Related(key.Kind, key.Args));
-        Observation[] activePaged;
-        Observation[] activeResume;
-        lock (gate)
-        {
-            activePaged = observations.Where(item => ReferenceEquals(item.Account, account) &&
-                item.IsPaged && Related(item.Kind, item.Args + "|")).ToArray();
-            activeResume = observations.Where(item => ReferenceEquals(item.Account, account) &&
-                item.Kind is "continue" or "recent").ToArray();
-        }
-        foreach (var item in activePaged)
-            if (item.Kind != "recent") item.Refresh();
-        var refreshes = activeResume.Select(item => AwaitAsync(item.RefreshTrackedAsync)).ToArray();
-        if (refreshes.Length > 0) await Task.WhenAll(refreshes).ConfigureAwait(false);
-    }
     public void Dispose()
     {
         Observation[] all;
@@ -453,7 +478,7 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
     private static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
     private static (string, string)[] ResumeParameters(int offset, int count) =>
     [("Recursive", "true"), ("SortBy", "DatePlayed"), ("SortOrder", "Descending"), ("Filters", "IsResumable"),
-        ("IncludeItemTypes", "Movie,Episode,Video"), ("Fields", EmbyApi.ResumeFields + ",RunTimeTicks"), ("StartIndex", Number(offset)), ("Limit", Number(count))];
+        ("IncludeItemTypes", "Movie,Episode,Video"), ("Fields", EmbyApi.ResumeFields), ("StartIndex", Number(offset)), ("Limit", Number(count))];
     private static bool Resumable(MediaItem item) => !item.UserData.Played && item.UserData.PlaybackPositionTicks > 0 &&
         (item.RunTimeTicks is not > 0 || item.UserData.PlaybackPositionTicks < item.RunTimeTicks);
     private static string QueryArgs(string library, LibraryQuery query)
@@ -499,7 +524,7 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
         public AccountSession? Account { get; } = account;
         public string Kind { get; } = kind;
         public string Args { get; } = args;
-        public virtual bool IsPaged => false;
+        public virtual void UpdateProgress(MediaProgress progress) { }
         public void Cancel() { lock (lifecycleGate) { if (!Disposed) Lifetime.Cancel(); } }
         public abstract void Refresh();
         public abstract Task RefreshTrackedAsync();
@@ -563,7 +588,7 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
             QueryPage<MediaItem> page;
             if (offset == 0)
             {
-                if (!useUpdate && (query.IsInitialized || !first.IsInitialized))
+                if (!useUpdate && (query.IsRefreshing || query.IsInitialized || !first.IsInitialized))
                     await first.RefreshAsync(token).ConfigureAwait(false);
                 if (first.Error is { } error) throw new AppException(error);
                 page = first.Current ?? throw InvalidResponse();
@@ -590,7 +615,8 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
             if (Disposed || Lifetime.IsCancellationRequested || first.IsRefreshing || query.IsLoading) return;
             lock (sync)
             {
-                if (ReferenceEquals(first.Current, lastFirst) && Equals(first.Error, lastError)) return;
+                var current = first.Current;
+                if (ReferenceEquals(current?.Original ?? current, lastFirst?.Original ?? lastFirst) && Equals(first.Error, lastError)) return;
                 lastFirst = first.Current; lastError = first.Error; consumeUpdate = true;
             }
             Refresh();
@@ -601,7 +627,10 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
             FirstUpdated(first, EventArgs.Empty);
             Updated?.Invoke(this, args);
         }
-        public override bool IsPaged => true;
+        public override void UpdateProgress(MediaProgress progress)
+        {
+            if (Kind != "recent") query.UpdateItems(progress.Apply);
+        }
         public ImmutableArray<MediaItem> Items => query.Items;
         public PagedItemsSnapshot<MediaItem> ItemsSnapshot => query.ItemsSnapshot;
         public int? TotalCount => query.TotalCount;
@@ -618,7 +647,13 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
         }
         public Task LoadMoreAsync(CancellationToken cancellationToken = default) => query.LoadMoreAsync(cancellationToken);
         public override void Refresh() { if (!Disposed && !Lifetime.IsCancellationRequested) Start(() => RefreshAsync(CancellationToken.None)); }
-        public override Task RefreshTrackedAsync() => Disposed || Lifetime.IsCancellationRequested ? Task.CompletedTask : RefreshAsync(CancellationToken.None);
+        public override Task RefreshTrackedAsync()
+        {
+            if (Disposed || Lifetime.IsCancellationRequested) return Task.CompletedTask;
+            // 已作废最近播放首页。在途刷新可能刚被取消，不能再等它完成。
+            lock (sync) consumeUpdate = false;
+            return query.ReloadAfterInvalidationAsync();
+        }
         protected override void Release() { first.Updated -= FirstUpdated; query.Updated -= QueryUpdated; Updated = null; query.Dispose(); first.Dispose(); }
     }
 }

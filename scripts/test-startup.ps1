@@ -9,13 +9,15 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'resolve-app-dir.ps1')
+. (Join-Path $PSScriptRoot 'check-lifetime.ps1')
 $startupRepository = [IO.Path]::GetFullPath((Split-Path $PSScriptRoot -Parent))
 $startupRunRoot = Join-Path $startupRepository ('artifacts/startup-validation/' + [Guid]::NewGuid().ToString('N'))
 $startupOldFake = $env:MAMBO_FAKE
 $startupOldReport = $env:MAMBO_STARTUP_REPORT
 $startupRecords = [Collections.Generic.List[object]]::new()
 $startupSummary = [ordered]@{
-    schemaVersion = 1
+    schemaVersion = 3
+    runId = Split-Path $startupRunRoot -Leaf
     status = 'NotRun'
     reason = $null
     scope = '每轮为新进程、当前 Windows 账号与已有查询快照；不清空操作系统文件缓存，不输出账号身份或内容。'
@@ -59,52 +61,35 @@ function Read-StartupNumber($Value) {
 function Read-StartupReport([string]$Path, $Record) {
     # Read only the explicit diagnostic report. Never read credentials, cache contents or logs.
     $report = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
-    if ($report.Status -notin @('Measured', 'Unsupported', 'Failed') -or
-        $report.Reason -notmatch '^(?:[A-Za-z][A-Za-z0-9_.]{0,95})?$' -or
-        $report.WindowTargetMet -isnot [bool] -or $report.CachedHomeTargetMet -isnot [bool]) {
+    if ($report.SchemaVersion -ne 4 -or $report.Status -notin @('Measured', 'Unsupported', 'Failed') -or
+        $report.Reason -notmatch '^(?:[A-Za-z][A-Za-z0-9_.]{0,95})?$') {
         throw [FormatException]::new('启动报告状态字段无效。')
     }
-    $Record.Status = [string]$report.Status
     $Record.Reason = [string]$report.Reason
-    $Record.WindowLoadedMilliseconds = Read-StartupNumber $report.WindowLoadedMilliseconds
-    $Record.HomeContentMilliseconds = Read-StartupNumber $report.HomeContentMilliseconds
-    $Record.RestoredSnapshotsAtHomeContent = Read-StartupNumber $report.RestoredSnapshotsAtHomeContent
-    $Record.RestoredHomeCardsVisibleAtFirstContent = Read-StartupNumber $report.RestoredHomeCardsVisibleAtFirstContent
-    # Older published probes lack these supplemental diagnostics; null means not collected.
-    if ($report.PSObject.Properties['HomeIsLoadedAtFirstContent']) {
-        if ($report.HomeIsLoadedAtFirstContent -isnot [bool]) { throw [FormatException]::new('首页布局报告字段无效。') }
-        $Record.HomeIsLoadedAtFirstContent = $report.HomeIsLoadedAtFirstContent
+    $Record.Status = $Record.TargetResult = [string]$report.Status
+    foreach ($key in 'WindowLoadedMilliseconds','HomeContentMilliseconds','HomePagesCreated',
+            'VisibleHomeCardsAtFirstContent','RestoredHomeCardsVisibleAtFirstContent') {
+        $Record[$key] = Read-StartupNumber $report.$key
     }
-    foreach ($countField in @('RealizedHomeCardsAtFirstContent', 'VisibleHomeCardsAtFirstContent')) {
-        if ($report.PSObject.Properties[$countField]) { $Record[$countField] = Read-StartupNumber $report.$countField }
+    if ($Record.Status -ne 'Measured') { return }
+    if ($Record.WindowLoadedMilliseconds -eq 0 -or $Record.WindowLoadedMilliseconds -gt $Record.HomeContentMilliseconds -or
+        $Record.HomePagesCreated -ne 1 -or $Record.RestoredHomeCardsVisibleAtFirstContent -gt $Record.VisibleHomeCardsAtFirstContent) {
+        throw [FormatException]::new('首屏时间、首页构造次数或可见卡片计数不一致。')
     }
-    $Record.WindowTargetMet = $report.WindowTargetMet
-    $Record.CachedHomeTargetMet = $report.CachedHomeTargetMet
-    $Record.Phases = [ordered]@{}
-    foreach ($phase in $report.Phases.PSObject.Properties) {
-        if ($phase.Name -notmatch '^[A-Za-z][A-Za-z0-9]{0,63}$') { throw [FormatException]::new('启动报告阶段名称无效。') }
-        $Record.Phases[$phase.Name] = Read-StartupNumber $phase.Value
-    }
-    if ($Record.Status -eq 'Measured') {
-        if ($Record.WindowLoadedMilliseconds -eq 0 -or $Record.HomeContentMilliseconds -eq 0) { throw [FormatException]::new('启动报告未给出实际采样。') }
-        $windowMet = $Record.WindowLoadedMilliseconds -le 600
-        $cacheMet = $Record.RestoredHomeCardsVisibleAtFirstContent -gt 0 -and $Record.HomeContentMilliseconds -le 800
-        if ($Record.WindowTargetMet -ne $windowMet -or $Record.CachedHomeTargetMet -ne $cacheMet) { throw [FormatException]::new('启动报告目标与数字不一致。') }
-        $Record.TargetResult = if ($windowMet -and $cacheMet) { 'Passed' } else { 'ResultsFailed' }
-        if ($Record.TargetResult -eq 'ResultsFailed') {
-            $Record.TargetReason = if ($Record.RestoredHomeCardsVisibleAtFirstContent -eq 0) { 'NoVisibleRestoredHomeCards' }
-                elseif (-not $windowMet -and -not $cacheMet) { 'BothTargetsMissed' }
-                elseif (-not $windowMet) { 'WindowTargetMissed' }
-                else { 'CachedHomeTargetMissed' }
-        }
-    }
-    else { $Record.TargetResult = $Record.Status }
+    $Record.WindowTargetMet = $Record.WindowLoadedMilliseconds -le $startupSummary.windowTargetMilliseconds
+    $Record.CachedHomeTargetMet = $Record.RestoredHomeCardsVisibleAtFirstContent -gt 0 -and
+        $Record.HomeContentMilliseconds -le $startupSummary.cachedHomeTargetMilliseconds
+    $Record.TargetResult = if ($Record.WindowTargetMet -and $Record.CachedHomeTargetMet) { 'Passed' } else { 'ResultsFailed' }
 }
 
 try {
     if (-not $IsWindows) { throw '启动验收需要 Windows。' }
     $AppDirectory = Resolve-MamboAppDirectory -AppDirectory $AppDirectory -Aot:$Aot
     $startupExecutable = Assert-StartupRepositoryPath (Join-Path $AppDirectory 'Mambo.exe')
+    # 本项目的 Debug 同样禁用动态代码。检查输出目录，避免把托管启动器当成 AOT。
+    if ($Aot -and (Test-Path -LiteralPath (Join-Path $AppDirectory 'Mambo.dll'))) {
+        throw [FormatException]::new('请为 -Aot 指定独立的 Native AOT 发布目录。')
+    }
     $startupRunRoot = Assert-StartupRepositoryPath $startupRunRoot
     if (Test-Path -LiteralPath $startupRunRoot) { throw '启动验收轮次目录已存在。' }
     [IO.Directory]::CreateDirectory($startupRunRoot) | Out-Null
@@ -117,17 +102,14 @@ try {
             Status = 'Failed'
             Reason = 'ReportNotWritten'
             TargetResult = 'Failed'
-            TargetReason = $null
             WindowLoadedMilliseconds = 0L
             HomeContentMilliseconds = 0L
-            RestoredSnapshotsAtHomeContent = 0L
             RestoredHomeCardsVisibleAtFirstContent = 0L
-            HomeIsLoadedAtFirstContent = $null
-            RealizedHomeCardsAtFirstContent = $null
             VisibleHomeCardsAtFirstContent = $null
+            HomePagesCreated = $null
+            LastLifetimeStage = $null
             WindowTargetMet = $false
             CachedHomeTargetMet = $false
-            Phases = [ordered]@{}
             ProcessId = $null
             ProcessExited = $false
             ProcessExitCode = $null
@@ -145,10 +127,20 @@ try {
             if (-not $process.WaitForExit(45000)) { throw [TimeoutException]::new('启动验收进程超时。') }
             $record.ProcessExited = $true
             $record.ProcessExitCode = $process.ExitCode
+            $lifetimePath = Assert-StartupRepositoryPath ([IO.Path]::ChangeExtension($reportPath, '.lifetime.json'))
+            $lifetime = $null
+            if (Test-Path -LiteralPath $lifetimePath -PathType Leaf) {
+                $stage = 'LifetimeRead'
+                $lifetime = Read-MamboLifetime $lifetimePath
+                $record.LastLifetimeStage = $lifetime.LastStage
+            }
             $stage = 'ReportRead'
             if (-not (Test-Path -LiteralPath $reportPath -PathType Leaf)) { throw [IO.FileNotFoundException]::new('启动验收未生成报告。') }
             $null = Assert-StartupRepositoryPath $reportPath
             Read-StartupReport $reportPath $record
+            if ($record.Status -ne 'Failed' -and ($null -eq $lifetime -or -not $lifetime.Passed)) {
+                $record.Status = 'Failed'; $record.TargetResult = 'Failed'; $record.Reason = 'ShutdownTraceIncomplete'
+            }
             if ($process.ExitCode -ne 0) { $record.Status = 'Failed'; $record.TargetResult = 'Failed'; $record.Reason = 'ProcessExitNonZero' }
         }
         catch {
@@ -183,7 +175,7 @@ try {
             }
         }
         if ($record.Status -eq 'Measured') {
-            Write-Host "启动采样 $run/$Runs：窗口 $($record.WindowLoadedMilliseconds)ms；首页 $($record.HomeContentMilliseconds)ms；恢复快照 $($record.RestoredSnapshotsAtHomeContent)；目标结果 $($record.TargetResult)"
+            Write-Host "启动采样 $run/$Runs：窗口 $($record.WindowLoadedMilliseconds)ms；首页 $($record.HomeContentMilliseconds)ms；可见缓存卡片 $($record.RestoredHomeCardsVisibleAtFirstContent)；目标结果 $($record.TargetResult)"
         }
         else { Write-Host "启动采样 $run/$Runs：$($record.Status) / $($record.Reason)；缓存首页目标未完成测量。" }
     }

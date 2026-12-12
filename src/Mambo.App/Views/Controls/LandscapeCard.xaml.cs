@@ -107,7 +107,7 @@ public sealed partial class LandscapeCard : CardBase
 
     private async void OnPlayClick(object sender, RoutedEventArgs e)
     {
-        if (!removing && Item is { } item && CardActions.Current is { } actions) await actions.PlayAsync(item.Id);
+        if (!removing && Item is { } item && CardActions.Current is { } actions) await actions.PlayAsync(item.Item);
     }
 
     private async void OnRemoveClick(object sender, RoutedEventArgs e)

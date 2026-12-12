@@ -178,8 +178,19 @@ public sealed partial class PlaybackSession
         SubtitleTracks = MenuTracks(entry.SubtitleTracks, snapshot.SelectedSubtitleTrackId),
     });
 
-    private static ImmutableArray<TrackInfo> MenuTracks(ImmutableArray<TrackInfo> tracks, string? selected) => tracks
-        .OrderByDescending(track => track.Id == selected).ThenByDescending(track => track.Source == TrackSource.Local).Take(32).ToImmutableArray();
+    private static ImmutableArray<TrackInfo> MenuTracks(ImmutableArray<TrackInfo> tracks, string? selected)
+    {
+        const int limit = 32;
+        // 自动匹配保留原生顺序，菜单仅将本地字幕前置，手选不能改变循环顺序。
+        if (tracks.Any(track => track.Source == TrackSource.Local))
+            tracks = tracks.OrderByDescending(track => track.Source == TrackSource.Local).ToImmutableArray();
+        if (tracks.Length <= limit) return tracks;
+        var menu = tracks.Slice(0, limit);
+        if (selected is not null)
+            for (var i = limit; i < tracks.Length; i++)
+                if (tracks[i].Id == selected) return menu.SetItem(limit - 1, tracks[i]);
+        return menu;
+    }
 
     private static SubtitleStyleKind StyleKind(string? codec) => codec?.ToLowerInvariant().TrimStart('.') switch
     {
@@ -294,7 +305,8 @@ public sealed partial class PlaybackSession
                 try
                 {
                     // 导入项目上的常规选择需要压住其采用项，跨剧的选择则仍按整剧保存。
-                    if (kind == TrackKind.Subtitle && (entry.LocalFiles.Count > 0 || localId is not null))
+                    if (kind == TrackKind.Subtitle && (localId is not null || !string.IsNullOrWhiteSpace(entry.Prepared.Entry.SeriesId) &&
+                        (entry.LocalFiles.Count > 0 || preferences.Get(account, entry.Prepared.Entry, kind, trackEpoch, exactItem: true) is not null)))
                         await preferences.SaveAsync(account, entry.Prepared.Entry, kind, choice, trackEpoch, true, account.Token).ConfigureAwait(false);
                     if (localId is null)
                         await preferences.SaveAsync(account, entry.Prepared.Entry, kind, choice, trackEpoch, false, account.Token).ConfigureAwait(false);

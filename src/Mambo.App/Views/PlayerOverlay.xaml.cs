@@ -25,6 +25,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     private readonly IPlaybackSession session;
     private readonly WindowContext window;
     private readonly ToastService toasts;
+    private readonly long accountGeneration;
     private readonly ISettingsService settings;
     private readonly IBulletChatService bulletChat;
     private readonly DispatcherQueueTimer clock;
@@ -34,8 +35,8 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     private readonly WindowMotionObserver motionObserver;
     private readonly PopupTransition bigPlayTransition;
     private readonly PopupTransition upNextTransition;
-    private readonly PopupTransition episodeTransition;
-    private readonly long episodeVisibilityToken;
+    private readonly PopupTransition episodeGridTransition;
+    private readonly PopupTransition episodeListTransition;
     private bool episodesAvailable;
     private readonly List<WeakReference<Button>> episodeButtons = [];
     private readonly List<(UIElement Element, RoutedEvent Event, object Handler)> routedHandlers = [];
@@ -52,7 +53,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     private CompositionGeometricClip? viewportClip;
     private bool openingAnimationRunning;
     private bool bufferingAnimationRunning;
-    private long hintUntil;
+    private long? hintUntil;
     private bool hintFading;
     private bool transitionActive;
     private bool episodePanelCollapsed;
@@ -78,31 +79,30 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     private bool volumePopupPointerInside;
     private double seekTipSeconds;
 
-    public PlayerOverlay(IPlaybackSession session, WindowContext window, ToastService toasts, ISettingsService settings, IBulletChatService bulletChat)
+    public PlayerOverlay(IPlaybackSession session, WindowContext window, ToastService toasts, ISettingsService settings, IBulletChatService bulletChat,
+        PlaybackLaunchHint? launchHint = null)
     {
         this.session = session;
         this.window = window;
         this.toasts = toasts;
+        accountGeneration = toasts.AccountGeneration;
         this.settings = settings;
         this.bulletChat = bulletChat;
-        ViewModel = new(session);
+        ViewModel = new(session, launchHint);
         if (session is ILocalPlaybackImages local) localSeekImages = new(local.Images);
         InitializeComponent();
         Surface.EffectiveCornerRadiusChanged += OnEffectiveCornerRadiusChanged;
-        SubtitlesPanel.EnableSubtitleControls(session);
         BulletChatPanel.Initialize(bulletChat, settings, () => ViewModel.Snapshot.Entry is { } entry ? entry.SeriesName ?? entry.Title : null);
         BulletChatView.Apply(settings.Current.BulletChat);
         episodePanelCollapsed = settings.Current.EpisodePanelCollapsed;
+        useEpisodeGrid = settings.Current.UseEpisodeGrid;
         motionObserver = new(window, DispatcherQueue, OnMotionChanged);
         // 大播放钮在控制层里，只淡变；即将播放卡片是独立弹层，带 4 DIP 位移。
         bigPlayTransition = new(BigPlay, rise: 0);
         upNextTransition = new(UpNext);
-        // 选集栏只淡变；它一折叠或出现，画面卡片就跟着改右边距
-        episodeTransition = new(EpisodePanel, rise: 0);
-        episodeVisibilityToken = EpisodePanel.RegisterPropertyChangedCallback(VisibilityProperty, OnEpisodePanelVisibilityChanged);
-        EpisodeListScroll.Visibility = settings.Current.UseEpisodeGrid ? Visibility.Collapsed : Visibility.Visible;
-        EpisodeGridScroll.Visibility = settings.Current.UseEpisodeGrid ? Visibility.Visible : Visibility.Collapsed;
-        ApplyEpisodeLayoutVisuals(settings.Current.UseEpisodeGrid);
+        episodeGridTransition = new(EpisodeGridLayout, new Vector3(-12, 0, 0), deferOpenAnimation: true, beforeOpenReveal: AlignEpisodeBeforeReveal);
+        episodeListTransition = new(EpisodeListLayout, new Vector3(12, 0, 0), deferOpenAnimation: true, beforeOpenReveal: AlignEpisodeBeforeReveal);
+        PresentEpisodeLayout(animate: false);
         ElementCompositionPreview.SetIsTranslationEnabled(VolumeCardHost, true);
         clock = DispatcherQueue.CreateTimer();
         clock.Interval = TimeSpan.FromMilliseconds(100);
@@ -111,6 +111,10 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         singleClick.Interval = TimeSpan.FromMilliseconds(250);
         singleClick.IsRepeating = false;
         singleClick.Tick += OnSingleClick;
+        surfaceHold = DispatcherQueue.CreateTimer();
+        surfaceHold.Interval = TimeSpan.FromMilliseconds(400);
+        surfaceHold.IsRepeating = false;
+        surfaceHold.Tick += OnSurfaceHold;
         RegisterRoutedHandler(this, PreviewKeyDownEvent, new KeyEventHandler(OnPreviewKeyDown));
         RegisterRoutedHandler(this, PointerPressedEvent, new PointerEventHandler(OnAnyPointerPressed));
         RegisterRoutedHandler(SeekSlider, PointerPressedEvent, new PointerEventHandler(OnSeekPressed));
@@ -151,6 +155,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     internal bool EpisodePanelVisible => EpisodePanel.Visibility == Visibility.Visible;
     internal bool EpisodePanelCollapsed => episodePanelCollapsed;
     internal bool CanToggleEpisodes => episodesAvailable;
+    internal double EpisodePanelReservedWidth => Math.Max(0, EpisodeColumn.Width.Value - ViewportInset);
     internal FrameworkElement ViewportElement => VideoViewport;
     internal bool KeyHintVisible => KeyHint.Visibility == Visibility.Visible;
     internal bool HasOpenMenu => openMenuContent is not null;
@@ -167,6 +172,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     public void SetTransitionActive(bool active)
     {
         if (disposed || presentationFrozen || transitionActive == active) return;
+        if (active) CancelSurfaceInput();
         transitionActive = active;
         IsHitTestVisible = !active;
         if (active)
@@ -178,7 +184,6 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
             Surface.Visibility = Visibility.Collapsed;
             UpdateBulletChat();
             clock.Stop();
-            singleClick.Stop();
             HideMenus(restoreFocus: false, animate: false);
             // The fold presents this XAML, not the detached video. Keep the existing
             // controls readable without starting a second entrance animation.
@@ -188,7 +193,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         }
         else
         {
-            SetChrome(ShouldShowChrome(), animate: false);
+            SetChrome(ShouldShowChrome(), animate: true);
             OnSnapshotChanged(null, EventArgs.Empty);
             if (IsLoaded && !closing) clock.Start();
         }
@@ -198,9 +203,9 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     public async Task CloseAsync()
     {
         if (closing || disposed || presentationFrozen) return;
+        CancelSurfaceInput();
         closing = true;
         ResetSeekInteraction();
-        singleClick.Stop();
         CloseVolume();
         HideMenus(restoreFocus: false, animate: false);
         window.SetPlaybackActive(false);
@@ -244,6 +249,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     private void ReleaseActiveResources()
     {
         if (presentationFrozen) return;
+        CancelSurfaceInput();
         ResetSeekInteraction();
         if (seekFrameTimer is not null) seekFrameTimer.Tick -= OnSeekFrameTick;
         seekFrameCache.Clear();
@@ -253,10 +259,10 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         // An idle player can have no visible controls. Resolve its static closing
         // face before freezing; otherwise detaching video leaves only black canvas.
         SetChrome(true, animate: false);
-        // 选集栏先落到终态，画面卡片的右边距才和冻结面一致
-        episodeTransition.Settle();
-        EpisodePanel.UnregisterPropertyChangedCallback(VisibilityProperty, episodeVisibilityToken);
+        SettleEpisodeMotion();
         presentationFrozen = true;
+        pendingEpisodeScroll = false;
+        episodeScrollVersion++;
         Surface.EffectiveCornerRadiusChanged -= OnEffectiveCornerRadiusChanged;
         UpdateViewportClip();
         seekEditVersion++;
@@ -269,9 +275,6 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         BulletChatPanel.Completed -= OnBulletChatPanelCompleted;
         BulletChatPanel.Dispose();
         SubtitlesPanel.DisposeSubtitleControls();
-        AudioPanel.DisposeSubtitleControls();
-        RatePanel.DisposeSubtitleControls();
-        VideoQualityPanel.DisposeSubtitleControls();
         ViewModel.Dispose();
         window.PresentationChanged -= OnPresentationChanged;
         window.ActiveChanged -= OnWindowActiveChanged;
@@ -283,9 +286,9 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         routedHandlers.Clear();
         DetachXamlEvents();
         clock.Stop();
-        singleClick.Stop();
         clock.Tick -= OnClock;
         singleClick.Tick -= OnSingleClick;
+        surfaceHold.Tick -= OnSurfaceHold;
         SettleChrome();
         SettleOverlays();
         SettleHint();
@@ -301,7 +304,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         Surface.Dispose();
         VideoHost.Children.Remove(Surface);
         BulletChatView.Dispose();
-        VideoHost.Children.Remove(BulletChatView);
+        VideoViewport.Children.Remove(BulletChatView);
         // 已确认的布局写入不使用 lifetime，Shell 仍可等待 PendingPreferenceSave。
         lifetime.Cancel();
         lifetime.Dispose();
@@ -319,7 +322,8 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         disposed = true;
         bigPlayTransition.Dispose();
         upNextTransition.Dispose();
-        episodeTransition.Dispose();
+        episodeGridTransition.Dispose();
+        episodeListTransition.Dispose();
         EpisodeList.ElementPrepared -= OnEpisodeElementPrepared;
         EpisodeGrid.ElementPrepared -= OnEpisodeElementPrepared;
         DetachXamlEvents();
@@ -350,8 +354,6 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         InputSurface.PointerEntered -= OnSurfacePointerEntered;
         InputSurface.PointerExited -= OnSurfacePointerExited;
         InputSurface.PointerPressed -= OnSurfacePointerPressed;
-        InputSurface.PointerReleased -= OnSurfacePointerReleased;
-        InputSurface.PointerCanceled -= OnSurfacePointerReleased;
         SeekHost.SizeChanged -= OnSeekHostSizeChanged;
         SeekTip.SizeChanged -= OnSeekTipSizeChanged;
         VideoViewport.SizeChanged -= OnViewportSizeChanged;
@@ -386,8 +388,12 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         ErrorCloseButton.Click -= OnCloseClick;
         UpNextPlayButton.Click -= OnNextClick;
         UpNextCancelButton.Click -= OnDismissUpNextClick;
-        EpisodeListButton.Click -= OnEpisodeListClick;
-        EpisodeGridButton.Click -= OnEpisodeGridClick;
+        EpisodeListButton.Checked -= OnEpisodeLayoutChecked;
+        EpisodeGridButton.Checked -= OnEpisodeLayoutChecked;
+        EpisodeListScroll.SizeChanged -= OnEpisodeScrollSizeChanged;
+        EpisodeGridScroll.SizeChanged -= OnEpisodeScrollSizeChanged;
+        EpisodeList.SizeChanged -= OnEpisodeScrollSizeChanged;
+        EpisodeGrid.SizeChanged -= OnEpisodeScrollSizeChanged;
         // A previously recycled episode button can also have an external native peer.
         foreach (var reference in episodeButtons)
             if (reference.TryGetTarget(out var button)) button.Click -= OnEpisodeClick;
@@ -415,9 +421,9 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         if (disposed || presentationFrozen) return;
+        CancelSurfaceInput();
         ResetSeekInteraction();
         clock.Stop();
-        singleClick.Stop();
         Surface.Detach();
         attached = false;
         Surface.Visibility = Visibility.Collapsed;
@@ -437,28 +443,57 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         catch (AppException ex) { toasts.Show(ToastKind.Error, ex.Error.Message); }
     }
 
+    private SessionSnapshot? rendered;
+
     private void OnSnapshotChanged(object? sender, EventArgs e)
     {
         if (disposed || presentationFrozen) return;
+        // 转场、重新加载或关闭失败恢复时需要完整重绘。
+        var old = sender is null ? null : rendered;
+        var next = ViewModel.Snapshot;
+        rendered = next;
+        var phase = old?.Phase != next.Phase || old.EngineKind != next.EngineKind;
+        var entry = old?.EntryGeneration != next.EntryGeneration;
+        var plan = old is null || old.Entries != next.Entries || old.Entry != next.Entry ||
+            old.CurrentEntryIndex != next.CurrentEntryIndex;
+        if (surfacePointer is not null && (!ViewModel.CanControl || ViewModel.Snapshot.EntryGeneration != surfaceGeneration ||
+            rateBeforeHold is not null && ViewModel.IsPaused))
+            CancelSurfaceInput();
         if ((ViewModel.IsExternal || transitionActive || closing) && attached) { Surface.Detach(); attached = false; }
         else AttachSurface();
-        Surface.Visibility = !transitionActive && !closing && !ViewModel.IsExternal ? Visibility.Visible : Visibility.Collapsed;
-        window.SetPlaybackActive(!closing && ViewModel.CanControl && !ViewModel.IsPaused);
-        if (ViewModel.IsFailed) SetChrome(true);
-        UpdateControls();
-        UpdateStatus();
-        DrawBuffers();
-        RefreshSeekTimeline();
-        UpdateEpisodePanel();
-        UpdateBulletChat();
-        if (ReferenceEquals(openMenuContent, SubtitlesPanel)) RefreshSubtitlesMenu();
-        if (ReferenceEquals(openMenuContent, AudioPanel)) RefreshAudioMenu();
-        TitleChanged?.Invoke(this, EventArgs.Empty);
+        if (phase)
+        {
+            Surface.Visibility = !transitionActive && !closing && !ViewModel.IsExternal ? Visibility.Visible : Visibility.Collapsed;
+            if (ViewModel.IsFailed) SetChrome(true);
+        }
+        if (phase || old?.IsPaused != next.IsPaused)
+            window.SetPlaybackActive(!closing && ViewModel.CanControl && !ViewModel.IsPaused);
+        if (phase || old?.IsPaused != next.IsPaused || old?.IsBuffering != next.IsBuffering) UpdateStatus();
+        if (phase || old?.Volume != next.Volume || old.DurationTicks != next.DurationTicks) UpdateControls();
+        if (old is null || old.DurationTicks != next.DurationTicks || old.BufferedRanges != next.BufferedRanges) DrawBuffers();
+        if (phase || entry || old?.DurationTicks != next.DurationTicks || !ReferenceEquals(old.Timeline, next.Timeline))
+            RefreshSeekTimeline();
+        if (phase || entry || plan)
+        {
+            if (old is not null && old.Entries != next.Entries) lastScrolledEpisodeId = null;
+            UpdateEpisodePanel(animate: !transitionActive && CanAnimate);
+            SyncCurrentEpisodeScroll();
+            UpdateBulletChat();
+            TitleChanged?.Invoke(this, EventArgs.Empty);
+        }
+        else BulletChatView.Sync(next, attached && !transitionActive && !closing);
+        if (ReferenceEquals(openMenuContent, RatePanel) && old?.PlaybackRate != next.PlaybackRate) RefreshRateMenu();
+        if (ReferenceEquals(openMenuContent, SubtitlesPanel) && (entry || old is null ||
+            old.SubtitleTracks != next.SubtitleTracks || old.SelectedSubtitleTrackId != next.SelectedSubtitleTrackId))
+            RefreshSubtitlesMenu();
+        if (ReferenceEquals(openMenuContent, AudioPanel) && (entry || old is null ||
+            old.AudioTracks != next.AudioTracks || old.SelectedAudioTrackId != next.SelectedAudioTrackId))
+            RefreshAudioMenu();
         if (ViewModel.IsFailed && ViewModel.Snapshot.Error is { } error && error.Code != previousErrorCode)
         {
             previousErrorCode = error.Code;
             var weakOwner = new WeakReference<PlayerOverlay>(this);
-            toasts.Show(ToastKind.Error, "播放失败：" + error.Message, "重试", () =>
+            toasts.ShowPlaybackError(accountGeneration, "播放失败：" + error.Message, () =>
             {
                 if (weakOwner.TryGetTarget(out var owner) && !owner.disposed && !owner.presentationFrozen) owner.Retry();
             });
@@ -473,11 +508,8 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     private void OnProjectionChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (disposed || presentationFrozen) return;
-        if (e.PropertyName is nameof(PlayerViewModel.DisplayPositionTicks) or nameof(PlayerViewModel.ShowUpNext))
-        {
-            UpdateControls();
-            UpdateStatus();
-        }
+        if (e.PropertyName == nameof(PlayerViewModel.DisplayPositionTicks)) UpdateControls(positionOnly: true);
+        else if (e.PropertyName == nameof(PlayerViewModel.ShowUpNext)) UpdateStatus();
     }
 
     private void OnClock(DispatcherQueueTimer sender, object args)
@@ -579,6 +611,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         if (disposed || presentationFrozen) return;
         if (!window.IsActive)
         {
+            CancelSurfaceInput();
             CloseVolume();
             SettleMenuReveal();
             SettleChrome();
@@ -600,7 +633,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     {
         if (disposed || presentationFrozen) return;
         var paused = ViewModel.IsPaused && !ViewModel.IsExternal;
-        var upNext = ViewModel.ShowUpNext;
+        var upNext = ViewModel.ShowUpNext && !SeekTipVisible;
         // 逻辑关闭立即禁输入并交还焦点；退场结束才折叠。
         if (!upNext && upNextTransition.TargetVisible && XamlRoot is not null
             && IsWithin(FocusManager.GetFocusedElement(XamlRoot) as DependencyObject, UpNext))
@@ -626,7 +659,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     {
         bigPlayTransition.Settle();
         upNextTransition.Settle();
-        episodeTransition.Settle();
+        SettleEpisodeMotion();
     }
 
     private void UpdateStateAnimations()
@@ -700,36 +733,30 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         HideMenus(restoreFocus: false);
         TopBar.Visibility = window.IsFullscreen ? Visibility.Visible : Visibility.Collapsed;
         FullscreenGlyph.Glyph = (string)Application.Current.Resources[window.IsFullscreen ? "IconFullscreenExit" : "IconFullscreen"];
-        // 全屏、最大化这类切换直接落终态，不带着半透明的选集栏过去
-        episodeTransition.Settle();
+        // 窗口模式的右侧留白由选集列承担，全屏不保留空列。
+        var framed = !window.IsFullscreen;
+        VideoViewport.Margin = framed ? new Thickness(ViewportInset, 4, 0, ViewportInset) : new Thickness(0);
+        Surface.SetMaxCornerRadius(framed ? 12 : 0);
         UpdateEpisodePanel();
-        UpdateViewportFrame();
+        SettleEpisodeMotion();
+        ApplyEpisodeSlide(EpisodeSlideTarget);
+        UpdateEpisodeViewportWidths();
+        UpdateViewportClip();
         LayoutChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    // 窗口四边留白，黑边决定实际圆角；右边有选集栏时，由选集栏自己的内边距充当间隔。
-    private void UpdateViewportFrame()
-    {
-        var framed = !window.IsFullscreen;
-        VideoViewport.Margin = framed ? new Thickness(12, 12, EpisodePanelVisible ? 0 : 12, 12) : new Thickness(0);
-        Surface.SetMaxCornerRadius(framed ? 12 : 0);
-        UpdateCornerRadiusReferences();
-        UpdateViewportClip();
-    }
-
-    private void UpdateCornerRadiusReferences()
+    private void UpdateEpisodeViewportWidths()
     {
         if (disposed || presentationFrozen) return;
-        if (window.IsFullscreen || !ViewModel.HasEpisodes)
+        if (window.IsFullscreen || !ViewModel.ShowEpisodePanelSlot)
         {
-            Surface.SetCornerRadiusReferenceWidths(0, 0);
+            Surface.SetEpisodeViewportWidths(0, 0);
             return;
         }
         // 从不随选集开关变化的 Root 求两种宽度，避免用当前宽度推算时混入上一轮布局。
-        var expanded = Math.Max(0, Root.ActualWidth - 12 - EpisodePanel.Width
-            - EpisodePanel.Margin.Left - EpisodePanel.Margin.Right);
-        var collapsed = Math.Max(0, Root.ActualWidth - 24);
-        Surface.SetCornerRadiusReferenceWidths(expanded, collapsed);
+        var expanded = Math.Max(0, Root.ActualWidth - ViewportInset - EpisodePanel.Width);
+        var collapsed = Math.Max(0, Root.ActualWidth - 2 * ViewportInset);
+        Surface.SetEpisodeViewportWidths(expanded, collapsed);
     }
 
     private void OnEffectiveCornerRadiusChanged(object? sender, EventArgs args) => UpdateViewportClip();

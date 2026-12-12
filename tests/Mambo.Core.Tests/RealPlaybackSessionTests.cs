@@ -19,8 +19,8 @@ namespace Mambo.Core.Tests;
 
 public sealed partial class RealPlaybackSessionTests
 {
-    private static readonly string[] ReportKinds = ["Playing", "Progress", "Progress", "Progress", "Stopped"];
-    private static readonly string[] ProgressNames = ["Pause", "TimeUpdate", "Unpause"];
+    private static readonly string[] ReportKinds = ["Playing", "Progress", "Progress", "Progress", "Progress", "Stopped"];
+    private static readonly string[] ProgressNames = ["Pause", "TimeUpdate", "TimeUpdate", "Unpause"];
     private static readonly string[] CloseLifecycle = ["stop", "detach-start", "detach-complete", "dispose"];
     [Fact]
     public async Task VideoQualityPreparesBeforeLoadAndRenderingConfirmationDoesNotBlockPlaybackCommands()
@@ -39,7 +39,9 @@ public sealed partial class RealPlaybackSessionTests
         await session.TogglePauseAsync(TestContext.Current.CancellationToken);
         await session.SeekAsync(TimeSpan.FromSeconds(12), TestContext.Current.CancellationToken);
         Assert.True(session.Snapshot.IsPaused);
-        Assert.Equal(TimeSpan.FromSeconds(12).Ticks, session.Snapshot.PositionTicks);
+        Assert.True(session.Snapshot.IsSeeking);
+        engine.Emit(new EngineEvent.PropertyChanged(EngineProperty.TimePosition, new MpvValue.Number(12)));
+        await UntilAsync(() => session.Snapshot.PositionTicks == TimeSpan.FromSeconds(12).Ticks);
         hold.TrySetResult();
         await UntilAsync(() => !session.Snapshot.IsVideoQualityChanging);
         Assert.Equal(VideoQualityMode.Clear, session.Snapshot.VideoQualityMode);
@@ -51,8 +53,7 @@ public sealed partial class RealPlaybackSessionTests
     public async Task VideoQualityChoicePersistsOnlyAfterSuccessfulApplyAndDoesNotReloadOrResetControls()
     {
         await using var harness = new Harness(videoQuality: true);
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         await UntilAsync(() => !session.Snapshot.IsVideoQualityChanging);
         await session.TogglePauseAsync(TestContext.Current.CancellationToken);
         await session.SetRateAsync(1.5, TestContext.Current.CancellationToken);
@@ -102,8 +103,7 @@ public sealed partial class RealPlaybackSessionTests
     public async Task RestoringNewMovieQualityFailureUsesStandardRatherThanThePreviousMoviesEnhancement()
     {
         await using var harness = new Harness(entryCount: 2, videoQuality: true);
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         await UntilAsync(() => !session.Snapshot.IsVideoQualityChanging && harness.Engine.Loads.Count == 2);
         var first = session.Snapshot.Entry!;
         var next = session.Snapshot.Entries[1];
@@ -147,8 +147,7 @@ public sealed partial class RealPlaybackSessionTests
     public async Task PreparingNextEpisodeDoesNotChangeQualityAndTheConfirmedSeriesChoiceFollowsStartFile()
     {
         await using var harness = new Harness(entryCount: 2, videoQuality: true, seriesId: "series");
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         await UntilAsync(() => !session.Snapshot.IsVideoQualityChanging && harness.Engine.Loads.Count == 2);
         await session.SetVideoQualityModeAsync(VideoQualityMode.Anime, TestContext.Current.CancellationToken);
         Assert.Single(harness.QualityEngine.Prepared);
@@ -168,8 +167,7 @@ public sealed partial class RealPlaybackSessionTests
     public async Task SupersededQualityResultCannotOverwriteTheLatestChoiceOrPersistItsPreference()
     {
         await using var harness = new Harness(videoQuality: true);
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         await UntilAsync(() => !session.Snapshot.IsVideoQualityChanging);
         var engine = harness.QualityEngine;
         var oldGate = engine.Hold(VideoQualityMode.Anime, ignoreCancellation: true);
@@ -189,8 +187,7 @@ public sealed partial class RealPlaybackSessionTests
     public async Task ChangingEntryCancelsPendingQualityChoiceAndDoesNotSaveItForEitherMovie()
     {
         await using var harness = new Harness(entryCount: 2, videoQuality: true);
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         await UntilAsync(() => !session.Snapshot.IsVideoQualityChanging && harness.Engine.Loads.Count == 2);
         var first = session.Snapshot.Entry!;
         var gate = harness.QualityEngine.Hold(VideoQualityMode.Anime, ignoreCancellation: true);
@@ -211,8 +208,7 @@ public sealed partial class RealPlaybackSessionTests
     public async Task CancelledQualityCommandClearsChangingStateWithoutSavingOrFailingPlayback()
     {
         await using var harness = new Harness(videoQuality: true);
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         await UntilAsync(() => !session.Snapshot.IsVideoQualityChanging);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         harness.QualityEngine.Hold(VideoQualityMode.Anime);
@@ -231,8 +227,7 @@ public sealed partial class RealPlaybackSessionTests
     public async Task FailedRollbackUpdatesActualStandardModeWithoutErasingTheSavedChoice()
     {
         await using var harness = new Harness(videoQuality: true);
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         await UntilAsync(() => !session.Snapshot.IsVideoQualityChanging);
         await session.SetVideoQualityModeAsync(VideoQualityMode.Anime, TestContext.Current.CancellationToken);
         harness.QualityEngine.ApplyFailureMode = VideoQualityMode.Clear;
@@ -247,8 +242,7 @@ public sealed partial class RealPlaybackSessionTests
     public async Task EnhancementLostAfterConfirmationFallsBackToStandardWithoutErasingTheSavedChoice()
     {
         await using var harness = new Harness(videoQuality: true);
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         await UntilAsync(() => !session.Snapshot.IsVideoQualityChanging);
         await session.SetVideoQualityModeAsync(VideoQualityMode.Anime, TestContext.Current.CancellationToken);
         harness.Engine.Emit(new EngineEvent.VideoQualityLost());
@@ -365,8 +359,7 @@ public sealed partial class RealPlaybackSessionTests
     public async Task ConfirmedPlaybackFailureLogsNativeAndFinalDiagnostic()
     {
         await using var harness = new Harness();
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         harness.Engine.Emit(new EngineEvent.EndFile(harness.Engine.ActiveId, EngineEndReason.Error, -13));
         await UntilAsync(() => session.Snapshot.Phase == PlayerPhase.Failed);
         var diagnostics = harness.Diagnostics.ToArray();
@@ -377,7 +370,7 @@ public sealed partial class RealPlaybackSessionTests
         Assert.Equal("playback.end-file", error.Stage);
         Assert.Equal(-13, error.Status);
         Assert.Equal(diagnostics[0].DiagnosticId, error.DiagnosticId);
-        Assert.Contains("播放意外中断，已保存最新进度。", error.Message, StringComparison.Ordinal);
+        Assert.Contains("播放意外中断，请重试。", error.Message, StringComparison.Ordinal);
         Assert.Contains("错误代码：-13", error.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(error.DiagnosticId!, error.Message, StringComparison.Ordinal);
         Assert.Single(harness.Engine.Loads);
@@ -404,23 +397,30 @@ public sealed partial class RealPlaybackSessionTests
     public async Task PlayingPauseSeekAndStoppedAreOrderedAndUseActualRateAndPosition()
     {
         await using var harness = new Harness();
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         await UntilAsync(() => !harness.Reports.IsEmpty);
         await session.SetRateAsync(1.5, TestContext.Current.CancellationToken);
         await session.TogglePauseAsync(TestContext.Current.CancellationToken);
         await session.SeekAsync(TimeSpan.FromSeconds(37.125), TestContext.Current.CancellationToken);
+        harness.Engine.Emit(new EngineEvent.PropertyChanged(EngineProperty.Seeking, new MpvValue.Flag(true)));
+        harness.Engine.Emit(new EngineEvent.PropertyChanged(EngineProperty.TimePosition, new MpvValue.Number(37.125)));
+        harness.Engine.Emit(new EngineEvent.PlaybackRestart());
+        harness.Engine.Emit(new EngineEvent.PropertyChanged(EngineProperty.TimePosition, new MpvValue.Number(37.1)));
+        await UntilAsync(() => !session.Snapshot.IsSeeking);
         await session.TogglePauseAsync(TestContext.Current.CancellationToken);
-        // 命令完成只表示 actor 已接收操作。退出会取消尚未送出的旧进度；先等本用例要验证的三次上报完成。
-        await UntilAsync(() => harness.Reports.Count == 4);
+        // 退出会取消尚未送出的旧进度。先等待拖动和实际落点两次上报以及暂停/继续。
+        await UntilAsync(() => harness.Reports.Count == 5);
         await session.CloseAsync(TestContext.Current.CancellationToken);
         var reports = harness.Reports.ToArray();
         Assert.Equal(ReportKinds, reports.Select(report => report.Kind));
         Assert.Equal(ProgressNames, reports.Where(report => report.Kind == "Progress").Select(report => report.Text("EventName")));
         Assert.All(reports.Where(report => report.Kind == "Progress"), report => Assert.Equal(1.5, report.Number("PlaybackRate")));
         Assert.True(reports[1].Boolean("IsPaused"));
-        Assert.False(reports[3].Boolean("IsPaused"));
-        Assert.Equal(TimeSpan.FromSeconds(37.125).Ticks, reports[^1].Integer("PositionTicks"));
+        Assert.Equal(0, reports[2].Integer("PositionTicks"));
+        Assert.True(reports[3].Boolean("IsPaused"));
+        Assert.Equal(TimeSpan.FromSeconds(37.1).Ticks, reports[3].Integer("PositionTicks"));
+        Assert.False(reports[4].Boolean("IsPaused"));
+        Assert.Equal(TimeSpan.FromSeconds(37.1).Ticks, reports[^1].Integer("PositionTicks"));
         Assert.Equal(reports[0].Integer("PlaybackStartTimeTicks"), reports[^1].Integer("PlaybackStartTimeTicks"));
         Assert.Empty(harness.Outbox.Snapshot);
     }
@@ -429,8 +429,7 @@ public sealed partial class RealPlaybackSessionTests
     public async Task AppendedNextEntryStartsByIdAndSeasonEndCloses()
     {
         await using var harness = new Harness(entryCount: 2);
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         await UntilAsync(() => harness.Engine.Loads.Count == 2);
         var first = harness.Engine.Loads.First();
         var next = harness.Engine.Loads.Last();
@@ -447,12 +446,43 @@ public sealed partial class RealPlaybackSessionTests
     }
 
     [Fact]
+    public async Task SwitchesRetainOnlyCurrentAndPrefetchedEntries()
+    {
+        var path = Environment.GetEnvironmentVariable("MAMBO_SESSION_REPORT");
+        var switches = string.IsNullOrEmpty(path) ? 4 : 200;
+        var samples = new List<string> { "switches,prepared,loaded,tasks" };
+        await using var harness = new Harness(entryCount: switches * 3 / 2 + 2);
+        var token = TestContext.Current.CancellationToken;
+        var session = await harness.StartPlayingAsync();
+        var index = 0;
+        for (var i = 1; i <= switches; i++)
+        {
+            await UntilAsync(() => harness.Engine.Loads.Count == index + 2);
+            if (i % 2 == 1) { index++; await session.NextAsync(token); }
+            else { index += 2; await session.SelectEntryAsync($"entry-{index}", token); }
+            await UntilAsync(() => session.Snapshot.CurrentEntryIndex == index);
+            await harness.ConfirmAsync(session);
+            if (i % 50 != 0 && i != switches) continue;
+            await UntilAsync(() => harness.Engine.Loads.Count == index + 2);
+            var sample = await session.SampleRetentionAsync(token);
+            samples.Add($"{i},{sample.Prepared},{sample.Loaded},{sample.Tasks}");
+            Assert.Equal(2, sample.Prepared);
+            Assert.Equal(2, sample.Loaded);
+            Assert.InRange(sample.Tasks, 0, 8);
+        }
+        Assert.Equal(switches / 2, harness.Engine.Commands.Count(command => command[0] == "playlist-remove"));
+        await session.CloseAsync(token);
+        Assert.Equal(switches + 1, harness.Reports.Count(report => report.Kind == "Stopped"));
+        Assert.Empty(harness.Outbox.Snapshot);
+        if (!string.IsNullOrEmpty(path)) await File.WriteAllLinesAsync(path, samples, token);
+    }
+
+    [Fact]
     public async Task LongSeasonCanAdvancePastEpisodeTwoHundredAndSelectAfterFiveHundred()
     {
         await using var harness = new Harness(entryCount: 1001);
         var token = TestContext.Current.CancellationToken;
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         Assert.Equal(1001, session.Snapshot.Entries.Length);
         await session.SelectEntryAsync("entry-199", token);
         await UntilAsync(() => session.Snapshot.CurrentEntryIndex == 199);
@@ -474,8 +504,7 @@ public sealed partial class RealPlaybackSessionTests
     public async Task ManualNextToAppendedEntryDoesNotLeaveSwitchingSetAtSeasonEnd()
     {
         await using var harness = new Harness(entryCount: 2);
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         await UntilAsync(() => harness.Engine.Loads.Count == 2);
         await session.NextAsync(TestContext.Current.CancellationToken);
         await UntilAsync(() => session.Snapshot.CurrentEntryIndex == 1);
@@ -522,8 +551,7 @@ public sealed partial class RealPlaybackSessionTests
     public async Task QueueOverflowAcceptsRefreshedPropertiesWithoutStoppingPlayback()
     {
         await using var harness = new Harness();
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         harness.Engine.Emit(new EngineEvent.QueueOverflow());
         harness.Engine.Emit(new EngineEvent.PropertyChanged(EngineProperty.Volume, new MpvValue.Number(46)));
         await UntilAsync(() => session.Snapshot.Volume == 46);
@@ -536,8 +564,7 @@ public sealed partial class RealPlaybackSessionTests
     {
         await using var harness = new Harness(entryCount: 2);
         var gate = harness.Preparer.Hold("entry-1");
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         await UntilAsync(() => harness.Preparer.Count("entry-1") == 1);
         var first = harness.Engine.Loads.First();
         harness.Engine.Emit(new EngineEvent.EndFile(first.Id, EngineEndReason.Eof, 0));
@@ -555,8 +582,7 @@ public sealed partial class RealPlaybackSessionTests
     public async Task CloseWaitsForEndOrTimeoutThenDetachesBeforeDisposal(bool useTimeout)
     {
         await using var harness = new Harness();
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         var engine = harness.Engine;
         engine.AutoEndOnStop = false;
         var detached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -586,8 +612,7 @@ public sealed partial class RealPlaybackSessionTests
     public async Task FailingDetachStillReleasesEngineAndReporter()
     {
         await using var harness = new Harness();
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         var engine = harness.Engine;
         var reporter = GetReporter(session);
         var secondDetached = false;
@@ -610,8 +635,7 @@ public sealed partial class RealPlaybackSessionTests
     public async Task ShutdownReportsStoppedOnceAndRetryStartsAtLastKnownPosition()
     {
         await using var harness = new Harness();
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         await session.SetRateAsync(1.5, TestContext.Current.CancellationToken);
         await session.SetVolumeAsync(36, TestContext.Current.CancellationToken);
         await session.SetMutedAsync(true, TestContext.Current.CancellationToken);
@@ -646,8 +670,7 @@ public sealed partial class RealPlaybackSessionTests
     {
         await using var harness = new Harness(entryCount: 3);
         var delayed = harness.Preparer.Hold("entry-1", ignoreCancellation: true);
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         await UntilAsync(() => harness.Preparer.Count("entry-1") == 1);
         await session.SelectEntryAsync("entry-2", TestContext.Current.CancellationToken);
         await UntilAsync(() => harness.Engine.Loads.Any(load => load.ItemId == "entry-2"));
@@ -663,8 +686,7 @@ public sealed partial class RealPlaybackSessionTests
     {
         await using var harness = new Harness(entryCount: 2);
         var token = TestContext.Current.CancellationToken;
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         await UntilAsync(() => harness.Engine.Loads.Count == 2);
         harness.Engine.Emit(new EngineEvent.EndFile(harness.Engine.Loads.First().Id, EngineEndReason.Eof, 0));
         harness.Engine.Emit(new EngineEvent.StartFile(harness.Engine.Loads.Last().Id));
@@ -681,6 +703,55 @@ public sealed partial class RealPlaybackSessionTests
     }
 
     [Fact]
+    public async Task CoordinatorRequiresLoginBeforeOpeningAndDoesNotCreatePreview()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var harness = new Harness();
+        harness.Logout();
+        var player = harness.Coordinator;
+        var error = await Assert.ThrowsAsync<AppException>(() => player.PlayAsync(new("entry-0"), token));
+        Assert.Equal(ErrorCodes.NotLoggedIn, error.Error.Code);
+        Assert.Null(player.Current);
+        Assert.False(player.IsStarting);
+        Assert.Empty(harness.Engines);
+        Assert.False(player.HasPreviewPlayer);
+    }
+
+    [Fact]
+    public async Task CoordinatorCreatesPreviewOnlyAfterConfirmedReplacementAndForwardsEventsOnce()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var harness = new Harness();
+        var player = harness.Coordinator;
+        var started = new List<IPlaybackSession>();
+        var ended = new List<PlaybackSessionEventArgs>();
+        player.SessionStarted += (_, args) => started.Add(args.Session);
+        player.SessionEnded += (_, args) => ended.Add(args);
+        var first = await harness.StartAsync();
+        await harness.ConfirmAsync(first);
+        var error = await Assert.ThrowsAsync<AppException>(() => player.PreviewAsync(token));
+        Assert.Equal(ErrorCodes.ReplaceConfirmationRequired, error.Error.Code);
+        Assert.Same(first, player.Current);
+        Assert.False(player.HasPreviewPlayer);
+        var preview = await player.PreviewAsync(true, token);
+        harness.Scheduler.Drain();
+        Assert.True(player.HasPreviewPlayer);
+        Assert.Same(preview, await player.PreviewAsync(token));
+        Assert.Equal(EngineKind.Demo, preview.Snapshot.EngineKind);
+        Assert.Same(first, Assert.Single(ended).Session);
+        Assert.Equal(PlaybackEndReason.Replaced, ended[0].EndReason);
+        Assert.Equal(ErrorCodes.SessionClosed, (await Assert.ThrowsAsync<AppException>(() => first.RetryAsync(token))).Error.Code);
+        var replacing = player.PlayAsync(new("entry-0", ReplaceCurrent: true), token);
+        harness.Scheduler.Drain();
+        var last = await replacing;
+        harness.Scheduler.Drain();
+        Assert.Same(last, player.Current);
+        Assert.Equal([first, preview, last], started);
+        Assert.Equal([first, preview], ended.Select(e => e.Session));
+        Assert.All(ended, e => Assert.Equal(PlaybackEndReason.Replaced, e.EndReason));
+    }
+
+    [Fact]
     public async Task CoordinatorReusesSameItemAndRejectsUnconfirmedReplacement()
     {
         await using var harness = new Harness(entryCount: 2);
@@ -691,6 +762,85 @@ public sealed partial class RealPlaybackSessionTests
         Assert.Equal(ErrorCodes.ReplaceConfirmationRequired, error.Error.Code);
         Assert.Same(first, harness.Coordinator.Current);
         Assert.Single(harness.Engines);
+    }
+
+    [Theory]
+    [InlineData(EngineKind.Embedded)]
+    [InlineData(EngineKind.External)]
+    public async Task ResolvedPlanIsPublishedWhileEngineCreationIsPending(EngineKind engineKind)
+    {
+        await using var harness = new Harness(entryCount: 2, engineKind: engineKind);
+        var factory = harness.HoldEngineCreation();
+        var token = TestContext.Current.CancellationToken;
+        var startTicks = TimeSpan.FromMinutes(3).Ticks;
+        var session = Assert.IsType<PlaybackSession>(await harness.Coordinator.PlayAsync(new("entry-1", startTicks), token));
+        var engineChanges = new List<IPlayerEngine?>();
+        session.EngineChanged += engineChanges.Add;
+
+        await UntilAsync(() => session.Snapshot.Entries.Length == 2);
+        harness.Scheduler.Drain();
+        var snapshot = session.Snapshot;
+        Assert.Equal(["entry-0", "entry-1"], snapshot.Entries.Select(entry => entry.ItemId));
+        Assert.Equal(1, snapshot.CurrentEntryIndex);
+        Assert.Same(snapshot.Entries[1], snapshot.Entry);
+        Assert.Equal(startTicks, snapshot.PositionTicks);
+        Assert.Equal(PlayerPhase.Preparing, snapshot.Phase);
+        Assert.Equal(EngineKind.Embedded, snapshot.EngineKind);
+        Assert.Null(session.Engine);
+        Assert.Empty(engineChanges);
+        var busy = await Assert.ThrowsAsync<AppException>(() => session.SelectEntryAsync("entry-0", token));
+        Assert.Equal(ErrorCodes.PlaybackBusy, busy.Error.Code);
+        Assert.Empty(harness.Preparer.Starts);
+
+        factory.SetResult();
+        await UntilAsync(() => session.Snapshot.Phase == PlayerPhase.Opening);
+        Assert.Equal("entry-1", Assert.Single(harness.Engine.Loads).ItemId);
+        Assert.Equal(startTicks, Assert.Single(harness.Preparer.Starts));
+        await harness.ConfirmAsync(session);
+        Assert.Same(harness.Engine, Assert.Single(engineChanges));
+        Assert.Equal(engineKind, session.Snapshot.EngineKind);
+    }
+
+    [Fact]
+    public async Task CloseAfterPlanResolutionDisposesLateEngineWithoutPreparingAnEntry()
+    {
+        await using var harness = new Harness();
+        var factory = harness.HoldEngineCreation();
+        var token = TestContext.Current.CancellationToken;
+        var session = Assert.IsType<PlaybackSession>(await harness.Coordinator.PlayAsync(new("entry-0"), token));
+        await UntilAsync(() => !session.Snapshot.Entries.IsEmpty);
+        var closing = session.CloseAsync(token);
+        await UntilAsync(() => session.Snapshot.Phase == PlayerPhase.Closing);
+        factory.SetResult();
+        await closing.WaitAsync(TimeSpan.FromSeconds(10), token);
+
+        Assert.Equal(PlayerPhase.Closed, session.Snapshot.Phase);
+        Assert.Null(session.Engine);
+        Assert.True(harness.Engine.Disposed);
+        Assert.Empty(harness.Engine.PropertyWrites);
+        Assert.Empty(harness.Preparer.Starts);
+        Assert.Empty(harness.Reports);
+        Assert.Empty(harness.Diagnostics);
+    }
+
+    [Fact]
+    public async Task FailedPlanDisposesLateEngineWithoutPreparingAnEntry()
+    {
+        await using var harness = new Harness();
+        var factory = harness.HoldEngineCreation();
+        harness.Preparer.HoldPlan().SetException(new InvalidOperationException("synthetic plan failure"));
+        var token = TestContext.Current.CancellationToken;
+        var session = Assert.IsType<PlaybackSession>(await harness.Coordinator.PlayAsync(new("entry-0"), token));
+        await UntilAsync(() => !harness.Engines.IsEmpty);
+        factory.SetResult();
+        await UntilAsync(() => session.Snapshot.Phase == PlayerPhase.Failed);
+        Assert.Equal(ErrorCodes.PlaybackFailed, session.Snapshot.Error?.Code);
+        Assert.Empty(session.Snapshot.Entries);
+        Assert.Null(session.Engine);
+        await session.CloseAsync(token);
+        Assert.True(harness.Engine.Disposed);
+        Assert.Empty(harness.Preparer.Starts);
+        Assert.Empty(harness.Reports);
     }
 
     [Fact]
@@ -729,8 +879,7 @@ public sealed partial class RealPlaybackSessionTests
     {
         await using var harness = new Harness(entryCount: 2);
         harness.Preparer.SetTranscode("entry-1");
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         await UntilAsync(() => harness.Engine.Loads.Count == 2);
         Assert.Equal(LoadMode.Append, harness.Engine.Loads.Last().Mode);
         await session.CloseAsync(TestContext.Current.CancellationToken);
@@ -762,8 +911,7 @@ public sealed partial class RealPlaybackSessionTests
     {
         await using var harness = new Harness(entryCount: 2);
         harness.Preparer.SetTranscode("entry-1");
-        var session = await harness.StartAsync();
-        await harness.ConfirmAsync(session);
+        var session = await harness.StartPlayingAsync();
         await UntilAsync(() => harness.Engine.Loads.Count == 2);
         var oldEngine = harness.Engine;
         oldEngine.Emit(new EngineEvent.Shutdown());
@@ -807,6 +955,7 @@ public sealed partial class RealPlaybackSessionTests
         private readonly SettingsStore settings;
         public SettingsStore Settings => settings;
         public AccountSession Account => accounts.Current!;
+        public void Logout() => accounts.Set(null);
         public VideoQualityPreferences QualityPreferences { get; }
         public TrackPreferences TrackPreferences { get; }
         public LocalSubtitleLibrary LocalSubtitles { get; }
@@ -833,6 +982,8 @@ public sealed partial class RealPlaybackSessionTests
         public ConcurrentQueue<string> Cleanups { get; } = new();
         public ConcurrentQueue<string> NetworkAndLoads { get; } = new();
         public ConcurrentQueue<FakeEngine> Engines { get; } = new();
+        private TaskCompletionSource? engineCreationGate;
+        public TaskCompletionSource HoldEngineCreation() => engineCreationGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public FakeEngine Engine => Engines.Last();
         public FakeVideoQualityEngine QualityEngine => Assert.IsType<FakeVideoQualityEngine>(Engine);
         public FakePreparer Preparer { get; }
@@ -840,7 +991,7 @@ public sealed partial class RealPlaybackSessionTests
         public PlaybackCoordinator Coordinator { get; }
 
         public Harness(int entryCount = 1, int candidateCount = 1, bool videoQuality = false, string? seriesId = null,
-            VideoQualityMode? prepareFailureMode = null, EngineKind engineKind = EngineKind.Embedded)
+            VideoQualityMode? prepareFailureMode = null, EngineKind engineKind = EngineKind.Embedded, bool blockedOutbox = false)
         {
             accounts.Set(new(new("https://" + Guid.NewGuid().ToString("N") + ".invalid", Guid.NewGuid().ToString("N"),
                 Guid.NewGuid().ToString("N"), "测试用户", Guid.NewGuid().ToString("N"))));
@@ -870,14 +1021,17 @@ public sealed partial class RealPlaybackSessionTests
             QualityPreferences = new(settings, accounts);
             TrackPreferences = new(settings, accounts);
             LocalSubtitles = new(Path.Combine(paths.Root, "Subtitles"), accounts, SubtitleTargets, Diagnostics.Enqueue);
+            if (blockedOutbox) Directory.CreateDirectory(paths.Outbox);
             Outbox = new(paths, api, Clock);
             Preparer = new(entryCount, candidateCount, seriesId);
-            Coordinator = new(accounts, Preparer, _ =>
+            Coordinator = new(accounts, Preparer, async _ =>
             {
                 var engine = videoQuality ? new FakeVideoQualityEngine(NetworkAndLoads) : new FakeEngine(NetworkAndLoads, engineKind);
                 if (engine is FakeVideoQualityEngine quality) quality.PrepareFailureMode = prepareFailureMode;
                 engine.EmitInitialControls();
-                Engines.Enqueue(engine); return Task.FromResult<IPlayerEngine>(engine);
+                Engines.Enqueue(engine);
+                if (engineCreationGate is { } gate) await gate.Task;
+                return engine;
             }, api, Outbox, settings, Scheduler, new WeakReferenceMessenger(), Clock, Diagnostics.Enqueue, QualityPreferences, TrackPreferences, LocalSubtitles);
         }
         public Task PreferAsync(VideoQualityMode mode) =>
@@ -889,6 +1043,12 @@ public sealed partial class RealPlaybackSessionTests
             Scheduler.Drain();
             return session;
         }
+        public async Task<PlaybackSession> StartPlayingAsync()
+        {
+            var session = await StartAsync();
+            await ConfirmAsync(session);
+            return session;
+        }
         public async Task ConfirmAsync(PlaybackSession session, ImmutableArray<PlaybackChapter> fileChapters = default)
         {
             Engine.Emit(new EngineEvent.FileLoaded { Chapters = fileChapters.IsDefault ? [] : fileChapters });
@@ -898,6 +1058,7 @@ public sealed partial class RealPlaybackSessionTests
         }
         public async ValueTask DisposeAsync()
         {
+            engineCreationGate?.TrySetResult();
             Preparer.ReleaseAll();
             foreach (var engine in Engines.OfType<FakeVideoQualityEngine>()) engine.ReleaseAll();
             foreach (var engine in Engines) engine.AutoEndOnStop = true;
@@ -907,6 +1068,12 @@ public sealed partial class RealPlaybackSessionTests
                 Clock.Advance(TimeSpan.FromSeconds(3));
                 foreach (var engine in Engines) engine.Emit(new EngineEvent.EndFile(engine.ActiveId, EngineEndReason.Stop, 0));
                 await closing.WaitAsync(TimeSpan.FromSeconds(10));
+            }
+            if (Coordinator.Current is { } preview)
+            {
+                var close = preview.CloseAsync(CancellationToken.None);
+                Scheduler.Drain();
+                await close;
             }
             await Coordinator.DisposeAsync();
             await Outbox.DisposeAsync();
@@ -927,6 +1094,7 @@ public sealed partial class RealPlaybackSessionTests
         public ConcurrentQueue<long> Starts { get; } = new();
         public EmbyStreamInfo[] MediaStreams { get; set; } = [];
         public string? MediaSourceId { get; set; } = "source";
+        public string? Container { get; set; }
         public EmbyChapter?[]? SourceChapters { get; set; }
         public EmbyMediaSource? OtherEdition { get; set; }
         public int Count(string id) => counts.GetValueOrDefault(id);
@@ -935,7 +1103,7 @@ public sealed partial class RealPlaybackSessionTests
             var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             held[id] = (gate, ignoreCancellation); return gate;
         }
-        public void HoldPlan() => planGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource HoldPlan() => planGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public void SetTranscode(string itemId, bool firstCandidateOnly = false) => transcode[itemId] = firstCandidateOnly;
         public void ReleaseAll() { planGate?.TrySetResult(); foreach (var pair in held) pair.Value.Source.TrySetResult(); }
         public async Task<PreparedPlan> ResolvePlanAsync(AccountSession account, PlayRequest request, CancellationToken cancellationToken)
@@ -952,7 +1120,7 @@ public sealed partial class RealPlaybackSessionTests
             counts.AddOrUpdate(entry.ItemId, 1, (_, count) => count + 1); Starts.Enqueue(startTicks);
             if (held.TryGetValue(entry.ItemId, out var gate))
                 await gate.Source.Task.WaitAsync(gate.IgnoreCancellation ? CancellationToken.None : cancellationToken);
-            var source = new EmbyMediaSource { Id = MediaSourceId, MediaStreams = MediaStreams, Chapters = SourceChapters };
+            var source = new EmbyMediaSource { Id = MediaSourceId, Container = Container, MediaStreams = MediaStreams, Chapters = SourceChapters };
             var candidates = Enumerable.Range(0, candidateCount).Select(index => new StreamCandidate(
                 account.Address.Endpoint("Videos/" + entry.ItemId + "/candidate/" + index),
                 transcode.TryGetValue(entry.ItemId, out var firstOnly) && (!firstOnly || index == 0) ? "Transcode" : "DirectPlay", source,
@@ -965,9 +1133,15 @@ public sealed partial class RealPlaybackSessionTests
             var candidate = entry.Candidates[candidateIndex];
             return Task.FromResult(new ResolvedCandidate(candidate, new(candidate.Address, candidate.RequiredHeaders, 0), []));
         }
-        public Task<ImmutableArray<ResolvedSubtitle>> ResolveSubtitlesAsync(AccountSession account, PreparedEntry entry, ResolvedCandidate selectedCandidate, CancellationToken cancellationToken)
-            => Task.FromResult(ImmutableArray<ResolvedSubtitle>.Empty);
-        public Task ReleaseSubtitlesAsync(ImmutableArray<ResolvedSubtitle> subtitles) => Task.CompletedTask;
+        public Func<ResolvedCandidate, IAsyncEnumerable<ResolvedSubtitle>>? SubtitleSource { get; set; }
+        public ConcurrentQueue<string> Released { get; } = new();
+        public IAsyncEnumerable<ResolvedSubtitle> ResolveSubtitlesAsync(AccountSession account, PreparedEntry entry, ResolvedCandidate selectedCandidate, CancellationToken cancellationToken)
+            => SubtitleSource?.Invoke(selectedCandidate) ?? AsyncEnumerable.Empty<ResolvedSubtitle>();
+        public Task ReleaseSubtitlesAsync(ImmutableArray<ResolvedSubtitle> subtitles)
+        {
+            foreach (var subtitle in subtitles) Released.Enqueue(subtitle.LocalPath);
+            return Task.CompletedTask;
+        }
     }
 
     private class FakeEngine(ConcurrentQueue<string> operationOrder, EngineKind kind = EngineKind.Embedded) : IPlayerEngine, IPlaybackPreviewEngine
@@ -985,6 +1159,7 @@ public sealed partial class RealPlaybackSessionTests
         public ConcurrentDictionary<string, MpvValue> Values { get; } = new();
         public ConcurrentQueue<(string Property, MpvValue Value)> PropertyWrites { get; } = new();
         public bool AutoEndOnStop { get; set; } = true;
+        public bool AutoStartOnReplace { get; set; } = true;
         public bool Disposed { get; private set; }
         public long ActiveId { get; private set; }
         public List<MpvValue?> NativeTracks { get; } = [];
@@ -1013,7 +1188,7 @@ public sealed partial class RealPlaybackSessionTests
             var id = Interlocked.Increment(ref nextId);
             Loads.Enqueue(new(id, segments[1], int.Parse(segments[^1], System.Globalization.CultureInfo.InvariantCulture), mode));
             operationOrder.Enqueue("load:" + segments[1] + ":" + segments[^1]);
-            if (mode == LoadMode.Replace) Emit(new EngineEvent.StartFile(id));
+            if (mode == LoadMode.Replace && AutoStartOnReplace) Emit(new EngineEvent.StartFile(id));
             return ValueTask.FromResult(id);
         }
         public async ValueTask CommandAsync(ReadOnlyMemory<string> arguments, CancellationToken cancellationToken)
@@ -1039,7 +1214,7 @@ public sealed partial class RealPlaybackSessionTests
                 var tracks = NativeTracks.Append(new MpvValue.Map(new Dictionary<string, MpvValue?>
                 {
                     ["type"] = new MpvValue.Text("sub"), ["id"] = new MpvValue.WholeNumber(id),
-                    ["title"] = new MpvValue.Text(args[3]), ["codec"] = new MpvValue.Text(codec),
+                    ["title"] = new MpvValue.Text(args[3]), ["codec"] = new MpvValue.Text(codec), ["lang"] = new MpvValue.Text(args[4]),
                     ["external"] = new MpvValue.Flag(true), ["external-filename"] = new MpvValue.Text(args[1]),
                     ["ff-index"] = new MpvValue.WholeNumber(0),
                 })).ToArray();

@@ -42,6 +42,15 @@ public sealed class CardActions
 
     public Task PlayAsync(string itemId, long? startTicks = null) => launcher.PlayAsync(itemId, startTicks);
 
+    public Task PlayAsync(MediaItem item, long? startTicks = null)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        var isEpisodic = item.Kind is MediaKind.Series or MediaKind.Season or MediaKind.Episode
+            || !string.IsNullOrEmpty(item.SeriesId);
+        var entry = PlaybackLaunchHint.FromMediaItem(item);
+        return launcher.PlayAsync(item.Id, startTicks, new PlaybackLaunchHint(item.Id, isEpisodic, entry));
+    }
+
     /// <summary>清除条目的续播进度，使其从最近播放移出；同一条目在途请求自动去重。</summary>
     public async Task<bool> RemoveFromRecentAsync(string itemId)
     {

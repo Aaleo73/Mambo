@@ -33,7 +33,6 @@
   <ItemGroup>
     <AssemblyMetadata Include="MamboUpdateRepository" Value="$(UpdateRepository)" />
     <PackageReference Include="Microsoft.WindowsAppSDK" />
-    <PackageReference Include="Microsoft.Windows.CsWin32" PrivateAssets="all" />
     <PackageReference Include="Microsoft.Graphics.Win2D" />
     <PackageReference Include="CommunityToolkit.Mvvm" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
@@ -59,9 +58,11 @@
   <Target Name="PublishXamlResources" BeforeTargets="ComputeResolvedFilesToPublishList" DependsOnTargets="Build">
     <ItemGroup>
       <_MamboPri Include="$(OutDir)$(AssemblyName).pri" Condition="Exists('$(OutDir)$(AssemblyName).pri')" />
-      <_MamboXbf Include="$(IntermediateOutputPath)**/*.xbf" Exclude="$(IntermediateOutputPath)embed/**" />
+      <!-- 只发布当前构建的 XAML，避免 obj 中残留的旧页面或诊断页面混入正式包。 -->
+      <_MamboXaml Include="@(ApplicationDefinition);@(Page)" />
       <ResolvedFileToPublish Include="@(_MamboPri)" RelativePath="%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
-      <ResolvedFileToPublish Include="@(_MamboXbf)" RelativePath="%(RecursiveDir)%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+      <ResolvedFileToPublish Include="$(IntermediateOutputPath)%(_MamboXaml.RelativeDir)%(_MamboXaml.Filename).xbf"
+                             RelativePath="%(_MamboXaml.RelativeDir)%(_MamboXaml.Filename).xbf" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
   </Target>
 </Project>

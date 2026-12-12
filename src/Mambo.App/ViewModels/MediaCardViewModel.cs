@@ -65,7 +65,8 @@ public sealed partial class MediaCardViewModel
         RatingText == other.RatingText &&
         Played == other.Played &&
         CanRemoveFromRecent == other.CanRemoveFromRecent &&
-        Math.Abs(ProgressFraction - other.ProgressFraction) < 0.0005;
+        Item.UserData.PlaybackPositionTicks == other.Item.UserData.PlaybackPositionTicks &&
+        ProgressFraction == other.ProgressFraction;
 
     internal static double Progress(MediaItem item)
     {

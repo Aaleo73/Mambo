@@ -14,11 +14,12 @@ using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.System;
+using WinRT;
 
 namespace Mambo.App.Shell;
 
 /// <summary>外壳：40px 标题栏、208px 侧栏、内容区（PageHost）以及通知、对话框覆盖层。</summary>
-public sealed partial class ShellView : UserControl, IBackInterceptor, IDisposable
+public sealed partial class ShellView : UserControl, IBackInterceptor, IDialogPresenter, IDisposable
 {
     private readonly Navigator navigator;
     private readonly IPlaybackService playback;
@@ -40,13 +41,17 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDisposab
     private PlayerOverlay? player;
     private IPlaybackSession? startingSession;
     private IPlaybackSession? observedSession;
+    private long playbackAccountGeneration;
     private bool externalPlaybackAnnounced;
     private Task pendingPreferenceSaves = Task.CompletedTask;
     private int playerPresentationVersion;
-    private readonly PlayerFoldTransition fold;
+    private readonly PlayerModeTransition modeTransition;
+    private readonly PopupTransition forwardButtonTransition;
+    private readonly PopupTransition episodesButtonTransition;
     private bool browseCovered;
     private bool playerFacing;
     private bool presentationPending;
+    private bool? displayedEpisodeCollapse;
     private readonly RectangleClip wellClip;
     private bool disposed;
 
@@ -65,8 +70,11 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDisposab
         this.toasts = toasts;
         this.dialogs = dialogs;
         InitializeComponent();
-        fold = new PlayerFoldTransition(BrowseFace, PlayerSlot, BrowseShade, PlayerShade);
-        fold.FacingChanged += OnFacingChanged;
+        modeTransition = new PlayerModeTransition(BrowseFace, PlayerSlot, CenterArea);
+        modeTransition.FacingChanged += OnFacingChanged;
+        forwardButtonTransition = new PopupTransition(ForwardButton, rise: 0);
+        forwardButtonTransition.Settle(true);
+        episodesButtonTransition = new PopupTransition(EpisodesButton, rise: 0);
         browseInput = new PageInputScope(BrowseFace, transitions.ReportFailure);
         transitions.Attach(HeroBackdrop);
         motionObserver = new WindowMotionObserver(window, DispatcherQueue, OnAnimationsChanged);
@@ -74,8 +82,7 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDisposab
         SidebarSlot.Child = Sidebar;
         toastHost = new ToastHost(toasts, window);
         OverlayLayer.Children.Add(toastHost);
-        Dialogs.Initialize(window);
-        dialogs.Attach(Dialogs);
+        dialogs.Attach(this);
         Pages.Initialize(pageFactory, navigator, transitions, reportPageFailure);
         Pages.ParkFocus = () => Sidebar.FocusNavigation();
         navigator.Navigated += OnNavigated;
@@ -99,27 +106,45 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDisposab
         AddHandler(PointerPressedEvent, new PointerEventHandler(OnPointerPressed), true);
         AddHandler(KeyDownEvent, new KeyEventHandler(OnKeyDown), true);
         InitializeShortcuts();
-        OnNavigated(null, new NavigatedEventArgs(null, navigator.Current, NavigationMode.New));
+        // 恢复账号时由 OnAccountChanged 直接打开缓存首页。无凭据时才需要补上登录引导。
+        if (navigator.Current.Route.Kind == PageKind.Home && viewModel.State == SessionState.Restoring && !viewModel.IsLoggedIn)
+            viewModel.PropertyChanged += OnInitialSessionChanged;
+        else
+            ShowInitialPage();
         Loaded += (_, _) => { if (!CanHandle) Sidebar.FocusNavigation(); };
         if (playback.Current is { } current) ObserveSession(current);
     }
 
     public ShellViewModel ViewModel { get; }
+#if MAMBO_DIAGNOSTICS
+    internal DialogHost? CreatedDialog => Dialogs;
+#endif
+
+    Task<bool> IDialogPresenter.PresentAsync(ConfirmRequest request)
+    {
+        if (disposed) return Task.FromResult(false);
+        var host = Dialogs ?? FindName(nameof(Dialogs)).As<DialogHost>();
+        host.Initialize(window);
+        return host.PresentAsync(request);
+    }
+
     public SidebarView Sidebar { get; }
     public PageHost PageHost => Pages;
     public FrameworkElement TitleBarElement => TitleBar;
     public FrameworkElement MaximizeElement => MaximizeButton;
     internal PlayerOverlay? ActivePlayer => player;
+    internal Button BackNavButton => BackButton;
+    internal Button ForwardNavButton => ForwardButton;
     internal Button EpisodesToggle => EpisodesButton;
     internal PlayerOverlay? RetiringPlayer => retiringPlayer;
-    internal double FoldProgress => fold.Progress;
+    internal double FoldProgress => modeTransition.Progress;
     internal bool IsPlayerFacing => playerFacing;
     internal Task PendingPresentation { get; private set; } = Task.CompletedTask;
-    internal bool IsTransitioning => presentationPending || fold.IsRunning;
+    internal bool IsTransitioning => presentationPending || modeTransition.IsRunning;
     internal bool LastPlayerFocusRestoreSucceeded { get; private set; }
     internal bool LastPlayerFocusRestoredWithinShell { get; private set; }
     public bool CanHandle => browseCovered;
-    public IEnumerable<FrameworkElement> PassthroughElements => EpisodesButton.Visibility == Visibility.Visible
+    public IEnumerable<FrameworkElement> PassthroughElements => EpisodesButton.Visibility == Visibility.Visible && EpisodesButton.IsHitTestVisible
         ? [NavButtons, EpisodesButton, MinimizeButton, CloseButton, CenterContent]
         : [NavButtons, MinimizeButton, CloseButton, CenterContent];
 
@@ -173,14 +198,16 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDisposab
     public void Dispose()
     {
         if (disposed) return;
-        fold.RequestTarget(false);
+        modeTransition.RequestTarget(false);
         ParkPlayerFocus();
         disposed = true;
         playerPresentationVersion++;
         startingSession = null;
         StopObservingSession();
-        fold.FacingChanged -= OnFacingChanged;
-        fold.Dispose();
+        modeTransition.FacingChanged -= OnFacingChanged;
+        modeTransition.Dispose();
+        forwardButtonTransition.Dispose();
+        episodesButtonTransition.Dispose();
         presentationPending = false;
         browseCovered = false;
         PlayerSlot.Visibility = Visibility.Collapsed;
@@ -195,6 +222,7 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDisposab
         window.ActiveChanged -= OnWindowActiveChanged;
         navigator.Navigated -= OnNavigated;
         ViewModel.AccountChanged -= OnAccountChanged;
+        ViewModel.PropertyChanged -= OnInitialSessionChanged;
         DetachPageTitle();
         if (player is { } active)
         {
@@ -209,7 +237,7 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDisposab
         PlayerContent.Children.Clear();
         if (ReferenceEquals(navigator.BackInterceptor, this)) navigator.BackInterceptor = null;
         navigator.ForwardBlocked = false;
-        Dialogs.Dispose();
+        Dialogs?.Dispose();
         toastHost.Dispose();
         Sidebar.Dispose();
         Pages.Dispose();
@@ -235,6 +263,7 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDisposab
         if (disposed || ReferenceEquals(observedSession, session)) return;
         StopObservingSession();
         observedSession = session;
+        playbackAccountGeneration = toasts.AccountGeneration;
         externalPlaybackAnnounced = false;
         session.SnapshotChanged += OnPlaybackSnapshotChanged;
         OnPlaybackSnapshotChanged(session, EventArgs.Empty);
@@ -274,7 +303,7 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDisposab
     private async Task ShowPlayerAsync(IPlaybackSession session)
     {
         var version = ++playerPresentationVersion;
-        fold.RequestTarget(true);
+        modeTransition.RequestTarget(true);
         presentationPending = true;
         RetireActivePlayer();
         startingSession = session;
@@ -301,7 +330,8 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDisposab
         if (disposed || version != playerPresentationVersion || !ReferenceEquals(playback.Current, session)) return;
         startingSession = null;
         ReleaseRetiringPlayer();
-        var current = new PlayerOverlay(session, window, toasts, settings, bulletChat);
+        var launchHint = PlaybackLauncher.ConsumeHint(session);
+        var current = new PlayerOverlay(session, window, toasts, settings, bulletChat, launchHint);
         player = current;
         current.SetTransitionActive(true);
         current.TitleChanged += OnPlayerTitleChanged;
@@ -310,7 +340,7 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDisposab
         PlayerSlot.Visibility = Visibility.Visible;
         OnPlayerTitleChanged(null, EventArgs.Empty);
         UpdatePresentationLayout();
-        await fold.PlayAsync(true, animate: true);
+        await modeTransition.PlayAsync(true, animate: true);
         if (disposed || version != playerPresentationVersion || !ReferenceEquals(player, current) ||
             !ReferenceEquals(playback.Current, session)) return;
         current.SetTransitionActive(false);
@@ -332,6 +362,7 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDisposab
         playerFacing = facing;
         ViewModel.TitleText = facing ? playerTitle : pageTitle;
         CenterContent.Visibility = facing ? Visibility.Collapsed : Visibility.Visible;
+        UpdateNavigationButtons();
         UpdateTitleAlignment();
     }
 
@@ -342,18 +373,20 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDisposab
         if (!observed && !ReferenceEquals(player?.Session, e.Session) && !ReferenceEquals(startingSession, e.Session)) return;
         if (observed) StopObservingSession();
         if (ReferenceEquals(player?.Session, e.Session) || ReferenceEquals(startingSession, e.Session)) HidePlayer();
-        if (e.EndReason == PlaybackEndReason.SeasonEnded)
+        if (e.Session.Snapshot.Error is { Kind: AppErrorKind.Persistence })
+            toasts.Show(ToastKind.Warning, "部分播放进度可能未同步，请检查本地存储。", duration: TimeSpan.FromSeconds(8));
+        else if (e.EndReason == PlaybackEndReason.SeasonEnded)
             toasts.Show(ToastKind.Info, "本季已播放完", duration: TimeSpan.FromSeconds(6));
         else if (e.EndReason == PlaybackEndReason.Failed && e.Session.Snapshot.EngineKind == EngineKind.External)
         {
             var snapshot = e.Session.Snapshot;
             var retry = snapshot.Entry;
-            toasts.Show(ToastKind.Error, snapshot.Error?.Message ?? "外置 MPV 播放中断，已保存最新进度",
-                retry is null ? null : "重试", retry is null ? null :
+            toasts.ShowPlaybackError(playbackAccountGeneration, snapshot.Error?.Message ?? "外置 MPV 播放中断，请重试。",
+                retry is null ? null :
                     () => _ = new PlaybackLauncher(playback, dialogs, toasts).PlayAsync(retry.ItemId, snapshot.PositionTicks));
         }
         else if (e.EndReason == PlaybackEndReason.Failed)
-            toasts.Show(ToastKind.Warning, "播放意外中断，已保存最新进度", duration: TimeSpan.FromSeconds(8));
+            toasts.Show(ToastKind.Warning, "播放意外中断，请重试。", duration: TimeSpan.FromSeconds(8));
     }
 
     private void OnEntrySkipped(object? sender, PlaybackEntrySkippedEventArgs e) =>
@@ -366,12 +399,12 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDisposab
         if (!browseCovered) return;
         var hadPlayer = player is not null || retiringPlayer is not null;
         var version = ++playerPresentationVersion;
-        fold.RequestTarget(false);
+        modeTransition.RequestTarget(false);
         presentationPending = true;
         // 在首个 await 前移走原生表面；退场只保留已经绘制的纯 XAML。
         RetireActivePlayer();
         startingSession = null;
-        var closing = fold.PlayAsync(false, hadPlayer);
+        var closing = modeTransition.PlayAsync(false, hadPlayer);
         window.ExitFullscreen();
         UpdatePresentationLayout();
         await closing;
@@ -401,10 +434,10 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDisposab
         if (player is not { } old) return;
         ParkPlayerFocus();
         ReleaseRetiringPlayer();
-        retiringPanelWidth = PlayerPanelWidth;
         old.TitleChanged -= OnPlayerTitleChanged;
         old.LayoutChanged -= OnPlayerLayoutChanged;
         old.FreezeForClose();
+        retiringPanelWidth = PlayerPanelWidth;
         PreservePreferences(old.PendingPreferenceSave);
         player = null;
         retiringPlayer = old;
@@ -428,7 +461,9 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDisposab
 
     private void SettlePlayerPresentation()
     {
-        fold.Settle();
+        modeTransition.Settle();
+        forwardButtonTransition.Settle();
+        episodesButtonTransition.Settle();
         ReleaseRetiringPlayer();
     }
 
@@ -443,9 +478,10 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDisposab
         MinimizeButton.Focus(FocusState.Programmatic);
     }
 
-    // 画面卡片左右留白相等时标题本来就居中；只有选集栏展开时才需要让出右侧多出来的那一段
-    private double PlayerPanelWidth => player is { EpisodePanelVisible: true } active
-        ? Math.Max(0, active.ActualWidth - active.ViewportElement.ActualWidth - 2 * active.ViewportElement.Margin.Left)
+    // 画面卡片左右留白相等时标题本来就居中；只有选集栏展开时才需要让出右侧多出来的那一段。
+    // 直接使用选集栏保留宽度，避免切换瞬间读到旧一帧的 Viewport ActualWidth 造成标题滞后跳动。
+    private double PlayerPanelWidth => player is { } active
+        ? active.EpisodePanelReservedWidth
         : retiringPlayer is not null ? retiringPanelWidth : 0;
 
     private bool CanRestoreFocus(Control? candidate) =>
@@ -497,7 +533,13 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDisposab
         UpdateTitleAlignment();
     }
 
-    private void OnPlayerLayoutChanged(object? sender, EventArgs e) => UpdateTitleAlignment();
+    private void OnPlayerLayoutChanged(object? sender, EventArgs e)
+    {
+        if (disposed || !playerFacing) return;
+        // 与画面共用本帧的占位宽度，不再给标题叠加一次独立滑移。
+        CenterArea.Margin = new Thickness(0, 0, PlayerPanelWidth, 0);
+        if (UpdateEpisodesButton()) TitleBarLayoutChanged?.Invoke(this, EventArgs.Empty);
+    }
 
     private void OnRootSizeChanged(object sender, SizeChangedEventArgs e)
     {
@@ -519,19 +561,39 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDisposab
         TitleBarLayoutChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    private void UpdateEpisodesButton()
+    private void UpdateNavigationButtons()
     {
-        var active = playerFacing ? player : null;
-        var visible = active is { CanToggleEpisodes: true };
+        ToolTipService.SetToolTip(BackButton, playerFacing ? "退出播放（Esc）" : "后退（Alt+←）");
+        AutomationProperties.SetName(BackButton, playerFacing ? "退出播放" : "后退");
+        var showForward = !playerFacing;
+        ForwardButton.IsHitTestVisible = showForward;
+        ForwardButton.IsTabStop = showForward;
+        if (!showForward && XamlRoot is { } root && ReferenceEquals(FocusManager.GetFocusedElement(root), ForwardButton))
+            MinimizeButton.Focus(FocusState.Programmatic);
+        var animate = IsLoaded && window.IsActive && Motion.AnimationsEnabled;
+        if (showForward != forwardButtonTransition.TargetVisible)
+            _ = showForward ? forwardButtonTransition.OpenAsync(animate) : forwardButtonTransition.CloseAsync(animate);
+    }
+
+    private bool UpdateEpisodesButton()
+    {
+        bool? collapsed = playerFacing && player is { CanToggleEpisodes: true } ? player.EpisodePanelCollapsed : null;
+        if (displayedEpisodeCollapse == collapsed) return false;
+        displayedEpisodeCollapse = collapsed;
+        var visible = collapsed.HasValue;
         if (visible)
         {
-            var label = active!.EpisodePanelCollapsed ? "展开选集" : "收起选集";
+            var label = collapsed == true ? "展开选集" : "收起选集";
             ToolTipService.SetToolTip(EpisodesButton, label + "（E）");
             AutomationProperties.SetName(EpisodesButton, label);
         }
-        EpisodesButton.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        EpisodesButton.IsHitTestVisible = visible;
+        var animate = IsLoaded && window.IsActive && Motion.AnimationsEnabled;
+        if (visible != episodesButtonTransition.TargetVisible)
+            _ = visible ? episodesButtonTransition.OpenAsync(animate) : episodesButtonTransition.CloseAsync(animate);
         // 标题两侧对称让位；多了一个按钮就多让出它的宽度
         CenterArea.Padding = new Thickness(visible ? 180 : 140, 0, visible ? 180 : 140, 0);
+        return true;
     }
 
     private void OnEpisodesClick(object sender, RoutedEventArgs e) => player?.ToggleEpisodes();
@@ -552,6 +614,16 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDisposab
         MaximizeGlyph.Glyph = (string)Application.Current.Resources[maximized ? "CaptionRestore" : "CaptionMaximize"];
         ToolTipService.SetToolTip(MaximizeButton, maximized ? "还原" : "最大化");
     }
+
+    private void OnInitialSessionChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(ShellViewModel.State) || ViewModel.State == SessionState.Restoring) return;
+        ViewModel.PropertyChanged -= OnInitialSessionChanged;
+        if (ViewModel.State == SessionState.LoggedOut && navigator.Current.Route.Kind == PageKind.Home && Pages.CurrentPage is null)
+            ShowInitialPage();
+    }
+
+    private void ShowInitialPage() => OnNavigated(null, new NavigatedEventArgs(null, navigator.Current, NavigationMode.New));
 
     private void OnNavigated(object? sender, NavigatedEventArgs e)
     {
@@ -585,9 +657,11 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDisposab
 
     private void OnAccountChanged(object? sender, EventArgs e)
     {
+        ViewModel.PropertyChanged -= OnInitialSessionChanged;
         SettlePlayerPresentation();
+        toasts.ResetAccount();
+        PlaybackLauncher.ResetForAccount();
         ImageLoader.Current?.ClearDecodedCache();
-        transitions.Clear();
         DetachPageTitle();
         var keep = navigator.Current.Route.Kind == PageKind.Settings ? Route.Settings : Route.Home;
         Pages.Clear();

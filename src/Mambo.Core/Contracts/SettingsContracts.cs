@@ -110,7 +110,7 @@ public interface ISettingsService
     Task SaveConnectionDefaultsAsync(ConnectionDefaults defaults, CancellationToken cancellationToken = default);
     Task ValidateExternalPlayerAsync(string path, CancellationToken cancellationToken = default);
     Task ClearCacheAsync(CancellationToken cancellationToken = default);
-    /// <summary>查询缓存与 mpv 着色器缓存的文件字节数；旧实现默认返回 0。</summary>
+    /// <summary>可清理的磁盘缓存字节数，含当前账号查询、图片和弹幕响应。</summary>
     Task<long> GetCacheSizeAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();

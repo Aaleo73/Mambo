@@ -434,15 +434,9 @@
     </Style>
 
     <!-- 轻量化开关：44×24 柔和胶囊轨道，按压时滑块轻微拉伸，沿用原生 ToggleSwitch 的平移轨道、拖拽与无障碍语义 -->
-    <Style x:Key="SoftToggleSwitchStyle" TargetType="ToggleSwitch">
+    <Style TargetType="ToggleSwitch" BasedOn="{StaticResource DefaultToggleSwitchStyle}">
         <Setter Property="Foreground" Value="{ThemeResource TextPrimaryBrush}"/>
-        <Setter Property="HorizontalAlignment" Value="Left"/>
-        <Setter Property="VerticalAlignment" Value="Center"/>
-        <Setter Property="HorizontalContentAlignment" Value="Left"/>
-        <Setter Property="ManipulationMode" Value="System,TranslateX"/>
         <Setter Property="MinWidth" Value="0"/>
-        <Setter Property="Padding" Value="0"/>
-        <Setter Property="UseSystemFocusVisuals" Value="True"/>
         <Setter Property="FocusVisualMargin" Value="-4,-4,-4,-4"/>
         <Setter Property="Template">
             <Setter.Value>
@@ -457,16 +451,16 @@
                                 <VisualState x:Name="Normal"/>
                                 <VisualState x:Name="PointerOver">
                                     <VisualState.Setters>
-                                        <Setter Target="OuterBorder.Background" Value="{ThemeResource ToggleSwitchFillOffPointerOver}"/>
-                                        <Setter Target="OuterBorder.BorderBrush" Value="{ThemeResource ToggleSwitchStrokeOffPointerOver}"/>
-                                        <Setter Target="SwitchKnobBounds.Background" Value="{ThemeResource ToggleSwitchFillOnPointerOver}"/>
+                                        <Setter Target="OuterBorder.Background" Value="{ThemeResource SwitchOffHoverBrush}"/>
+                                        <Setter Target="OuterBorder.BorderBrush" Value="{ThemeResource SwitchOffStrokeHoverBrush}"/>
+                                        <Setter Target="SwitchKnobBounds.Background" Value="{ThemeResource AccentHoverBrush}"/>
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="Pressed">
                                     <VisualState.Setters>
-                                        <Setter Target="OuterBorder.Background" Value="{ThemeResource ToggleSwitchFillOffPressed}"/>
-                                        <Setter Target="OuterBorder.BorderBrush" Value="{ThemeResource ToggleSwitchStrokeOffPressed}"/>
-                                        <Setter Target="SwitchKnobBounds.Background" Value="{ThemeResource ToggleSwitchFillOnPressed}"/>
+                                        <Setter Target="OuterBorder.Background" Value="{ThemeResource SwitchOffPressedBrush}"/>
+                                        <Setter Target="OuterBorder.BorderBrush" Value="{ThemeResource SwitchOffStrokePressedBrush}"/>
+                                        <Setter Target="SwitchKnobBounds.Background" Value="{ThemeResource AccentPressedBrush}"/>
                                     </VisualState.Setters>
                                     <Storyboard>
                                         <DoubleAnimation Storyboard.TargetName="SwitchKnobOn" Storyboard.TargetProperty="Width" To="21" Duration="0:0:0.08" EnableDependentAnimation="True"/>
@@ -551,12 +545,12 @@
                         <Grid x:Name="SwitchAreaGrid" Grid.Row="1" Width="44" Height="24" CornerRadius="12"
                               Background="Transparent" Control.IsTemplateFocusTarget="True">
                             <Border x:Name="OuterBorder" Width="44" Height="24" CornerRadius="12"
-                                    Background="{ThemeResource ToggleSwitchFillOff}"
-                                    BorderBrush="{ThemeResource ToggleSwitchStrokeOff}" BorderThickness="1">
+                                    Background="{ThemeResource SwitchOffBrush}"
+                                    BorderBrush="{ThemeResource SwitchOffStrokeBrush}" BorderThickness="1">
                                 <Border.BackgroundTransition><BrushTransition Duration="0:0:0.16"/></Border.BackgroundTransition>
                             </Border>
                             <Border x:Name="SwitchKnobBounds" Width="44" Height="24" CornerRadius="12"
-                                    Background="{ThemeResource ToggleSwitchFillOn}" Opacity="0">
+                                    Background="{ThemeResource AccentBrush}" Opacity="0">
                                 <Border.BackgroundTransition><BrushTransition Duration="0:0:0.16"/></Border.BackgroundTransition>
                             </Border>
                             <Grid x:Name="SwitchKnob" HorizontalAlignment="Left" Width="24" Height="24">
@@ -565,11 +559,11 @@
                                 </Grid.RenderTransform>
                                 <Border x:Name="SwitchKnobOff" Width="18" Height="18" CornerRadius="9"
                                         HorizontalAlignment="Left" VerticalAlignment="Center" Margin="3,0,0,0"
-                                        Background="{ThemeResource ToggleSwitchKnobFillOff}"
+                                        Background="{ThemeResource SwitchOffKnobBrush}"
                                         BorderBrush="{ThemeResource SegmentThumbStrokeBrush}" BorderThickness="1"/>
                                 <Border x:Name="SwitchKnobOn" Width="18" Height="18" CornerRadius="9"
                                         HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,3,0"
-                                        Background="{ThemeResource ToggleSwitchKnobFillOn}" Opacity="0"/>
+                                        Background="{ThemeResource TextOnAccentBrush}" Opacity="0"/>
                             </Grid>
                             <Thumb x:Name="SwitchThumb" AutomationProperties.AccessibilityView="Raw">
                                 <Thumb.Template>
@@ -584,7 +578,6 @@
             </Setter.Value>
         </Setter>
     </Style>
-    <Style TargetType="ToggleSwitch" BasedOn="{StaticResource SoftToggleSwitchStyle}"/>
 
     <!-- 提示气泡：沿用系统模板，只把圆角和留白调到和菜单一致 -->
     <Style TargetType="ToolTip" BasedOn="{StaticResource DefaultToolTipStyle}">

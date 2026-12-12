@@ -6,10 +6,12 @@ namespace Mambo.Core.Data;
 public record QueryPage<T>(ImmutableArray<T> Items, int? TotalCount, bool HasMore)
 {
     public int? NextOffset { get; init; }
+    // 进度修改仍属于同一次列表响应，不能触发从首屏重新分页。多次修改只保留初始引用。
+    internal QueryPage<T>? Original { get; init; }
 }
 
 /// <summary>共享请求的演示分页；代际校验避免已取消的加载追加到新结果。</summary>
-public class ObservablePagedQuery<T> : IPagedQuery<T>
+public sealed class ObservablePagedQuery<T> : IPagedQuery<T>
 {
     private readonly object gate = new();
     private readonly IUiScheduler scheduler;
@@ -23,6 +25,7 @@ public class ObservablePagedQuery<T> : IPagedQuery<T>
     private bool disposed;
     private bool notificationQueued;
     private ImmutableArray<T> items = [];
+    private List<Func<ImmutableArray<T>, ImmutableArray<T>>>? pendingUpdates;
     private long itemsGeneration;
     private QueryPage<T>? lastPage;
     private AppError? error;
@@ -62,10 +65,26 @@ public class ObservablePagedQuery<T> : IPagedQuery<T>
     public bool IsRefreshing { get { lock (gate) return loading && activeRefresh; } }
     public event EventHandler? Updated;
 
-    public Task RefreshAsync(CancellationToken cancellationToken = default) => Begin(true, cancellationToken);
-    public Task LoadMoreAsync(CancellationToken cancellationToken = default) => Begin(false, cancellationToken);
+    public Task RefreshAsync(CancellationToken cancellationToken = default) => Begin(true, false, cancellationToken);
+    public Task LoadMoreAsync(CancellationToken cancellationToken = default) => Begin(false, false, cancellationToken);
+    internal Task ReloadAfterInvalidationAsync() => Begin(true, true, CancellationToken.None);
 
-    private Task Begin(bool refresh, CancellationToken cancellationToken)
+    // 仅替换已有位置的值，保留分页游标与已见 ID。已经发出的旧请求在发布前也要应用同一批变化。
+    internal void UpdateItems(Func<ImmutableArray<T>, ImmutableArray<T>> update)
+    {
+        lock (gate)
+        {
+            if (disposed || lifetime.IsCancellationRequested) return;
+            if (active is not null) (pendingUpdates ??= []).Add(update);
+            var updated = update(items);
+            if (updated == items) return;
+            items = updated;
+            itemsGeneration++;
+        }
+        Notify();
+    }
+
+    private Task Begin(bool refresh, bool replace, CancellationToken cancellationToken)
     {
         TaskCompletionSource completion;
         CancellationTokenSource cancellation;
@@ -78,7 +97,7 @@ public class ObservablePagedQuery<T> : IPagedQuery<T>
             lifetime.Token.ThrowIfCancellationRequested();
             if (active is not null)
             {
-                if (!refresh || activeRefresh) return WaitAsync(active, cancellationToken);
+                if (!replace && (!refresh || activeRefresh)) return WaitAsync(active, cancellationToken);
                 operationCancellation?.Cancel();
             }
             else if (!refresh && initialized && !hasMore) return Task.CompletedTask;
@@ -86,6 +105,7 @@ public class ObservablePagedQuery<T> : IPagedQuery<T>
             operationCancellation = cancellation;
             completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
             active = completion.Task;
+            pendingUpdates = null;
             activeRefresh = refresh;
             requestGeneration = ++generation;
             offset = refresh ? 0 : lastPage?.NextOffset ?? items.Length;
@@ -113,7 +133,10 @@ public class ObservablePagedQuery<T> : IPagedQuery<T>
             {
                 if (!disposed && !cancellation.IsCancellationRequested && requestGeneration == generation)
                 {
-                    items = refresh ? page.Items : items.AddRange(page.Items);
+                    var incoming = page.Items;
+                    if (pendingUpdates is not null)
+                        foreach (var update in pendingUpdates) incoming = update(incoming);
+                    items = refresh ? incoming : items.AddRange(incoming);
                     if (refresh) itemsGeneration++;
                     lastPage = page;
                     totalCount = page.TotalCount;
@@ -143,6 +166,7 @@ public class ObservablePagedQuery<T> : IPagedQuery<T>
                 if (requestGeneration == generation)
                 {
                     active = null;
+                    pendingUpdates = null;
                     operationCancellation = null;
                     loading = false;
                 }

@@ -14,6 +14,24 @@ internal static class VideoFrameFit
         Math.Min(Compute(firstWidth, height, maxRadius, aspect).Radius,
             Compute(secondWidth, height, maxRadius, aspect).Radius);
 
+    /// <summary>选集开合共用一块缓冲区。只让 mpv 画两端共有的黑边，其余黑边由视口补足。</summary>
+    internal static (int Width, int Height) ComputeSharedBuffer(int firstWidth, int secondWidth, int height, int radius, double aspect)
+    {
+        // 始终上下留黑时按最宽布局渲染，始终左右留黑时用最窄布局。
+        // 中间会恰好铺满时按影片比例渲染，避免把某一端的黑边缩进另一端的画面。
+        var width = (int)Math.Round(Math.Clamp(height * aspect, Math.Min(firstWidth, secondWidth), Math.Max(firstWidth, secondWidth)));
+        var buffer = Compute(width, height, radius, aspect);
+        return (buffer.Width, buffer.Height);
+    }
+
+    /// <summary>将整块已提交的缓冲区等比放入当前安全矩形，平移量以物理像素计。</summary>
+    internal static (double Scale, double X, double Y) FitBuffer(Frame frame, (int Width, int Height) buffer)
+    {
+        var scale = Math.Min((double)frame.Width / buffer.Width, (double)frame.Height / buffer.Height);
+        return (scale, frame.X + (frame.Width - buffer.Width * scale) / 2,
+            frame.Y + (frame.Height - buffer.Height * scale) / 2);
+    }
+
     /// <param name="aspect">影片显示出来的宽高比；无效时按铺满处理，圆角为 0。</param>
     internal static Frame Compute(int width, int height, int maxRadius, double aspect)
     {

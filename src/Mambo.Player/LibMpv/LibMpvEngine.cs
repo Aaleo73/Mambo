@@ -3,7 +3,6 @@ using System.Globalization;
 using System.Threading.Channels;
 using Mambo.Core.Contracts;
 using Mambo.Core.Playback;
-using EngineValue = Mambo.Core.Playback.MpvValue;
 
 namespace Mambo.Player.LibMpv;
 
@@ -92,9 +91,9 @@ public sealed class LibMpvEngine : IPlayerEngine, IVideoQualityEngine, IPlayback
     public async ValueTask CommandAsync(ReadOnlyMemory<string> arguments, CancellationToken cancellationToken) =>
         await Core.CommandAsync(arguments, cancellationToken).ConfigureAwait(false);
 
-    public async ValueTask SetAsync(string propertyName, EngineValue value, CancellationToken cancellationToken) =>
-        await (propertyName == "sid" ? subtitleRecovery.SetSubtitleAsync(ToNativeValue(value), cancellationToken)
-            : Core.SetPropertyAsync(propertyName, ToNativeValue(value), cancellationToken)).ConfigureAwait(false);
+    public async ValueTask SetAsync(string propertyName, MpvValue value, CancellationToken cancellationToken) =>
+        await (propertyName == "sid" ? subtitleRecovery.SetSubtitleAsync(value, cancellationToken)
+            : Core.SetPropertyAsync(propertyName, value, cancellationToken)).ConfigureAwait(false);
 
     public IPlaybackPreviewDecoder CreatePreviewDecoder(ResolvedPlaybackUrl source) =>
         source.Address.IsAbsoluteUri && source.Address.Scheme is "http" or "https" && source.Address.UserInfo.Length == 0
@@ -193,7 +192,7 @@ public sealed class LibMpvEngine : IPlayerEngine, IVideoQualityEngine, IPlayback
         MpvMessage.PlaybackRestart => new EngineEvent.PlaybackRestart(),
         MpvMessage.VideoReconfig => new EngineEvent.VideoReconfig(),
         MpvMessage.PropertyChanged changed when Properties.TryGetValue(changed.Name, out var id) =>
-            new EngineEvent.PropertyChanged(id, ToEngineValue(changed.Value)),
+            new EngineEvent.PropertyChanged(id, changed.Value),
         MpvMessage.QueueOverflow => new EngineEvent.QueueOverflow(),
         MpvMessage.Shutdown => new EngineEvent.Shutdown(),
         MpvMessage.Failure failure => new EngineEvent.Failure(failure.Text),
@@ -221,9 +220,11 @@ public sealed class LibMpvEngine : IPlayerEngine, IVideoQualityEngine, IPlayback
 
     private static readonly Dictionary<string, EngineProperty> Properties = new(StringComparer.Ordinal)
     {
-        ["time-pos"] = EngineProperty.TimePosition, ["duration"] = EngineProperty.Duration,
+        // 队列溢出时按此顺序回读，先判断是否仍处于跳转中。
+        ["seeking"] = EngineProperty.Seeking, ["time-pos"] = EngineProperty.TimePosition,
+        ["duration"] = EngineProperty.Duration, ["core-idle"] = EngineProperty.CoreIdle,
         ["pause"] = EngineProperty.Pause, ["paused-for-cache"] = EngineProperty.PausedForCache,
-        ["seeking"] = EngineProperty.Seeking, ["core-idle"] = EngineProperty.CoreIdle,
+        ["seekable"] = EngineProperty.Seekable, ["partially-seekable"] = EngineProperty.PartiallySeekable,
         ["idle-active"] = EngineProperty.IdleActive, ["eof-reached"] = EngineProperty.EofReached,
         ["speed"] = EngineProperty.Speed, ["volume"] = EngineProperty.Volume, ["mute"] = EngineProperty.Mute,
         ["aid"] = EngineProperty.AudioTrack, ["sid"] = EngineProperty.SubtitleTrack,
@@ -232,28 +233,6 @@ public sealed class LibMpvEngine : IPlayerEngine, IVideoQualityEngine, IPlayback
         ["demuxer-cache-state"] = EngineProperty.DemuxerCacheState, ["playlist-pos"] = EngineProperty.PlaylistPosition,
         ["playlist-count"] = EngineProperty.PlaylistCount, ["current-ao"] = EngineProperty.AudioOutput,
         ["sub-delay"] = EngineProperty.SubtitleDelay,
-    };
-
-    private static EngineValue? ToEngineValue(MpvValue? value) => value switch
-    {
-        MpvValue.Text text => new EngineValue.Text(text.Value),
-        MpvValue.WholeNumber integer => new EngineValue.WholeNumber(integer.Value),
-        MpvValue.Number number => new EngineValue.Number(number.Value),
-        MpvValue.Flag flag => new EngineValue.Flag(flag.Value),
-        MpvValue.Array array => new EngineValue.Array(array.Values.Select(ToEngineValue).ToArray()),
-        MpvValue.Map map => new EngineValue.Map(map.Values.ToDictionary(pair => pair.Key, pair => ToEngineValue(pair.Value), StringComparer.Ordinal)),
-        _ => null,
-    };
-
-    private static MpvValue ToNativeValue(EngineValue value) => value switch
-    {
-        EngineValue.Text text => new MpvValue.Text(text.Value),
-        EngineValue.WholeNumber integer => new MpvValue.WholeNumber(integer.Value),
-        EngineValue.Number number => new MpvValue.Number(number.Value),
-        EngineValue.Flag flag => new MpvValue.Flag(flag.Value),
-        EngineValue.Array array => new MpvValue.Array(array.Values.Select(item => item is null ? null : ToNativeValue(item)).ToArray()),
-        EngineValue.Map map => new MpvValue.Map(map.Values.ToDictionary(pair => pair.Key, pair => pair.Value is null ? null : ToNativeValue(pair.Value), StringComparer.Ordinal)),
-        _ => throw new ArgumentException("不支持的播放器参数类型。", nameof(value)),
     };
 
     public ValueTask DisposeAsync()
