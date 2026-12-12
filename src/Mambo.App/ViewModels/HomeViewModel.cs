@@ -17,7 +17,6 @@ public sealed partial class HomeViewModel : ObservableObject, IDisposable
     private readonly CancellationTokenSource scope = new();
     private readonly IQuery<ImmutableArray<MediaLibrary>> libraries = null!;
     private readonly IQuery<ImmutableArray<MediaItem>> hero = null!;
-    private readonly RailViewModel continueRail = null!;
     private readonly Dictionary<string, RailViewModel> latest = [];
     private ImmutableArray<MediaLibrary> lastLibraries;
     private ImmutableArray<MediaItem> lastHero;
@@ -30,9 +29,8 @@ public sealed partial class HomeViewModel : ObservableObject, IDisposable
         {
             libraries = library.ObserveLibraries(scope.Token);
             hero = library.ObserveHero(scope.Token);
-            continueRail = new RailViewModel("最近播放", () => library.ObserveContinueWatching(scope.Token), CardContext.ContinueWatching, landscape: true,
+            ContinueWatching = new RailViewModel("最近播放", () => library.ObserveContinueWatching(scope.Token), CardContext.ContinueWatching, landscape: true,
                 "查看全部", () => navigator.Navigate(Route.Recent));
-            Rails.Add(continueRail);
             libraries.Updated += OnLibrariesUpdated;
             hero.Updated += OnHeroUpdated;
             OnLibrariesUpdated(null, EventArgs.Empty);
@@ -43,13 +41,14 @@ public sealed partial class HomeViewModel : ObservableObject, IDisposable
             FailedConstruction.Release(scope.Cancel,
                 () => { if (libraries is not null) libraries.Updated -= OnLibrariesUpdated; },
                 () => { if (hero is not null) hero.Updated -= OnHeroUpdated; },
-                () => libraries?.Dispose(), () => hero?.Dispose(),
-                () => { foreach (var rail in Rails) FailedConstruction.Release(rail.Dispose); }, scope.Dispose);
+                () => libraries?.Dispose(), () => hero?.Dispose(), () => ContinueWatching?.Dispose(),
+                () => { foreach (var rail in LatestRails) FailedConstruction.Release(rail.Dispose); }, scope.Dispose);
             throw;
         }
     }
 
-    public ObservableCollection<RailViewModel> Rails { get; } = [];
+    public RailViewModel ContinueWatching { get; }
+    public ObservableCollection<RailViewModel> LatestRails { get; } = [];
     public IReadOnlyList<HeroSlideViewModel> Slides { get; private set; } = [];
 
     public event EventHandler? SlidesChanged;
@@ -68,8 +67,8 @@ public sealed partial class HomeViewModel : ObservableObject, IDisposable
 
     public async Task RefreshAsync()
     {
-        var work = new List<Task> { libraries.RefreshAsync(), hero.RefreshAsync() };
-        work.AddRange(Rails.Select(r => r.RefreshAsync()));
+        var work = new List<Task> { libraries.RefreshAsync(), hero.RefreshAsync(), ContinueWatching.RefreshAsync() };
+        work.AddRange(LatestRails.Select(r => r.RefreshAsync()));
         try { await Task.WhenAll(work); }
         catch (OperationCanceledException) { }
     }
@@ -83,7 +82,8 @@ public sealed partial class HomeViewModel : ObservableObject, IDisposable
         scope.Cancel();
         libraries.Dispose();
         hero.Dispose();
-        foreach (var rail in Rails) rail.Dispose();
+        ContinueWatching.Dispose();
+        foreach (var rail in LatestRails) rail.Dispose();
         scope.Dispose();
     }
 
@@ -105,11 +105,11 @@ public sealed partial class HomeViewModel : ObservableObject, IDisposable
         var wanted = items.Select(l => l.Id).ToHashSet(StringComparer.Ordinal);
         foreach (var stale in latest.Keys.Where(id => !wanted.Contains(id)).ToList())
         {
-            Rails.Remove(latest[stale]);
+            LatestRails.Remove(latest[stale]);
             latest[stale].Dispose();
             latest.Remove(stale);
         }
-        var position = 1;
+        var position = 0;
         foreach (var item in items)
         {
             if (!latest.TryGetValue(item.Id, out var rail))
@@ -118,11 +118,11 @@ public sealed partial class HomeViewModel : ObservableObject, IDisposable
                 rail = new RailViewModel(item.Name, () => library.ObserveLatest(id, scope.Token), CardContext.Latest, landscape: false,
                     "查看全部", () => navigator.Navigate(Route.Library(id)));
                 latest[id] = rail;
-                Rails.Insert(Math.Min(position, Rails.Count), rail);
+                LatestRails.Insert(Math.Min(position, LatestRails.Count), rail);
             }
-            else if (position < Rails.Count && !ReferenceEquals(Rails[position], rail))
+            else if (position < LatestRails.Count && !ReferenceEquals(LatestRails[position], rail))
             {
-                Rails.Move(Rails.IndexOf(rail), Math.Min(position, Rails.Count - 1));
+                LatestRails.Move(LatestRails.IndexOf(rail), Math.Min(position, LatestRails.Count - 1));
             }
             position++;
         }

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices.WindowsRuntime;
 using Mambo.App.Images;
 using Mambo.App.Shell;
 using Mambo.App.ViewModels;
@@ -6,7 +7,9 @@ using Mambo.App.Views;
 using Mambo.App.Views.Controls;
 using Mambo.Core.Contracts;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media.Imaging;
 using WinRT;
 
 namespace Mambo.App.Debug;
@@ -17,7 +20,7 @@ internal static partial class UiLabSmoke
     {
         var report = new UiLabReport { Stage = "首页首屏", AnimationsEnabled = Themes.Motion.AnimationsEnabled };
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-        deadline.CancelAfter(TimeSpan.FromSeconds(25));
+        deadline.CancelAfter(TimeSpan.FromSeconds(30));
         token = deadline.Token;
         try
         {
@@ -27,7 +30,8 @@ internal static partial class UiLabSmoke
             var rails = home.FindName("RailList").As<ItemsRepeater>();
             var models = (IReadOnlyList<RailViewModel>)rails.ItemsSource;
             int LoadedRows() => models.Count(row => row.HasItems);
-            await WaitAsync(() => models.Count > 1 && LoadedRows() > 1 && scroller.ScrollableHeight > 0, token);
+            await WaitAsync(() => models.Count > 1 && LoadedRows() > 0 && scroller.ScrollableHeight > 0, token);
+            var initialRange = scroller.ScrollableHeight;
             report.HomeRailCount = models.Count;
             report.HomeRailsLoadedAtStart = LoadedRows();
             report.Stage = "首页连续滚轮下滚";
@@ -44,6 +48,13 @@ internal static partial class UiLabSmoke
             await WaitForHomeImagesAsync(window, token);
             report.HomeRailsLoadedAtEnd = LoadedRows();
             await ShotAsync(window, Path.GetDirectoryName(Path.GetFullPath(reportPath))!, "home-bottom", report, token);
+            report.Stage = "首页末行打开详情";
+            var backdrop = window.Shell.FindName("HeroBackdrop").As<HeroBackdropPresenter>();
+            if (Math.Abs(scroller.ScrollableHeight - initialRange) > 2)
+                throw new InvalidOperationException("同一组卡片行滚到底部后总高度发生变化。");
+            var lastRail = rails.TryGetElement(models.Count - 1).As<CardRail>();
+            var poster = MotionDescendants<PosterCard>(lastRail).First(card => card.Item?.Image is not null);
+            await CheckHomeDetailReturnAsync(window, home, scroller, poster, backdrop, report, token);
             report.Stage = "首页反向滚动";
             var bottom = scroller.VerticalOffset;
             if (!home.Wheel.TryScroll(120)) throw new InvalidOperationException("滚轮没有接管反向输入。");
@@ -53,7 +64,10 @@ internal static partial class UiLabSmoke
             scroller.JumpTo(0);
             await WaitAsync(() => scroller.VerticalOffset < 1 && scroller.State == ScrollingInteractionState.Idle, token);
             report.Stage = "首页首行复用";
-            await WaitAsync(() => rails.TryGetElement(1) is CardRail { Rail.Items.Count: 16 }, token);
+            await WaitAsync(() => rails.TryGetElement(0) is CardRail { Rail.Items.Count: 16 }, token);
+            report.Stage = "回到顶部后显示轮播背景";
+            await SettleHeroAsync(home.Carousel, backdrop, token);
+            if (await BackdropAlphaAsync(backdrop, token) < 200) throw new InvalidOperationException("回顶后轮播背景未恢复。");
 
             report.Stage = "首页惯性中反向";
             if (!home.Wheel.TryScroll(-360)) throw new InvalidOperationException("滚轮未启动。");
@@ -95,6 +109,37 @@ internal static partial class UiLabSmoke
             await window.CloseForSmokeAsync();
             window.Close();
         }
+    }
+
+    private static async Task CheckHomeDetailReturnAsync(MainWindow window, HomePage home, ScrollView scroller,
+        PosterCard poster, HeroBackdropPresenter backdrop, UiLabReport report, CancellationToken token)
+    {
+        var host = window.Shell.PageHost;
+        var navigation = window.Services.GetRequiredService<Navigator>();
+        var offset = scroller.VerticalOffset;
+        var button = poster.FindName("Root").As<Button>();
+        button.Focus(FocusState.Programmatic);
+        InvokeMotionButton(button);
+        await WaitAsync(() => host.CurrentPage is DetailPage { ViewModel.HasContent: true } detail &&
+            detail.ViewModel.Backdrop is ImageRef image && backdrop.DisplayedSource == image, token);
+        await host.PendingTransition.WaitAsync(token);
+
+        report.Stage = "从详情返回首页末行";
+        if (!navigation.GoBack()) throw new InvalidOperationException("无法从详情返回首页。");
+        await host.PendingTransition.WaitAsync(token);
+        await SettleHeroAsync(home.Carousel, backdrop, token);
+        if (!ReferenceEquals(host.PresentedPage, home) || !home.IsHitTestVisible || home.Carousel.IsTimerRunning ||
+            Math.Abs(scroller.VerticalOffset - offset) > 2 || await BackdropAlphaAsync(backdrop, token) != 0)
+            throw new InvalidOperationException("首页返回后滚动位置、输入或轮播背景异常。");
+    }
+
+    private static async Task<byte> BackdropAlphaAsync(HeroBackdropPresenter backdrop, CancellationToken token)
+    {
+        // 背景只包含合成器 Visual，单独截图会得到空位图。取父容器的左侧留白，避开海报和圆角。
+        var frame = new RenderTargetBitmap();
+        await frame.RenderAsync(backdrop.Parent.As<Grid>(), 480, 320).AsTask(token);
+        var pixels = (await frame.GetPixelsAsync().AsTask(token)).ToArray();
+        return pixels[(frame.PixelWidth * (frame.PixelHeight / 10) + 3) * 4 + 3];
     }
 
     private static async Task CheckWheelInputAsync(MainWindow window, ScrollView scroller, UiLabReport report, CancellationToken token)
