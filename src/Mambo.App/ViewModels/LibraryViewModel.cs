@@ -94,7 +94,8 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
             Cards = Observe(query);
             Cards.PropertyChanged += OnCardsPropertyChanged;
             Cards.Items.CollectionChanged += OnCardItemsChanged;
-            BuildChips();
+            // 缓存命中时 PagedCards 已在订阅前完成首次投影。
+            UpdateCount();
             ApplyQueryState();
             if (!SameQuery(savedQuery, query)) _ = SavePreferencesAsync(query, scope.Token);
         }
@@ -390,6 +391,9 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
     private void OnCardItemsChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
     {
         if (Cards.TotalCount is null) UpdateCount();
+        if (filters is null && scannedCardCount > 0 &&
+            (e.Action != System.Collections.Specialized.NotifyCollectionChangedAction.Add || e.NewStartingIndex < scannedCardCount))
+            ResetScannedCards();
     }
 
     private void UpdateCount() =>
@@ -454,9 +458,11 @@ public sealed partial class LibraryViewModel : ObservableObject, IDisposable
 
     private void BuildChips(bool forceRebuild = true)
     {
+        // 查询和页头计数不依赖筛选控件。面板关闭时不扫描卡片或更新选项，展开时再补齐未扫描的页。
+        if (filters is null) return;
         var discovered = ScanNewCards();
-        IsLoadingFilters = filters?.IsRefreshing == true;
-        FilterErrorText = filters?.Error?.Message ?? "";
+        IsLoadingFilters = filters.IsRefreshing;
+        FilterErrorText = filters.Error?.Message ?? "";
         // 大库翻页追加时绝大多数新页不会引入新的筛选项；直接跳过全量拷贝与排序。
         if (!forceRebuild && !discovered && GenreChips.Count > 0 && DecadeChips.Count > 0 && RatingChips.Count > 0) return;
 

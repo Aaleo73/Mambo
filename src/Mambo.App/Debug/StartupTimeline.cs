@@ -53,7 +53,7 @@ internal static class StartupTimeline
 
     internal static async Task RunProbeAsync(MainWindow window, string reportPath)
     {
-        var report = new StartupReport();
+        var report = new StartupReport { MilestonesMilliseconds = Program.StartupMilestones };
         try
         {
             await ObserveAsync(window, report);
@@ -197,6 +197,7 @@ internal sealed class StartupReport
     public string Status { get; set; } = "NotRun";
     public string Reason { get; set; } = "";
     public long WindowLoadedMilliseconds { get; set; }
+    public Dictionary<string, long>? MilestonesMilliseconds { get; set; }
     public long HomeContentMilliseconds { get; set; }
     public int HomePagesCreated { get; set; }
     public int VisibleHomeCardsAtFirstContent { get; set; }

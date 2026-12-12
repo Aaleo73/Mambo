@@ -97,7 +97,7 @@
             <!-- 筛选面板：顶部一条细线，分组间用轻呼吸间距代替硬分割线；最多 180 高，超出滚动 -->
             <Border x:Name="FilterPanel" Margin="24,-4,24,12" BorderBrush="{ThemeResource RuleBrush}" BorderThickness="0,1,0,0"
                     VerticalAlignment="Top" Visibility="Collapsed" SizeChanged="OnFilterSizeChanged">
-                <ScrollViewer MaxHeight="180" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer x:Name="FilterContents" x:Load="False" MaxHeight="180" VerticalScrollBarVisibility="Auto">
                     <StackPanel Padding="0,12" Spacing="10">
                         <StackPanel Orientation="Horizontal" Spacing="8" Margin="52,0,0,2"
                                     Visibility="{x:Bind ViewModel.HasFilterError, Mode=OneWay}">

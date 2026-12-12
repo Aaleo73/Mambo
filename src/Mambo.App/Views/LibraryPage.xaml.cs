@@ -114,8 +114,8 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
     {
         ArgumentNullException.ThrowIfNull(entry);
         active = true;
-        SettleFilter(remeasure: true);
         ViewModel.SetFilterOptionsActive(IsLoaded && ViewModel.FiltersOpen);
+        SettleFilter(remeasure: true);
         displayedBranch = GetBranch();
         loader.SetActive(true);
         if (created) _ = loader.RestoreAsync(entry.VerticalOffset);
@@ -232,8 +232,8 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
         if (e.PropertyName is nameof(LibraryViewModel.FiltersOpen) or nameof(LibraryViewModel.HasFilters) or nameof(LibraryViewModel.FilterCount)) ApplyFilterState();
         if (e.PropertyName == nameof(LibraryViewModel.FiltersOpen))
         {
-            ChangeFilterPresentation();
             ViewModel.SetFilterOptionsActive(active && IsLoaded && ViewModel.FiltersOpen);
+            ChangeFilterPresentation();
         }
         if (e.PropertyName == nameof(LibraryViewModel.SortLabel)) ApplySortState();
         if (e.PropertyName == nameof(LibraryViewModel.IsApplying)) loader.SetActive(active && !ViewModel.IsApplying);
@@ -303,6 +303,8 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
     private void ApplySortState()
     {
         AutomationProperties.SetName(SortButton, $"排序：{ViewModel.SortLabel}");
+        // 入口始终反映当前排序。首次展开前不创建菜单内的按钮、图标和文字。
+        if (!sortOpen && SortOptions.Children.Count == 0) return;
         ClearSortOptions();
         var resources = Application.Current.Resources;
         var style = XamlResources.Style(resources, "PopupItemButtonStyle");
@@ -419,6 +421,8 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
 
     private float MeasureFilterOccupancy()
     {
+        // 首次展开才创建三组 ItemsControl，先绑定已有选项，再测量动画终点。
+        _ = FindName("FilterContents");
         FilterPanel.Visibility = Visibility.Visible;
         if (BodyHost.ActualWidth <= 0) return expandedOccupancy;
         FilterPanel.Measure(new Size(BodyHost.ActualWidth, double.PositiveInfinity));
@@ -536,6 +540,7 @@ public sealed partial class LibraryPage : UserControl, INavigablePage, ITransiti
         {
             if (open)
             {
+                if (SortOptions.Children.Count == 0) ApplySortState();
                 AttachSortHandlers();
                 SortOptions.Measure(new Size(Math.Max(0, SortMenu.Width - 2), double.PositiveInfinity));
                 var rowHeight = (double)Application.Current.Resources["MenuItemHeight"];

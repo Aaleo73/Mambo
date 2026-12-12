@@ -9,6 +9,8 @@ using Mambo.App.Views.Controls;
 using Mambo.Core.Contracts;
 using Mambo.Core.Fakes;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.UI.Input;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
@@ -65,6 +67,17 @@ internal static partial class PlayerControlsSmoke
         }
     }
 
+    private static bool HasCustomTitleBar(MainWindow window)
+    {
+        var app = window.AppWindow;
+        if (app.Presenter.Kind != AppWindowPresenterKind.Overlapped) return false;
+        var presenter = app.Presenter.As<OverlappedPresenter>();
+        var source = InputNonClientPointerSource.GetForWindowId(app.Id);
+        return presenter.HasBorder && !presenter.HasTitleBar && window.Shell.TitleBarElement.Visibility == Visibility.Visible &&
+            source.GetRegionRects(NonClientRegionKind.Caption).Any(rect => rect.Width > 0 && rect.Height > 0) &&
+            source.GetRegionRects(NonClientRegionKind.Maximize).Any(rect => rect.Width > 0 && rect.Height > 0);
+    }
+
     private static async Task<PlayerControlsReport> RunStandaloneControlsAsync(MainWindow window, IPlaybackService playback, string shotDirectory, CancellationToken token)
     {
         var report = new PlayerControlsReport
@@ -77,6 +90,7 @@ internal static partial class PlayerControlsSmoke
         {
             Mark(report, "FakeServiceOnly", playback is FakePlaybackService);
             Mark(report, "StartsWithoutPlayback", playback.Current is null && window.Shell.ActivePlayer is null);
+            await CheckAsync(report, "StartupCustomTitleBarRegions", () => HasCustomTitleBar(window), token);
             var session = await playback.PreviewAsync(token);
             report.SessionsOpened++;
             await WaitAsync(() => !window.Shell.IsTransitioning && window.Shell.ActivePlayer is { IsLoaded: true } active &&

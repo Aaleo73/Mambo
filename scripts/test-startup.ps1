@@ -98,6 +98,49 @@ function Read-StartupReport([string]$Path, $Record) {
         $Record.HomePagesCreated -ne 1 -or $Record.RestoredHomeCardsVisibleAtFirstContent -gt $Record.VisibleHomeCardsAtFirstContent) {
         throw [FormatException]::new('首屏时间、首页构造次数或可见卡片计数不一致。')
     }
+    # 兼容尚无分段计时的诊断包。仅复制固定阶段的差值，不透传任意字段。
+    if ($report.PSObject.Properties['MilestonesMilliseconds']) {
+        $milestones = $report.MilestonesMilliseconds
+        $durations = [ordered]@{}
+        $previous = 0L
+        $stages = @('Entry','BeforeXaml','XamlStarted','Launched','ServicesBuilt','BackendCreated','WindowCreated','BeforeSession')
+        $shellStages = @('BeforeShell','ShellCreated','ContentAttached')
+        $frameStages = @('BeforeCustomFrame','CustomFrameReady')
+        # 旧包在创建外壳之前配置标题栏。按固定标记区分顺序，不能靠时间排序掩盖异常。
+        if ($milestones.PSObject.Properties['BeforeBackdrop']) {
+            $stages += $shellStages + 'BeforeBackdrop' + $frameStages
+        } else {
+            $stages += $frameStages + $shellStages
+        }
+        $stages += 'ChromeAttached','BeforeActivate'
+        foreach ($name in $stages) {
+            $time = Read-StartupNumber $milestones.$name
+            if ($time -lt $previous -or $time -gt $Record.WindowLoadedMilliseconds) {
+                throw [FormatException]::new('启动阶段时间顺序无效。')
+            }
+            $durations[$name] = $time - $previous
+            $previous = $time
+        }
+        # 保留原有边框总耗时，只有带细分标记的诊断包才输出三个调用的耗时。
+        if ($milestones.PSObject.Properties['PresenterCreated'] -or $milestones.PSObject.Properties['PresenterConfigured']) {
+            $start = Read-StartupNumber $milestones.BeforeCustomFrame
+            $created = Read-StartupNumber $milestones.PresenterCreated
+            $configured = Read-StartupNumber $milestones.PresenterConfigured
+            $ready = Read-StartupNumber $milestones.CustomFrameReady
+            if ($start -gt $created -or $created -gt $configured -or $configured -gt $ready) {
+                throw [FormatException]::new('窗口呈现器阶段时间顺序无效。')
+            }
+            $Record.PresenterMilliseconds = [ordered]@{
+                Create = $created - $start
+                SetBorderAndTitleBar = $configured - $created
+                SetPresenter = $ready - $configured
+            }
+        }
+        # Loaded 可能在 Activate 返回之前触发。以发起激活为起点，始终量到原有 Loaded 回调。
+        $durations.ActivateToLoaded = $Record.WindowLoadedMilliseconds - $previous
+        $durations.LoadedToHome = $Record.HomeContentMilliseconds - $Record.WindowLoadedMilliseconds
+        $Record.StageMilliseconds = $durations
+    }
     $Record.WindowTargetMet = $Record.WindowLoadedMilliseconds -le $startupSummary.windowTargetMilliseconds
     $Record.CachedHomeTargetMet = $Record.RestoredHomeCardsVisibleAtFirstContent -gt 0 -and
         $Record.HomeContentMilliseconds -le $startupSummary.cachedHomeTargetMilliseconds
@@ -204,6 +247,14 @@ try {
             Write-Host "启动采样 $run/$Runs：窗口 $($record.WindowLoadedMilliseconds)ms；首页 $($record.HomeContentMilliseconds)ms；可见缓存卡片 $($record.RestoredHomeCardsVisibleAtFirstContent)；目标结果 $($record.TargetResult)"
         }
         else { Write-Host "启动采样 $run/$Runs：$($record.Status) / $($record.Reason)；缓存首页目标未完成测量。" }
+        if ($record.Contains('StageMilliseconds')) {
+            $stages = $record.StageMilliseconds
+            Write-Host "首窗分段 $run/$Runs  边框 $($stages.CustomFrameReady)ms  外壳 $($stages.ShellCreated)ms  激活至加载 $($stages.ActivateToLoaded)ms"
+        }
+        if ($record.Contains('PresenterMilliseconds')) {
+            $presenter = $record.PresenterMilliseconds
+            Write-Host "窗口呈现器 $run/$Runs  创建 $($presenter.Create)ms  设置边框与标题栏 $($presenter.SetBorderAndTitleBar)ms  应用 $($presenter.SetPresenter)ms"
+        }
         if ($MeasureContinueNetwork -and $record.Contains('ContinueNetworkStatus')) {
             Write-Host "续播联网 $run/$Runs  $($record.ContinueNetworkStatus)  $($record.ContinueNetworkMilliseconds)ms  $($record.ContinueNetworkItemCount) 项"
         }

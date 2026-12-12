@@ -14,6 +14,9 @@ namespace Mambo.Core.Tests;
 
 public sealed partial class RealLibraryTests
 {
+    private static readonly string[] HeroDisplayFields = ["Overview", "Genres", "BackdropImageTags", "ParentLogoItemId",
+        "RunTimeTicks", "CommunityRating", "ProductionYear", "OfficialRating"];
+
     [Fact]
     public void MappingKeepsOwnImagesBeforeParentAndSeriesAndNeverMapsSources()
     {
@@ -50,6 +53,33 @@ public sealed partial class RealLibraryTests
         Assert.Equal(["shows", "movies", "mixed"], query.Current.Select(item => item.Id));
         Assert.Null(query.Error);
         Assert.False(query.Current.IsDefault);
+    }
+
+    [Fact]
+    public async Task HeroRequestsOnlyDisplayFieldsAndKeepsArtworkAndRatings()
+    {
+        using var harness = new LibraryHarness((request, _) =>
+        {
+            var parameters = Parameters(request);
+            Assert.Equal("Random", parameters["SortBy"]);
+            Assert.Equal("32", parameters["Limit"]);
+            var fields = parameters["Fields"].Split(',');
+            Assert.DoesNotContain("MediaSources", fields);
+            foreach (var field in HeroDisplayFields)
+                Assert.Contains(field, fields);
+            return Task.FromResult(Items([Movie("poster") with { BackdropImageTags = ["cover"], Overview = "简介",
+                CommunityRating = 8, ProductionYear = 2024, OfficialRating = "PG" }, Movie("no-art")]));
+        });
+        using var query = harness.Library.ObserveHero(TestContext.Current.CancellationToken);
+        await query.RefreshAsync(TestContext.Current.CancellationToken);
+        Assert.Null(query.Error);
+        var card = Assert.Single(query.Current);
+        Assert.Equal("poster", card.Id);
+        Assert.Equal("简介", card.Overview);
+        Assert.Equal(8, card.CommunityRating);
+        Assert.Equal(2024, card.ProductionYear);
+        Assert.Equal("PG", card.OfficialRating);
+        Assert.Contains(card.Images, image => image.Kind == ImageKind.Backdrop);
     }
 
     [Fact]

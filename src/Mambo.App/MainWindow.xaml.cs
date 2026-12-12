@@ -9,7 +9,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Windows.Graphics;
-using WinRT;
 
 namespace Mambo.App;
 
@@ -44,6 +43,7 @@ public sealed partial class MainWindow : Window
         this.services = services;
         InitializeComponent();
         hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        Program.MarkStartup("WindowCreated");
         WindowIcon.Apply(hwnd);
         theme = services.GetRequiredService<ThemeService>();
         settings = services.GetRequiredService<ISettingsService>();
@@ -63,27 +63,39 @@ public sealed partial class MainWindow : Window
 
         // 先订阅会话变化，让后台恢复与窗口配置并行。无凭据时也不会漏掉登录引导通知。
         var shellViewModel = services.GetRequiredService<ShellViewModel>();
+        Program.MarkStartup("BeforeSession");
         StartSession();
-
-        // Window 已带有 OverlappedPresenter；替换它会让系统重复配置同一个窗口。
-        presenter = AppWindow.Presenter.As<OverlappedPresenter>();
-        presenter.SetBorderAndTitleBar(true, false);
 
         var pages = services.GetRequiredService<PageFactory>();
         var playback = services.GetRequiredService<IPlaybackService>();
         mediaControls = new(playback, services.GetRequiredService<IUiScheduler>(),
             onButton => new WindowsMediaSession(hwnd, onButton));
+        Program.MarkStartup("BeforeShell");
         shell = new ShellView(shellViewModel, services.GetRequiredService<Navigator>(),
             services.GetRequiredService<ToastService>(), services.GetRequiredService<DialogService>(), pages.Create,
             playback, context, services.GetRequiredService<BrowseTransitionCoordinator>(), services.GetRequiredService<ISettingsService>(),
             services.GetRequiredService<IBulletChatService>(), services.GetRequiredService<AppShutdownCoordinator>().ReportPageFailure);
+        Program.MarkStartup("ShellCreated");
         Content = shell;
+        Program.MarkStartup("ContentAttached");
         services.GetRequiredService<TitleBarService>().Attach(shell.SetCenterContent);
+        Program.MarkStartup("BeforeBackdrop");
         backdrop = new MamboBackdrop();
         backdrop.AvailabilityChanged += OnBackdropAvailabilityChanged;
         SystemBackdrop = backdrop;
+
+        // SetPresenter 可能等待 XAML 初始化。先挂接外壳和背景，在注册非客户区和恢复窗口位置前应用自绘标题栏。
+        Program.MarkStartup("BeforeCustomFrame");
+        presenter = OverlappedPresenter.Create();
+        Program.MarkStartup("PresenterCreated");
+        presenter.SetBorderAndTitleBar(true, false);
+        Program.MarkStartup("PresenterConfigured");
+        AppWindow.SetPresenter(presenter);
+        Program.MarkStartup("CustomFrameReady");
+
         chrome = new WindowChrome(this, presenter, shell, hwnd);
         resizeHook = new WindowResizeHook(hwnd, shell.SetLiveResize);
+        Program.MarkStartup("ChromeAttached");
         shell.MinimizeRequested += (_, _) => presenter.Minimize();
         shell.CloseRequested += OnShellCloseRequested;
         shell.Loaded += (_, _) => { if (shell.XamlRoot is { } root) root.Changed += (_, _) => ApplyMinimumSize(); };

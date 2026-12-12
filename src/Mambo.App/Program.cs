@@ -12,12 +12,22 @@ public static class Program
     private static readonly Stopwatch Startup = Stopwatch.StartNew();
     private static readonly long ProcessAgeAtEntryMilliseconds = ReadProcessAge();
     internal static long UptimeMilliseconds => ProcessAgeAtEntryMilliseconds + Startup.ElapsedMilliseconds;
+    internal static Dictionary<string, long>? StartupMilestones { get; private set; }
     private static long ReadProcessAge()
     {
         using var process = Process.GetCurrentProcess();
         return Math.Max(0, (long)(DateTime.UtcNow - process.StartTime.ToUniversalTime()).TotalMilliseconds - Startup.ElapsedMilliseconds);
     }
 #endif
+
+    // 只在启动专项中采集预定义阶段。记录过程不写文件，正式包在编译时移除调用。
+    [Conditional("MAMBO_DIAGNOSTICS")]
+    internal static void MarkStartup(string milestone)
+    {
+#if MAMBO_DIAGNOSTICS
+        StartupMilestones?.TryAdd(milestone, UptimeMilliseconds);
+#endif
+    }
 
     [STAThread]
     private static void Main(string[] args)
@@ -32,6 +42,11 @@ public static class Program
 #endif
         Arguments = args;
 #if MAMBO_DIAGNOSTICS
+        if (args.Contains("--startup-smoke", StringComparer.Ordinal))
+        {
+            StartupMilestones = new();
+            MarkStartup("Entry");
+        }
         if (args.Contains(Debug.PagedCardProbe.Argument, StringComparer.Ordinal))
         {
             Environment.ExitCode = args.Length == 1 ? Debug.PagedCardProbe.RunHeadless() : 2;
@@ -54,8 +69,10 @@ public static class Program
         using var instance = Platform.SingleInstanceLifetime.Register(args);
         if (instance is null) return;
         Instance = instance;
+        MarkStartup("BeforeXaml");
         Application.Start(parameters =>
         {
+            MarkStartup("XamlStarted");
             SynchronizationContext.SetSynchronizationContext(
                 new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread()));
             _ = new App();

@@ -15,7 +15,7 @@ public sealed class EmbyApi : IDisposable
     private const string ArtworkFields = "BackdropImageTags,PrimaryImageItemId,PrimaryImageTag,ParentLogoItemId,ParentLogoImageTag,ParentBackdropItemId,ParentBackdropImageTags";
     public const string LatestFields = "Overview,Genres," + ArtworkFields;
     public const string ResumeFields = LatestFields + ",RunTimeTicks";
-    public const string HeroFields = "Overview,Genres,MediaSources," + ArtworkFields + ",RunTimeTicks,CommunityRating,ProductionYear,OfficialRating";
+    public const string HeroFields = ResumeFields + ",CommunityRating,ProductionYear,OfficialRating";
     private readonly HttpClient client;
     private readonly Guid deviceId;
     private readonly string version;

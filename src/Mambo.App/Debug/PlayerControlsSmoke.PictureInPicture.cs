@@ -55,14 +55,14 @@ internal static partial class PlayerControlsSmoke
         // 只有返回仍在播放的窗口才应重新显示弹幕层。停止播放会释放整个播放层。
         Mark(report, "CompactRestoresCommentsOnReturn", comments.Visibility == Visibility.Visible);
 
-        presenter.Maximize();
-        await WaitAsync(() => context.IsMaximized, token);
+        await InvokeButtonAsync(window.Shell, "最大化或还原", token);
+        await CheckAsync(report, "TitleBarMaximizesWindow", () => context.IsMaximized, token);
         await InvokeButtonAsync(player, "进入画中画", token);
         await WaitAsync(() => context.IsPictureInPicture, token);
         await InvokeButtonAsync(player, "退出画中画", token);
         await CheckAsync(report, "CompactRestoresMaximized", () => !context.IsImmersive && context.IsMaximized &&
             !presenter.IsAlwaysOnTop && SamePlayer(), token);
-        presenter.Restore();
+        await InvokeButtonAsync(window.Shell, "最大化或还原", token);
         await CheckAsync(report, "CompactRestoresNormalBoundsAfterMaximize", Normal, token);
 
         await player.DispatchSmokeKeyAsync(VirtualKey.F11);
@@ -85,5 +85,6 @@ internal static partial class PlayerControlsSmoke
         await InvokeButtonAsync(player, "关闭播放", token);
         await CheckAsync(report, "CompactStopRestoresBrowsing", () => Normal() && window.Shell.ActivePlayer is null &&
             !window.Shell.IsTransitioning, token);
+        await CheckAsync(report, "CompactRestoresCustomTitleBarRegions", () => HasCustomTitleBar(window), token);
     }
 }

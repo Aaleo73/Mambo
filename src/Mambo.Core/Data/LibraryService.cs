@@ -46,8 +46,9 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
         {
             var response = await GetItemsAsync(account, RequestPriority.Foreground, token,
                 ("Recursive", "true"), ("IncludeItemTypes", "Movie,Series,Video"), ("SortBy", "Random"),
-                ("Limit", "32"), ("Fields", EmbyApi.HeroFields));
-            var items = (await MapItemsAsync(account, response.Items ?? [], null, token)).Where(item => !item.Images.IsEmpty).ToArray();
+                ("Limit", "32"), ("Fields", EmbyApi.HeroFields)).ConfigureAwait(false);
+            var items = (await MapItemsAsync(account, response.Items ?? [], null, token).ConfigureAwait(false))
+                .Where(item => !item.Images.IsEmpty).ToArray();
             Random.Shared.Shuffle(items);
             return items.OrderBy(item => item.Images.Any(image => image.Kind == ImageKind.Backdrop) ? 0 :
                 item.Images.Any(image => image.Kind == ImageKind.Thumb) ? 1 : 2).Take(8).ToImmutableArray();
@@ -55,7 +56,7 @@ public sealed partial class LibraryService : ILibraryService, IDisposable
     public IQuery<ImmutableArray<MediaItem>> ObserveContinueWatching(CancellationToken scopeToken = default) =>
         Observe("continue", "", async (account, token) =>
         {
-            var response = await GetItemsAsync(account, RequestPriority.Foreground, token, ResumeParameters(0, 16));
+            var response = await GetItemsAsync(account, RequestPriority.Foreground, token, ResumeParameters(0, 16)).ConfigureAwait(false);
             return await ResumeCardsAsync(account, response.Items ?? [], home: true, token).ConfigureAwait(false);
         }, scope: scopeToken);
     public IQuery<ImmutableArray<MediaItem>> ObserveLatest(string libraryId, CancellationToken scopeToken = default) =>

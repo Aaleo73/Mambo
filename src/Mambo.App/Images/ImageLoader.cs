@@ -51,11 +51,17 @@ public sealed class ImageLoader : IDisposable, IAsyncDisposable
 
     private void StartCards(object? sender, object args)
     {
-        var budget = CardStartsPerFrame;
+        var budget = CardStartBudget(pendingCards.Count, inFlight.Count,
+            pendingCards.TryPeek(out var head) && head.Target.IsAdaptivePoster);
         while (budget > 0 && pendingCards.TryDequeue(out var card))
             if (card.Target.StartQueuedLoad(this, card.Version)) budget--;
         if (pendingCards.Count == 0) CompositionTarget.Rendering -= StartCards;
     }
+
+    // 网格首次实现时有多排冷图同时入队，先填满现有解码槽。普通滚动、在途积压和其他卡片保持原预算。
+    internal static int CardStartBudget(int pending, int active, bool adaptivePoster) =>
+        adaptivePoster && pending >= 2 * MaxConcurrentDecodes && active <= MaxConcurrentDecodes
+            ? MaxConcurrentDecodes : CardStartsPerFrame;
 
     private void ClearPendingCards()
     {

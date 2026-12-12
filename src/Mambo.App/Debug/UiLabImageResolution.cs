@@ -63,6 +63,10 @@ internal static partial class UiLabSmoke
             normal.DecodePixelType == DecodePixelType.Physical && medium.DecodePixelType == DecodePixelType.Physical && high.DecodePixelType == DecodePixelType.Physical);
         var equivalent = await images.Loader.LoadAsync(image, 200, 1.5, ImagePriority.Visible, token);
         MotionCheck(report, "EquivalentPhysicalResolutionReusesImage", ReferenceEquals(high, equivalent));
+        MotionCheck(report, "AdaptivePosterBurstBudgetIsBounded",
+            ImageLoader.CardStartBudget(21, 0, true) == 6 && ImageLoader.CardStartBudget(15, 6, true) == 6 &&
+            ImageLoader.CardStartBudget(21, 7, true) == 4 && ImageLoader.CardStartBudget(7, 0, true) == 4 &&
+            ImageLoader.CardStartBudget(21, 0, false) == 4);
 
         var pattern = image with { Tag = "image-resolution-stripes" };
         var lowPattern = await images.Loader.LoadAsync(pattern, 150, 1, ImagePriority.Visible, token);

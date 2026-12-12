@@ -20,6 +20,7 @@ public sealed partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        Program.MarkStartup("Launched");
 #if MAMBO_DIAGNOSTICS
         var videoQualityUiSmoke = Program.Arguments.Contains(Debug.VideoQualityUiSmoke.Argument, StringComparer.Ordinal);
         var playerControlsSmoke = Program.Arguments.Contains(Debug.PlayerControlsSmoke.Argument, StringComparer.Ordinal);
@@ -53,14 +54,18 @@ public sealed partial class App : Application
         var services = BuildServices(BackendServices.IsFakeMode(Program.Arguments, Environment.GetEnvironmentVariable("MAMBO_FAKE")));
 #endif
         // 先解析退出协调器：它同时挂接 WinUI 异常日志。
+        Program.MarkStartup("ServicesBuilt");
         var lifecycle = services.GetRequiredService<AppShutdownCoordinator>();
+        Program.MarkStartup("BackendCreated");
         var main = new MainWindow(services);
         window = main;
 #if MAMBO_DIAGNOSTICS
         if (startupSmoke)
             _ = Debug.StartupTimeline.RunProbeAsync(main, Environment.GetEnvironmentVariable("MAMBO_STARTUP_REPORT") ?? "");
 #endif
+        Program.MarkStartup("BeforeActivate");
         main.Activate();
+        Program.MarkStartup("Activated");
         foreach (var warning in lifecycle.StartupWarnings)
             services.GetRequiredService<ToastService>().Show(ToastKind.Warning, warning.Message, duration: TimeSpan.FromSeconds(8));
         _ = services.GetRequiredService<ViewModels.AppUpdateViewModel>().CheckOnStartupAsync();

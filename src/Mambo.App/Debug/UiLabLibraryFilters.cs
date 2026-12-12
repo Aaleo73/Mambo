@@ -64,19 +64,39 @@ internal static partial class UiLabSmoke
         {
             var before = new MediaItem("filter-before", "筛选前的内容", MediaKind.Movie)
             { Genres = ["Drama"], ProductionYear = 1992, OfficialRating = "PG" };
-            fixture.LibraryRequests[^1].Query.Complete([before]);
+            var firstQuery = fixture.LibraryRequests[^1].Query;
+            firstQuery.Complete([before], hasMore: true);
             var viewModel = page.ViewModel;
             await MotionUntilAsync(() => viewModel.Cards.IsInitialized && page.IsLoaded, token);
             var entry = new NavEntry(Route.Library(movies.Id));
             page.OnNavigatedTo(entry, NavigationMode.New, created: true);
+            var panel = page.FindName("FilterPanel").As<FrameworkElement>();
             MotionCheck(report, "ClosedPanelLoadsOnlyCardsWithSavedFilters", fixture.FilterObservationCount == 0 &&
                 !viewModel.IsLoadingFilters && fixture.LibraryRequests[0].Specification.Genres.SequenceEqual(["drama"]) &&
-                viewModel.DecadeChips.Any(chip => chip.Value == "1990") && viewModel.RatingChips.Any(chip => chip.Value == "PG"));
-            var genre = viewModel.GenreChips.First(chip => chip.Value.Equals("drama", StringComparison.OrdinalIgnoreCase));
-            MotionCheck(report, "RememberedFilterIsVisibleAndCaseInsensitive", genre.IsChecked && viewModel.FilterCount == 1);
+                viewModel.FilterCount == 1 && viewModel.HasFilters && !MotionDescendants<ScrollViewer>(panel).Any());
+            var nextPage = viewModel.LoadMoreAsync();
+            firstQuery.Complete([before with { Id = "filter-second", ProductionYear = 2001 }]);
+            await nextPage.WaitAsync(token);
+            await MotionUntilAsync(() => viewModel.Cards.Items.Count == 2, token);
+            MotionCheck(report, "ClosedPanelSkipsChipProjectionOnAppend", fixture.FilterObservationCount == 0 &&
+                viewModel.GenreChips.Count == 0 && viewModel.DecadeChips.Count == 0 && viewModel.RatingChips.Count == 0);
+            var sortOptions = page.FindName("SortOptions").As<StackPanel>();
+            var sortButton = page.FindName("SortButton").As<Button>();
+            MotionCheck(report, "SortMenuDeferredUntilFirstOpen", sortOptions.Children.Count == 0);
+            InvokeMotionButton(sortButton);
+            await MotionUntilAsync(() => page.IsSortOpen, token);
+            await page.PendingSortTransition.WaitAsync(token);
+            MotionCheck(report, "DeferredSortButtonsAreReady", sortOptions.Children.Count == viewModel.Sorts.Count &&
+                sortOptions.Children.OfType<Button>().Count(item => item.Tag is SortOptionViewModel { IsSelected: true }) == 1);
+            InvokeMotionButton(sortButton);
+            await MotionUntilAsync(() => !page.IsSortOpen, token);
+            await page.PendingSortTransition.WaitAsync(token);
             var opening = Stopwatch.StartNew();
             viewModel.FiltersOpen = true;
-            var panel = page.FindName("FilterPanel").As<FrameworkElement>();
+            var genre = viewModel.GenreChips.First(chip => chip.Value.Equals("drama", StringComparison.OrdinalIgnoreCase));
+            MotionCheck(report, "RememberedFilterIsVisibleAndCaseInsensitive", genre.IsChecked && viewModel.FilterCount == 1);
+            MotionCheck(report, "OpeningCollectsAllLoadedPages", viewModel.DecadeChips.Any(chip => chip.Value == "2000") &&
+                viewModel.RatingChips.Any(chip => chip.Value == "PG"));
             var decade = viewModel.DecadeChips.First(chip => chip.Value == "1990");
             await MotionUntilAsync(() => panel.Visibility == Visibility.Visible && panel.IsHitTestVisible &&
                 MotionDescendants<ToggleButton>(panel).Any(chip => ReferenceEquals(chip.Tag, decade) && chip.IsEnabled &&
@@ -207,9 +227,15 @@ internal static partial class UiLabSmoke
             await Task.Delay(250, token);
             MotionCheck(report, "LeavingCancelsDebouncedQueries", fixture.LibraryRequests.Count == count && fresh.IsDisposed);
             await preferences.SetAsync(movies.Id, new() { Years = [1992] }, token);
+            using var restoredOptions = new PendingFilterOptions();
+            fixture.FilterOptionsOverride = restoredOptions;
+            fixture.InitialLibraryItems = [before];
             using var restored = new LibraryViewModel(fixture, preferences, movies);
-            MotionCheck(report, "RememberedPartialDecadeIsExpanded", fixture.FilterObservationCount == 4 &&
-                fixture.LibraryRequests[^1].Specification.Years.SequenceEqual(Enumerable.Range(1990, 10)) &&
+            MotionCheck(report, "CachedLibraryShowsCountImmediately", restored.CountText == "1 项" && restored.DecadeChips.Count == 0);
+            MotionCheck(report, "SavedDecadeAppliesBeforeOpeningPanel", fixture.FilterObservationCount == 4 && restored.FilterCount == 1 &&
+                fixture.LibraryRequests[^1].Specification.Years.SequenceEqual(Enumerable.Range(1990, 10)));
+            restored.SetFilterOptionsActive(true);
+            MotionCheck(report, "RememberedPartialDecadeIsExpanded", fixture.FilterObservationCount == 5 &&
                 restored.DecadeChips.Single(chip => chip.Value == "1990").IsChecked);
         }
         finally { well.Children.Remove(mount); }

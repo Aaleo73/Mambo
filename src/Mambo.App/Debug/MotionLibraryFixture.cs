@@ -19,6 +19,7 @@ internal sealed class MotionLibraryFixture(ILibraryService fallback, IUiSchedule
     public IReadOnlyList<MotionLibraryRequest> LibraryRequests => libraryRequests;
     public IReadOnlyList<MotionEpisodeRequest> EpisodeRequests => episodeRequests;
     internal IQuery<FilterOptions>? FilterOptionsOverride { get; set; }
+    internal ImmutableArray<MediaItem> InitialLibraryItems { get; set; }
     internal IPagedQuery<MediaItem>? RecentOverride { get; init; }
     internal IPagedQuery<MediaItem>? SearchOverride { get; init; }
     internal Task? PendingRecentRemoval { get; set; }
@@ -51,6 +52,7 @@ internal sealed class MotionLibraryFixture(ILibraryService fallback, IUiSchedule
             if (heldLibraries.Contains(libraryId))
             {
                 var controlled = new MotionPagedQuery<MediaItem>(scheduler, scopeToken);
+                if (!InitialLibraryItems.IsDefault) controlled.Complete(InitialLibraryItems);
                 libraryRequests.Add(new MotionLibraryRequest(libraryId, query, controlled));
                 return controlled;
             }
