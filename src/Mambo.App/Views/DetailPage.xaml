@@ -37,10 +37,9 @@
                                     </VisualState>
                                 </VisualStateGroup>
                             </VisualStateManager.VisualStateGroups>
-                            <Border CornerRadius="{TemplateBinding CornerRadius}" themes:SoftShadow.Kind="Glass"/>
                             <Border x:Name="Surface" CornerRadius="{TemplateBinding CornerRadius}" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
                                 <Border.BackgroundTransition><BrushTransition Duration="0:0:0.16"/></Border.BackgroundTransition>
-                                <ContentPresenter Content="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}" VerticalAlignment="Center"/>
+                                <ContentPresenter Content="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}" HorizontalAlignment="Left" VerticalAlignment="Center"/>
                             </Border>
                         </Grid>
                     </ControlTemplate>
@@ -125,10 +124,10 @@
                 </Setter.Value>
             </Setter>
         </Style>
-        <!-- 季切换项：无外框、无白底的清爽文字页签，当前季下方以细圆角短条轻标 -->
+        <!-- 季切换项：无外框、无白底的清爽文字页签，当前季下方以细圆角短条轻标，行高与首页分区标题对齐 -->
         <Style x:Key="SeasonTabStyle" TargetType="ToggleButton">
             <Setter Property="MinWidth" Value="0"/>
-            <Setter Property="Padding" Value="0,4,0,2"/>
+            <Setter Property="Padding" Value="0,1,0,0"/>
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Foreground" Value="{ThemeResource TextSecondaryBrush}"/>
@@ -188,7 +187,7 @@
                             <ContentPresenter x:Name="Content" Content="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}"
                                               FontFamily="{TemplateBinding FontFamily}" FontWeight="{TemplateBinding FontWeight}"
                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                            <Border x:Name="Indicator" Grid.Row="1" Width="20" Height="2.5" Margin="0,5,0,0" CornerRadius="1.25"
+                            <Border x:Name="Indicator" Grid.Row="1" Width="18" Height="2" Margin="0,3,0,0" CornerRadius="1"
                                     HorizontalAlignment="Center" Background="{ThemeResource AccentBrush}" Opacity="0" IsHitTestVisible="False"/>
                         </Grid>
                     </ControlTemplate>
@@ -204,7 +203,8 @@
     </UserControl.Resources>
     <Grid>
         <!-- 详情页的滚动条不显示，和原版一样 -->
-        <ScrollView x:Name="Scroller" ContentOrientation="Vertical" VerticalScrollBarVisibility="Hidden" Visibility="{x:Bind ViewModel.HasContent, Mode=OneWay}" ViewChanged="OnScrollViewChanged">
+        <ScrollView x:Name="Scroller" ContentOrientation="Vertical" VerticalScrollBarVisibility="Hidden" Visibility="{x:Bind ViewModel.HasContent, Mode=OneWay}"
+                    StateChanged="OnScrollViewChanged" ViewChanged="OnScrollViewChanged">
             <StackPanel Padding="0,0,0,36">
                 <Grid x:Name="Hero" MinHeight="500" Background="{ThemeResource HeroBackgroundBrush}">
                     <!-- 单轴左对齐杂志排版：与下方季条、剧集、演职人员共守 24px 左网格线，右半边剧照完整呼吸 -->
@@ -212,7 +212,7 @@
                         <Grid x:Name="LogoArea" MaxWidth="360" HorizontalAlignment="Left">
                             <Border x:Name="TitleShadow"/>
                             <images:RemoteImage x:Name="LogoArt" Source="{x:Bind ViewModel.Logo, Mode=OneWay}" Priority="Hero" DecodeWidth="360"
-                                                Width="340" Height="112" Stretch="Uniform"
+                                                Width="340" Height="110" Stretch="Uniform"
                                                 ImageAlignmentX="Left" ImageAlignmentY="Bottom"
                                                 Visibility="{x:Bind ViewModel.HasLogo, Mode=OneWay}" ImageOpened="OnLogoOpened"/>
                             <TextBlock x:Name="Heading" Style="{StaticResource HeroTitleTextStyle}" Text="{x:Bind ViewModel.Title, Mode=OneWay}"
@@ -267,8 +267,8 @@
                                         </Grid>
                                         <themes:LineIcon Glyph="{StaticResource IconPlay}" Filled="True" Width="16" Height="16" Margin="1,0,0,0" HorizontalAlignment="Center"/>
                                     </Grid>
-                                    <TextBlock Style="{StaticResource ButtonLabelTextStyle}" FontFamily="{StaticResource MiSansSemiboldFontFamily}" FontWeight="SemiBold"
-                                               FontSize="{StaticResource BodyFontSize}" VerticalAlignment="Center" Text="{x:Bind ViewModel.PlayLabel, Mode=OneWay}"/>
+                                    <TextBlock x:Name="PlayLabelText" Style="{StaticResource ButtonLabelTextStyle}" FontFamily="{StaticResource MiSansSemiboldFontFamily}" FontWeight="SemiBold"
+                                               FontSize="{StaticResource BodyFontSize}" TextWrapping="NoWrap" VerticalAlignment="Center" Text="{x:Bind ViewModel.PlayLabel, Mode=OneWay}"/>
                                 </StackPanel>
                             </Button>
                             <Button x:Name="ReplayButton" Style="{StaticResource DetailSecondaryButtonStyle}" VerticalAlignment="Center" Click="OnReplayClick"
@@ -290,107 +290,113 @@
                     </StackPanel>
                 </Grid>
 
-                <StackPanel Orientation="Horizontal" Margin="24,0,24,16" Spacing="12" Visibility="{x:Bind ViewModel.HasRefreshError, Mode=OneWay}">
-                    <TextBlock Style="{StaticResource BodySmallTextStyle}" Text="内容更新失败" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center"/>
-                    <Button Style="{StaticResource SoftButtonStyle}" Content="重试" Click="OnRetryClick"/>
-                </StackPanel>
+                <!-- 下方卡片区与首页最近播放卡片顶边严格对齐（Hero 高度 + 28 行高 + 12 间距 = H + 40） -->
+                <StackPanel x:Name="BodyContent">
+                    <StackPanel Orientation="Horizontal" Margin="24,0,24,16" Spacing="12" Visibility="{x:Bind ViewModel.HasRefreshError, Mode=OneWay}">
+                        <TextBlock Style="{StaticResource BodySmallTextStyle}" Text="内容更新失败" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                        <Button Style="{StaticResource SoftButtonStyle}" Content="重试" Click="OnRetryClick"/>
+                    </StackPanel>
 
-                <!-- 季与集：左侧无框清爽文字季切换，右侧翻页箭头，下方清爽剧集行 -->
-                <StackPanel Margin="0,12,0,28" Visibility="{x:Bind ViewModel.ShowEpisodeSection, Mode=OneWay}">
-                    <Grid Margin="24,0,24,14" MinHeight="34" ColumnSpacing="16">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <Border Style="{StaticResource SkeletonBlockStyle}" Width="56" Height="16" CornerRadius="8" HorizontalAlignment="Left" VerticalAlignment="Center"
-                                Visibility="{x:Bind views:DetailPage.SeasonSkeletonVisibility(ViewModel.IsSeriesLoading, ViewModel.Seasons.Count), Mode=OneWay}"/>
-                        <ScrollViewer x:Name="SeasonScroller" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" VerticalScrollMode="Disabled">
-                            <ItemsRepeater ItemsSource="{x:Bind ViewModel.Seasons}">
-                                <ItemsRepeater.Layout><StackLayout Orientation="Horizontal" Spacing="22"/></ItemsRepeater.Layout>
+                    <!-- 季与集：左侧无框清爽文字季切换，右侧翻页箭头，下方清爽剧集行；顶边与首页最近播放行完全对齐 -->
+                    <StackPanel Margin="0,0,0,28" Visibility="{x:Bind ViewModel.ShowEpisodeSection, Mode=OneWay}">
+                        <Grid Height="28" Margin="24,0,24,12" ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Style="{StaticResource SkeletonBlockStyle}" Width="56" Height="16" CornerRadius="8" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                    Visibility="{x:Bind views:DetailPage.SeasonSkeletonVisibility(ViewModel.IsSeriesLoading, ViewModel.Seasons.Count), Mode=OneWay}"/>
+                            <ScrollViewer x:Name="SeasonScroller" VerticalAlignment="Center" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" VerticalScrollMode="Disabled">
+                                <ItemsRepeater ItemsSource="{x:Bind ViewModel.Seasons}">
+                                    <ItemsRepeater.Layout><StackLayout Orientation="Horizontal" Spacing="22"/></ItemsRepeater.Layout>
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:DetailSeasonViewModel">
+                                            <ToggleButton Style="{StaticResource SeasonTabStyle}" Content="{x:Bind Title}" IsChecked="{x:Bind IsSelected, Mode=OneWay}" Tag="{x:Bind Id}" Click="OnSeasonClick"/>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                            </ScrollViewer>
+                            <StackPanel x:Name="EpisodeArrows" Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" Visibility="Collapsed">
+                                <Button x:Name="EpisodesLeft" Style="{StaticResource RailArrowButtonStyle}" Click="OnEpisodesLeftClick" AutomationProperties.Name="向左滚动剧集">
+                                    <themes:LineIcon Glyph="{StaticResource IconChevronLeft}" Width="15" Height="15" StrokeWidth="2.35"/>
+                                </Button>
+                                <Button x:Name="EpisodesRight" Style="{StaticResource RailArrowButtonStyle}" Click="OnEpisodesRightClick" AutomationProperties.Name="向右滚动剧集">
+                                    <themes:LineIcon Glyph="{StaticResource IconChevronRight}" Width="15" Height="15" StrokeWidth="2.35"/>
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+                        <StackPanel Orientation="Horizontal" Margin="24,0,24,12" Spacing="12" Visibility="{x:Bind ViewModel.HasSeriesError, Mode=OneWay}">
+                            <TextBlock Style="{StaticResource BodySmallTextStyle}" Foreground="{ThemeResource TextSecondaryBrush}" Text="{x:Bind ViewModel.SeriesErrorText, Mode=OneWay}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                            <Button Style="{StaticResource SoftButtonStyle}" Content="重试" Click="OnRetryClick"/>
+                        </StackPanel>
+                        <!-- 轨道比卡片（222）加上下留白（各 8）多 2：保证上浮与选中框都不被裁剪 -->
+                        <Grid x:Name="EpisodeTrack" Height="240" Margin="4,-8,4,0" SizeChanged="OnEpisodeTrackSizeChanged">
+                            <ScrollView x:Name="EpisodeScroller" Height="240" ContentOrientation="Horizontal"
+                                        HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"
+                                        VerticalScrollMode="Disabled" IgnoredInputKinds="MouseWheel"
+                                        ViewChanged="OnEpisodeViewChanged" ExtentChanged="OnEpisodeExtentChanged" SizeChanged="OnEpisodeScrollerSizeChanged">
+                            <ItemsRepeater x:Name="EpisodeRepeater" Margin="20,8,20,8" ItemsSource="{x:Bind ViewModel.Episodes}">
+                                <ItemsRepeater.Layout><StackLayout Orientation="Horizontal" Spacing="{StaticResource RailSpacing}"/></ItemsRepeater.Layout>
                                 <ItemsRepeater.ItemTemplate>
-                                    <DataTemplate x:DataType="vm:DetailSeasonViewModel">
-                                        <ToggleButton Style="{StaticResource SeasonTabStyle}" Content="{x:Bind Title}" IsChecked="{x:Bind IsSelected, Mode=OneWay}" Tag="{x:Bind Id}" Click="OnSeasonClick"/>
+                                    <DataTemplate x:DataType="vm:DetailEpisodeViewModel">
+                                        <controls:EpisodeCard Episode="{x:Bind}" Click="OnEpisodeClick" PlayClick="OnEpisodePlayClick"/>
                                     </DataTemplate>
                                 </ItemsRepeater.ItemTemplate>
                             </ItemsRepeater>
-                        </ScrollViewer>
-                        <StackPanel x:Name="EpisodeArrows" Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" Visibility="Collapsed">
-                            <Button x:Name="EpisodesLeft" Style="{StaticResource RailArrowButtonStyle}" Click="OnEpisodesLeftClick" AutomationProperties.Name="向左滚动剧集">
-                                <themes:LineIcon Glyph="{StaticResource IconChevronLeft}" Width="15" Height="15" StrokeWidth="2.35"/>
-                            </Button>
-                            <Button x:Name="EpisodesRight" Style="{StaticResource RailArrowButtonStyle}" Click="OnEpisodesRightClick" AutomationProperties.Name="向右滚动剧集">
-                                <themes:LineIcon Glyph="{StaticResource IconChevronRight}" Width="15" Height="15" StrokeWidth="2.35"/>
-                            </Button>
-                        </StackPanel>
-                    </Grid>
-                    <StackPanel Orientation="Horizontal" Margin="24,0,24,12" Spacing="12" Visibility="{x:Bind ViewModel.HasSeriesError, Mode=OneWay}">
-                        <TextBlock Style="{StaticResource BodySmallTextStyle}" Foreground="{ThemeResource TextSecondaryBrush}" Text="{x:Bind ViewModel.SeriesErrorText, Mode=OneWay}" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                        <Button Style="{StaticResource SoftButtonStyle}" Content="重试" Click="OnRetryClick"/>
+                            </ScrollView>
+                            <!-- 骨架与剧集共用固定轨道，不额外撑高一行。 -->
+                            <StackPanel x:Name="EpisodeSkeleton" Orientation="Horizontal" Spacing="{StaticResource RailSpacing}" Padding="20,8,20,8" Visibility="Collapsed"/>
+                        </Grid>
+                        <controls:StateView Title="剧集加载失败" Visibility="{x:Bind ViewModel.HasEpisodesError, Mode=OneWay}">
+                            <controls:StateView.Actions><Button Style="{StaticResource SoftButtonStyle}" Content="重试" Click="OnRetryClick"/></controls:StateView.Actions>
+                        </controls:StateView>
+                        <Button Style="{StaticResource SoftButtonStyle}" Content="重试加载" Margin="24,12,0,0" HorizontalAlignment="Left" Click="OnLoadMoreClick"
+                                Visibility="{x:Bind ViewModel.HasEpisodeMoreError, Mode=OneWay}"/>
+                        <controls:StateView Title="暂无剧集" Visibility="{x:Bind ViewModel.IsEpisodesEmpty, Mode=OneWay}"/>
                     </StackPanel>
-                    <!-- 轨道比卡片（222）加上下留白（各 8）多 2：保证上浮与选中框都不被裁剪 -->
-                    <Grid x:Name="EpisodeTrack" Height="240" Margin="4,-8,4,0" SizeChanged="OnEpisodeTrackSizeChanged">
-                        <ScrollView x:Name="EpisodeScroller" Height="240" ContentOrientation="Horizontal"
-                                    HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"
-                                    VerticalScrollMode="Disabled" IgnoredInputKinds="MouseWheel"
-                                    ViewChanged="OnEpisodeViewChanged" ExtentChanged="OnEpisodeExtentChanged" SizeChanged="OnEpisodeScrollerSizeChanged">
-                        <ItemsRepeater x:Name="EpisodeRepeater" Margin="20,8,20,8" ItemsSource="{x:Bind ViewModel.Episodes}">
-                            <ItemsRepeater.Layout><StackLayout Orientation="Horizontal" Spacing="{StaticResource RailSpacing}"/></ItemsRepeater.Layout>
-                            <ItemsRepeater.ItemTemplate>
-                                <DataTemplate x:DataType="vm:DetailEpisodeViewModel">
-                                    <controls:EpisodeCard Episode="{x:Bind}" Click="OnEpisodeClick" PlayClick="OnEpisodePlayClick"/>
-                                </DataTemplate>
-                            </ItemsRepeater.ItemTemplate>
-                        </ItemsRepeater>
-                        </ScrollView>
-                        <!-- 骨架与剧集共用固定轨道，不额外撑高一行。 -->
-                        <StackPanel x:Name="EpisodeSkeleton" Orientation="Horizontal" Spacing="{StaticResource RailSpacing}" Padding="20,8,20,8" Visibility="Collapsed"/>
-                    </Grid>
-                    <controls:StateView Title="剧集加载失败" Visibility="{x:Bind ViewModel.HasEpisodesError, Mode=OneWay}">
-                        <controls:StateView.Actions><Button Style="{StaticResource SoftButtonStyle}" Content="重试" Click="OnRetryClick"/></controls:StateView.Actions>
-                    </controls:StateView>
-                    <Button Style="{StaticResource SoftButtonStyle}" Content="重试加载" Margin="24,12,0,0" HorizontalAlignment="Left" Click="OnLoadMoreClick"
-                            Visibility="{x:Bind ViewModel.HasEpisodeMoreError, Mode=OneWay}"/>
-                    <controls:StateView Title="暂无剧集" Visibility="{x:Bind ViewModel.IsEpisodesEmpty, Mode=OneWay}"/>
-                </StackPanel>
 
-                <StackPanel Margin="0,16,0,0" Visibility="{x:Bind ViewModel.HasPeople, Mode=OneWay}">
-                    <Grid Margin="24,0,24,14" ColumnSpacing="16">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Style="{StaticResource SubtitleTextStyle}" Text="演职人员" VerticalAlignment="Center"/>
-                        <StackPanel x:Name="PeopleArrows" Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" Visibility="Collapsed">
-                            <Button x:Name="PeopleLeft" Style="{StaticResource RailArrowButtonStyle}" Click="OnPeopleLeftClick" AutomationProperties.Name="向左滚动演职人员">
-                                <themes:LineIcon Glyph="{StaticResource IconChevronLeft}" Width="15" Height="15" StrokeWidth="2.35"/>
-                            </Button>
-                            <Button x:Name="PeopleRight" Style="{StaticResource RailArrowButtonStyle}" Click="OnPeopleRightClick" AutomationProperties.Name="向右滚动演职人员">
-                                <themes:LineIcon Glyph="{StaticResource IconChevronRight}" Width="15" Height="15" StrokeWidth="2.35"/>
-                            </Button>
-                        </StackPanel>
-                    </Grid>
-                    <ScrollView x:Name="PeopleScroller" Height="232" ContentOrientation="Horizontal"
-                                HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"
-                                VerticalScrollMode="Disabled" IgnoredInputKinds="MouseWheel"
-                                ViewChanged="OnPeopleViewChanged" ExtentChanged="OnPeopleExtentChanged" SizeChanged="OnPeopleScrollerSizeChanged">
-                        <ItemsRepeater x:Name="PeopleList" Margin="24,0,24,4" ItemsSource="{x:Bind ViewModel.People}">
-                            <ItemsRepeater.Layout><StackLayout Orientation="Horizontal" Spacing="18"/></ItemsRepeater.Layout>
-                            <ItemsRepeater.ItemTemplate>
-                                <DataTemplate x:DataType="vm:DetailPersonViewModel">
-                                    <StackPanel Width="132">
-                                        <Grid Height="176" Margin="0,0,0,9" CornerRadius="{StaticResource PersonCornerRadius}" Background="{ThemeResource ControlFillBrush}">
-                                            <themes:LineIcon Glyph="{StaticResource IconUser}" Width="32" Height="32" Foreground="{ThemeResource TextTertiaryBrush}" Opacity="0.45"
-                                                             HorizontalAlignment="Center"/>
-                                            <images:RemoteImage Source="{x:Bind Image}" DecodeWidth="132" CornerRadius="{StaticResource PersonCornerRadius}"/>
-                                            <Border CornerRadius="{StaticResource PersonCornerRadius}" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeBrush}"/>
-                                        </Grid>
-                                        <TextBlock Style="{StaticResource CardTitleTextStyle}" FontSize="13.5" LineHeight="19" Text="{x:Bind Name}"/>
-                                        <TextBlock Style="{StaticResource CardSubtitleTextStyle}" Foreground="{ThemeResource TextTertiaryBrush}" Margin="0,2,0,0" Text="{x:Bind Role}"/>
-                                    </StackPanel>
-                                </DataTemplate>
-                            </ItemsRepeater.ItemTemplate>
-                        </ItemsRepeater>
-                    </ScrollView>
+                    <StackPanel Margin="0,0,0,0" Visibility="{x:Bind ViewModel.ShowPeopleSection, Mode=OneWay}">
+                        <Grid Height="28" Margin="24,0,24,12" ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource SubtitleTextStyle}" Text="演职人员" VerticalAlignment="Center"/>
+                            <StackPanel x:Name="PeopleArrows" Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" Visibility="Collapsed">
+                                <Button x:Name="PeopleLeft" Style="{StaticResource RailArrowButtonStyle}" Click="OnPeopleLeftClick" AutomationProperties.Name="向左滚动演职人员">
+                                    <themes:LineIcon Glyph="{StaticResource IconChevronLeft}" Width="15" Height="15" StrokeWidth="2.35"/>
+                                </Button>
+                                <Button x:Name="PeopleRight" Style="{StaticResource RailArrowButtonStyle}" Click="OnPeopleRightClick" AutomationProperties.Name="向右滚动演职人员">
+                                    <themes:LineIcon Glyph="{StaticResource IconChevronRight}" Width="15" Height="15" StrokeWidth="2.35"/>
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+                        <Grid x:Name="PeopleTrack" Height="232" SizeChanged="OnPeopleTrackSizeChanged">
+                            <ScrollView x:Name="PeopleScroller" Height="232" ContentOrientation="Horizontal"
+                                        HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"
+                                        VerticalScrollMode="Disabled" IgnoredInputKinds="MouseWheel"
+                                        ViewChanged="OnPeopleViewChanged" ExtentChanged="OnPeopleExtentChanged" SizeChanged="OnPeopleScrollerSizeChanged">
+                                <ItemsRepeater x:Name="PeopleList" Margin="24,0,24,4" ItemsSource="{x:Bind ViewModel.People}">
+                                    <ItemsRepeater.Layout><StackLayout Orientation="Horizontal" Spacing="18"/></ItemsRepeater.Layout>
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:DetailPersonViewModel">
+                                            <StackPanel Width="132">
+                                                <Grid Height="176" Margin="0,0,0,9" CornerRadius="{StaticResource PersonCornerRadius}" Background="{ThemeResource ControlFillBrush}">
+                                                    <themes:LineIcon Glyph="{StaticResource IconUser}" Width="32" Height="32" Foreground="{ThemeResource TextTertiaryBrush}" Opacity="0.45"
+                                                                     HorizontalAlignment="Center"/>
+                                                    <images:RemoteImage Source="{x:Bind Image}" DecodeWidth="132" CornerRadius="{StaticResource PersonCornerRadius}"/>
+                                                    <Border CornerRadius="{StaticResource PersonCornerRadius}" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeBrush}"/>
+                                                </Grid>
+                                                <TextBlock Style="{StaticResource CardTitleTextStyle}" FontSize="13.5" LineHeight="19" Text="{x:Bind Name}"/>
+                                                <TextBlock Style="{StaticResource CardSubtitleTextStyle}" Foreground="{ThemeResource TextTertiaryBrush}" Margin="0,2,0,0" Text="{x:Bind Role}"/>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                            </ScrollView>
+                            <StackPanel x:Name="PeopleSkeleton" Orientation="Horizontal" Spacing="18" Padding="24,0,24,4" Visibility="Collapsed" IsHitTestVisible="False"/>
+                        </Grid>
+                    </StackPanel>
                 </StackPanel>
             </StackPanel>
         </ScrollView>

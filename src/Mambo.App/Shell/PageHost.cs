@@ -103,6 +103,8 @@ public sealed partial class PageHost : Grid, IDisposable, IMotionParticipant
                 try
                 {
                     candidate = new CachedPage(key, page, args.To, OnBackgroundFailure);
+                    // 首次布局期间保持页面透明，开始转场时再交给合成器。
+                    page.Opacity = 0;
                     SetVisual(page, 0, 0);
                     page.Visibility = Visibility.Collapsed;
                     candidate.Input.SetEnabled(false);
@@ -228,17 +230,30 @@ public sealed partial class PageHost : Grid, IDisposable, IMotionParticipant
         }
     }
 
+    private static bool IsHeroTransition(BrowseTransitionKind kind, CachedPage from, CachedPage to) =>
+        kind == BrowseTransitionKind.HeroDetail && from.Page is IHeroTransitionPage && to.Page is IHeroTransitionPage;
+
     private void StartPair(CachedPage from, CachedPage to, BrowseTransitionKind kind)
     {
         Motion.SetEntranceSuppressed(from.Page, true);
         Motion.SetEntranceSuppressed(to.Page, true);
         from.Input.SetEnabled(false);
         to.Input.SetEnabled(false);
-        // 按导航语义设置进场初始位姿（景深微缩放或同级轻方向位移），全程 GPU 合成。
-        var spec = TransitionSpec.For(kind);
-        SetVisual(to.Page, 0, spec.EnterX, spec.EnterY, spec.EnterScale);
+        var heroMode = IsHeroTransition(kind, from, to);
+        if (heroMode) ((IHeroTransitionPage)to.Page).PrepareHeroEntrance();
+        to.Page.Opacity = 1;
+        if (heroMode)
+        {
+            SetVisual(to.Page, 1, 0);
+        }
+        else
+        {
+            // 按导航语义设置进场初始位姿（景深微缩放或同级轻方向位移），全程 GPU 合成。
+            var spec = TransitionSpec.For(kind);
+            SetVisual(to.Page, 0, spec.EnterX, spec.EnterY, spec.EnterScale);
+        }
         to.Page.Visibility = Visibility.Visible;
-        var next = new PagePair(from, to);
+        var next = new PagePair(from, to) { HeroMode = heroMode };
         pair = next;
         AnimatePair(next, to, kind);
     }
@@ -249,6 +264,18 @@ public sealed partial class PageHost : Grid, IDisposable, IMotionParticipant
         // Detach only the old completion. Do not StopAnimation or write an endpoint before the
         // replacement keyframes: Composition starts these from the currently presented values.
         DetachBatch(running);
+        var outgoing = running.Other(target);
+        var heroMode = IsHeroTransition(kind, outgoing, target);
+        if (running.HeroMode && !heroMode)
+        {
+            running.ResetHeroLayers();
+        }
+        else if (!running.HeroMode && heroMode)
+        {
+            SetVisual(target.Page, 1, 0);
+            SetVisual(outgoing.Page, 1, 0);
+        }
+        running.HeroMode = heroMode;
         AnimatePair(running, target, kind);
     }
 
@@ -258,15 +285,23 @@ public sealed partial class PageHost : Grid, IDisposable, IMotionParticipant
         var outgoing = running.Other(target);
         outgoing.Input.SetEnabled(false);
         target.Input.SetEnabled(ReferenceEquals(target, current) && Motion.IsActive(this));
-        var spec = TransitionSpec.For(kind);
         var compositor = ElementCompositionPreview.GetElementVisual(target.Page).Compositor;
         var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
         running.Batch = batch;
         batch.Completed += OnPairCompleted;
-        Animate(target.Page, 1, 0, 0, 1, Motion.Content, Motion.EaseOut);
-        Animate(outgoing.Page, 0, spec.ExitX, spec.ExitY, spec.ExitScale,
-            spec.UseExitTiming ? Motion.Exit : Motion.Content,
-            spec.UseExitTiming ? Motion.EaseIn : Motion.EaseOut);
+        if (running.HeroMode)
+        {
+            ((IHeroTransitionPage)target.Page).AnimateHeroTransition(compositor, incoming: true);
+            ((IHeroTransitionPage)outgoing.Page).AnimateHeroTransition(compositor, incoming: false);
+        }
+        else
+        {
+            var spec = TransitionSpec.For(kind);
+            Animate(target.Page, 1, 0, 0, 1, Motion.Content, Motion.EaseOut);
+            Animate(outgoing.Page, 0, spec.ExitX, spec.ExitY, spec.ExitScale,
+                spec.UseExitTiming ? Motion.Exit : Motion.Content,
+                spec.UseExitTiming ? Motion.EaseIn : Motion.EaseOut);
+        }
         batch.End();
     }
 
@@ -310,6 +345,7 @@ public sealed partial class PageHost : Grid, IDisposable, IMotionParticipant
         DetachBatch(finished);
         var incoming = finished.Target;
         var outgoing = finished.Other(incoming);
+        finished.ResetHeroLayers();
         SetVisual(incoming.Page, 1, 0);
         // 后退目标可能仍在恢复位置；保留布局直到它就绪。
         if (ReferenceEquals(outgoing, current)) SetVisual(outgoing.Page, 0, 0);
@@ -346,6 +382,7 @@ public sealed partial class PageHost : Grid, IDisposable, IMotionParticipant
             {
                 if (ReferenceEquals(page, current))
                 {
+                    page.Page.Opacity = 1;
                     SetVisual(page.Page, 1, 0);
                     page.Page.Visibility = Visibility.Visible;
                     Motion.SetEntranceSuppressed(page.Page, false);
@@ -386,6 +423,7 @@ public sealed partial class PageHost : Grid, IDisposable, IMotionParticipant
         if (page.Page.Visibility == Visibility.Collapsed) return;
         page.Input.SetEnabled(false);
         Motion.SetActive(page.Page, false);
+        page.Page.Opacity = 0;
         SetVisual(page.Page, 0);
         page.Page.Visibility = Visibility.Collapsed;
         Motion.SetEntranceSuppressed(page.Page, false);
@@ -441,6 +479,8 @@ public sealed partial class PageHost : Grid, IDisposable, IMotionParticipant
         if (pair is not { } old) return;
         pair = null;
         try { DetachBatch(old); }
+        catch (Exception error) { ReportFailure(error); }
+        try { old.ResetHeroLayers(); }
         catch (Exception error) { ReportFailure(error); }
         try { SetVisual(old.First.Page, 0, 0); }
         catch (Exception error) { ReportFailure(error); }
@@ -682,10 +722,18 @@ public sealed partial class PageHost : Grid, IDisposable, IMotionParticipant
         public CachedPage First { get; } = first;
         public CachedPage Second { get; } = second;
         public CachedPage Target { get; set; } = second;
+        public bool HeroMode { get; set; }
         public CompositionScopedBatch? Batch { get; set; }
         public TaskCompletionSource Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool Contains(CachedPage page) => ReferenceEquals(page, First) || ReferenceEquals(page, Second);
         public CachedPage Other(CachedPage page) => ReferenceEquals(page, First) ? Second : First;
+
+        public void ResetHeroLayers()
+        {
+            if (!HeroMode) return;
+            try { ((IHeroTransitionPage)First.Page).ResetHeroTransition(); }
+            finally { ((IHeroTransitionPage)Second.Page).ResetHeroTransition(); }
+        }
     }
 
     /// <summary>等待 XAML 完成一次真实布局帧；取消立即退订全局 Rendering。</summary>

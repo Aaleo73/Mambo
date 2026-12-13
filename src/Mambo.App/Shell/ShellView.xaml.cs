@@ -34,7 +34,8 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDialogPr
     private readonly DialogService dialogs;
     private DetailViewModel? titledDetail;
     private Control? previousFocus;
-    private string pageTitle = "";
+    private UIElement? pageCenterContent;
+    private int titleVersion;
     private string playerTitle = "";
     private PlayerOverlay? retiringPlayer;
     private double retiringPanelWidth;
@@ -46,6 +47,8 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDialogPr
     private Task pendingPreferenceSaves = Task.CompletedTask;
     private int playerPresentationVersion;
     private readonly PlayerModeTransition modeTransition;
+    private readonly PopupTransition titleTransition;
+    private readonly PopupTransition centerContentTransition;
     private readonly PopupTransition forwardButtonTransition;
     private readonly PopupTransition episodesButtonTransition;
     private bool browseCovered;
@@ -72,6 +75,9 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDialogPr
         InitializeComponent();
         modeTransition = new PlayerModeTransition(BrowseFace, PlayerSlot, CenterArea);
         modeTransition.FacingChanged += OnFacingChanged;
+        titleTransition = new PopupTransition(TitleLabel, rise: 6);
+        centerContentTransition = new PopupTransition(CenterContent, rise: -6);
+        CenterContent.IsHitTestVisible = false;
         forwardButtonTransition = new PopupTransition(ForwardButton, rise: 0);
         forwardButtonTransition.Settle(true);
         episodesButtonTransition = new PopupTransition(EpisodesButton, rise: 0);
@@ -142,12 +148,21 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDialogPr
     internal bool IsPlayerFacing => playerFacing;
     internal Task PendingPresentation { get; private set; } = Task.CompletedTask;
     internal bool IsTransitioning => presentationPending || modeTransition.IsRunning;
+    internal bool IsTitleTransitioning => titleTransition.IsRunning || centerContentTransition.IsRunning;
     internal bool LastPlayerFocusRestoreSucceeded { get; private set; }
     internal bool LastPlayerFocusRestoredWithinShell { get; private set; }
     public bool CanHandle => browseCovered;
-    public IEnumerable<FrameworkElement> PassthroughElements => EpisodesButton.Visibility == Visibility.Visible && EpisodesButton.IsHitTestVisible
-        ? [NavButtons, EpisodesButton, MinimizeButton, CloseButton, CenterContent]
-        : [NavButtons, MinimizeButton, CloseButton, CenterContent];
+    public IEnumerable<FrameworkElement> PassthroughElements
+    {
+        get
+        {
+            yield return NavButtons;
+            if (EpisodesButton.Visibility == Visibility.Visible && EpisodesButton.IsHitTestVisible) yield return EpisodesButton;
+            yield return MinimizeButton;
+            yield return CloseButton;
+            if (CenterContent.IsHitTestVisible) yield return CenterContent;
+        }
+    }
 
     public event EventHandler? TitleBarLayoutChanged;
     public event EventHandler? MinimizeRequested;
@@ -207,6 +222,9 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDialogPr
         StopObservingSession();
         modeTransition.FacingChanged -= OnFacingChanged;
         modeTransition.Dispose();
+        titleTransition.Dispose();
+        centerContentTransition.Dispose();
+        CenterContent.Content = pageCenterContent = null;
         forwardButtonTransition.Dispose();
         episodesButtonTransition.Dispose();
         presentationPending = false;
@@ -313,7 +331,6 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDialogPr
         if (!browseCovered)
         {
             browseCovered = true;
-            pageTitle = ViewModel.TitleText;
             previousFocus = XamlRoot is null ? null : FocusManager.GetFocusedElement(XamlRoot) as Control;
             LastPlayerFocusRestoreSucceeded = false;
             LastPlayerFocusRestoredWithinShell = false;
@@ -321,6 +338,7 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDialogPr
         if (XamlRoot is { } root && PageInputScope.Contains(BrowseFace, FocusManager.GetFocusedElement(root) as DependencyObject))
             MinimizeButton.Focus(FocusState.Programmatic);
         (Pages.CurrentPage as HomePage)?.SetCovered(true);
+        UpdateTitleCenter(animate: false);
         Motion.SetEntranceSuppressed(BrowseFace, true);
         Motion.SetActive(BrowseFace, false);
         browseInput.SetEnabled(false);
@@ -354,15 +372,15 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDialogPr
     {
         if (player is null) return;
         playerTitle = player.ViewModel.ShellTitle;
-        if (playerFacing) ViewModel.TitleText = playerTitle;
+        if (playerFacing) UpdateTitleCenter();
     }
 
     private void OnFacingChanged(bool facing)
     {
         if (disposed) return;
         playerFacing = facing;
-        ViewModel.TitleText = facing ? playerTitle : pageTitle;
-        CenterContent.Visibility = facing ? Visibility.Collapsed : Visibility.Visible;
+        // 播放模式切换由父层 CenterArea 在时钟中点交接，子层直接落位。
+        UpdateTitleCenter(animate: false);
         UpdateNavigationButtons();
         UpdateTitleAlignment();
     }
@@ -405,6 +423,7 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDialogPr
         // 在首个 await 前移走原生表面；退场只保留已经绘制的纯 XAML。
         RetireActivePlayer();
         startingSession = null;
+        UpdateTitleCenter(animate: false);
         var closing = modeTransition.PlayAsync(false, hadPlayer);
         window.ExitFullscreen();
         UpdatePresentationLayout();
@@ -417,7 +436,7 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDialogPr
         browseInput.SetEnabled(true);
         Pages.SettleTransition();
         (Pages.CurrentPage as HomePage)?.SetCovered(false);
-        UpdatePageTitle();
+        UpdateTitleCenter(animate: false);
         UpdateTitleAlignment();
         if (ReferenceEquals(navigator.BackInterceptor, this)) navigator.BackInterceptor = null;
         navigator.ForwardBlocked = false;
@@ -463,6 +482,7 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDialogPr
     private void SettlePlayerPresentation()
     {
         modeTransition.Settle();
+        if (IsTitleTransitioning) UpdateTitleCenter(animate: false);
         forwardButtonTransition.Settle();
         episodesButtonTransition.Settle();
         ReleaseRetiringPlayer();
@@ -602,8 +622,41 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDialogPr
     /// <summary>标题栏中间的可交互内容，例如首页 hero 分页点。</summary>
     public void SetCenterContent(UIElement? content)
     {
-        CenterContent.Content = content;
-        CenterContent.Visibility = playerFacing ? Visibility.Collapsed : Visibility.Visible;
+        if (disposed || ReferenceEquals(pageCenterContent, content)) return;
+        pageCenterContent = content;
+        if (!playerFacing) UpdateTitleCenter();
+    }
+
+    // 圆点和片名占用同一位置。旧内容退场后才换掉控件或绑定文字，反向导航可从当前帧折返。
+    private async void UpdateTitleCenter(bool animate = true)
+    {
+        if (disposed) return;
+        var version = ++titleVersion;
+        var title = playerFacing ? playerTitle : titledDetail?.Title ?? "";
+        var content = playerFacing || title.Length > 0 ? null : pageCenterContent;
+        animate = animate && IsLoaded && window.IsActive && !window.IsImmersive && !IsTransitioning;
+        if (CenterContent.Content is not null && !ReferenceEquals(CenterContent.Content, content))
+        {
+            SetCenterInteractive(false);
+            await centerContentTransition.CloseAsync(animate);
+        }
+        else if (ViewModel.TitleText.Length > 0 && ViewModel.TitleText != title)
+        {
+            await titleTransition.CloseAsync(animate);
+        }
+        if (disposed || version != titleVersion) return;
+
+        ViewModel.TitleText = title;
+        if (!ReferenceEquals(CenterContent.Content, content)) CenterContent.Content = content;
+        if (content is not null) _ = centerContentTransition.OpenAsync(animate);
+        else if (title.Length > 0) _ = titleTransition.OpenAsync(animate);
+        SetCenterInteractive(content is not null && !browseCovered);
+    }
+
+    private void SetCenterInteractive(bool active)
+    {
+        if (CenterContent.IsHitTestVisible == active) return;
+        CenterContent.IsHitTestVisible = active;
         TitleBarLayoutChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -635,25 +688,18 @@ public sealed partial class ShellView : UserControl, IBackInterceptor, IDialogPr
             titledDetail = detail.ViewModel;
             titledDetail.PropertyChanged += OnDetailTitleChanged;
         }
-        UpdatePageTitle();
+        if (!playerFacing) UpdateTitleCenter(animate: e.Mode != NavigationMode.Reset);
     }
 
     private void OnDetailTitleChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(DetailViewModel.Title)) UpdatePageTitle();
+        if (!playerFacing && e.PropertyName == nameof(DetailViewModel.Title)) UpdateTitleCenter();
     }
 
     private void DetachPageTitle()
     {
         if (titledDetail is not null) titledDetail.PropertyChanged -= OnDetailTitleChanged;
         titledDetail = null;
-    }
-
-    private void UpdatePageTitle()
-    {
-        // 页面自己有大标题，标题栏只在详情页显示片名。
-        pageTitle = Pages.CurrentPage is DetailPage detail ? detail.ViewModel.Title : "";
-        if (!playerFacing) ViewModel.TitleText = pageTitle;
     }
 
     private void OnAccountChanged(object? sender, EventArgs e)

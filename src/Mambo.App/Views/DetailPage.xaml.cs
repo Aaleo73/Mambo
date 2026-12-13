@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Numerics;
 using Mambo.App.Shell;
 using Mambo.App.Themes;
 using Mambo.App.ViewModels;
@@ -14,7 +15,7 @@ using Microsoft.UI.Xaml.Media;
 
 namespace Mambo.App.Views;
 
-public sealed partial class DetailPage : UserControl, INavigablePage, IMotionParticipant, IDisposable
+public sealed partial class DetailPage : UserControl, INavigablePage, IHeroTransitionPage, IMotionParticipant, IDisposable
 {
     // 进度环：直径 26、线宽 2.4。虚线长度以线宽为单位，一整圈是 π × (26 − 2.4) ÷ 2.4。
     private const double RingDashUnits = Math.PI * (26 - 2.4) / 2.4;
@@ -37,9 +38,15 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
     private CancellationTokenSource? backdropLoading;
     private CancellationTokenSource? episodePositioning;
     private CompositionScopedBatch? contentBatch;
+    private CompositionScopedBatch? playWidthBatch;
+    private CompositionGeometricClip? playWidthClip;
+    private CompositionRoundedRectangleGeometry? playWidthGeometry;
     private int backdropGeneration;
     private int contentGeneration;
+    private int playWidthGeneration;
     private int selectionGeneration;
+    private double lastPlayWidth;
+    private bool playWidthAnimating;
     private bool backdropRequested;
     private ImageRef? requestedBackdrop;
     private int requestedDecodeWidth;
@@ -50,6 +57,9 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
     private bool highContrast;
     private bool logoReady;
     private bool overviewExpanded;
+    private bool episodeTrackWasLoading;
+    private bool peopleTrackWasLoading;
+    private bool seasonWasLoading;
 
     public DetailPage(DetailViewModel viewModel, WindowContext window, BrowseTransitionCoordinator transitions)
     {
@@ -59,6 +69,11 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
         this.transitions = transitions;
         ViewModel = viewModel;
         InitializeComponent();
+        ElementCompositionPreview.SetIsTranslationEnabled(Copy, true);
+        ElementCompositionPreview.SetIsTranslationEnabled(Actions, true);
+        ElementCompositionPreview.SetIsTranslationEnabled(BodyContent, true);
+        ElementCompositionPreview.SetIsTranslationEnabled(ReplayButton, true);
+        ElementCompositionPreview.SetIsTranslationEnabled(VersionButton, true);
         contentPresented = ViewModel.HasContent;
         episodeRail = new RailScroller(EpisodeScroller, () => EpisodeScroller.HorizontalOffset, () => EpisodeScroller.ScrollableWidth, () => EpisodeScroller.ViewportWidth,
             (offset, animate) => EpisodeScroller.ScrollTo(offset, 0, animate && Motion.AnimationsEnabled ? Animated : Instant))
@@ -84,9 +99,11 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
         Unloaded += OnUnloaded;
         SizeChanged += OnSizeChanged;
         Hero.SizeChanged += OnHeroSizeChanged;
+        PlayButton.SizeChanged += OnPlayButtonSizeChanged;
         wheelScroller = new SmoothWheelScroller(Scroller);
         ApplyMeta();
-        ApplyEpisodeTrack();
+        ApplyEpisodeTrack(animateReveal: false);
+        ApplyPeopleTrack(animateReveal: false);
         ApplyProgress();
     }
 
@@ -165,6 +182,7 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
         Unloaded -= OnUnloaded;
         SizeChanged -= OnSizeChanged;
         Hero.SizeChanged -= OnHeroSizeChanged;
+        PlayButton.SizeChanged -= OnPlayButtonSizeChanged;
         wheelScroller.Dispose();
         DetachScrollers();
         episodeRail.Dispose();
@@ -249,7 +267,9 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
 
     private void UpdateHeroHeight()
     {
-        var baseHeight = HeroArt.Height(XamlRoot?.Size.Height ?? ActualHeight, ActualWidth);
+        var width = ActualWidth > 0 ? ActualWidth : transitions.Backdrop?.ActualWidth ?? 0;
+        if (width <= 0) return;
+        var baseHeight = HeroArt.Height(XamlRoot?.Size.Height ?? ActualHeight, width);
         Hero.MinHeight = baseHeight;
         UpdateBackdropGeometry();
         _ = LoadBackdropAsync();
@@ -257,13 +277,15 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
 
     private void OnScrollViewChanged(ScrollView sender, object args)
     {
-        if (scrollProperties is null) UpdateBackdropGeometry();
+        if (scrollProperties is null || sender.State == ScrollingInteractionState.Idle) UpdateBackdropGeometry();
     }
 
     private void UpdateBackdropGeometry()
     {
-        if (!active || !IsLoaded || owner is not { } current) return;
-        if (Scroller.ScrollPresenter is not null) scrollProperties ??= Scroller.ExpressionAnimationSources;
+        if (!active || !IsLoaded || ActualWidth <= 0 || owner is not { } current) return;
+        // 与首页一致：静止时直接按偏移定位，开始滚动后再由合成器跟随 ScrollView，避免首帧绑定未就绪的滚动源闪跳。
+        if (Scroller.State == ScrollingInteractionState.Idle || Scroller.ScrollPresenter is null) scrollProperties = null;
+        else scrollProperties ??= Scroller.ExpressionAnimationSources;
         var heroHeight = Hero.ActualHeight > 0 ? Hero.ActualHeight : Hero.MinHeight;
         transitions.UpdateBackdropGeometry(current, Scroller.VerticalOffset, ActualWidth, heroHeight + HeroArt.FadeExtent, scrollProperties);
     }
@@ -307,15 +329,17 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
             RequestEpisodePosition();
         }
         if (e.PropertyName == nameof(DetailViewModel.HasError)) _ = LoadBackdropAsync();
-        if (e.PropertyName is nameof(DetailViewModel.IsEpisodesLoading) or nameof(DetailViewModel.IsSeriesLoading))
+        if (e.PropertyName is nameof(DetailViewModel.IsEpisodesLoading) or nameof(DetailViewModel.IsSeriesLoading) or nameof(DetailViewModel.ShowEpisodeSection))
         {
-            ApplyEpisodeTrack();
+            ApplyEpisodeTrack(animateReveal: true);
             var generation = selectionGeneration;
             DispatcherQueue.TryEnqueue(() =>
             {
                 if (!disposed && active && generation == selectionGeneration) RequestEpisodePosition();
             });
         }
+        if (e.PropertyName is nameof(DetailViewModel.IsPeopleLoading) or nameof(DetailViewModel.HasPeople) or nameof(DetailViewModel.ShowPeopleSection))
+            ApplyPeopleTrack(animateReveal: true);
         if (e.PropertyName == nameof(DetailViewModel.SelectedSeasonId))
         {
             positionedSeason = null;
@@ -335,6 +359,7 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
         if (e.PropertyName == nameof(DetailViewModel.Meta)) ApplyMeta();
         if (e.PropertyName == nameof(DetailViewModel.Overview)) ApplyOverview();
         if (e.PropertyName == nameof(DetailViewModel.ProgressFraction)) ApplyProgress();
+        if (e.PropertyName == nameof(DetailViewModel.PlayLabel)) AnimatePlayButtonWidth();
         if (e.PropertyName == nameof(DetailViewModel.IsStarting)) ApplyStarting();
         if (e.PropertyName == nameof(DetailViewModel.IsLoadingMore) && !ViewModel.IsLoadingMore)
             DispatcherQueue.TryEnqueue(() =>
@@ -420,12 +445,89 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
             CardSkeleton.FitRail(EpisodeSkeleton, e.NewSize.Width, landscape: true, episode: true);
     }
 
-    private void ApplyEpisodeTrack()
+    private void OnPeopleTrackSizeChanged(object sender, SizeChangedEventArgs e)
     {
+        if (PeopleSkeleton.Visibility == Visibility.Visible)
+            CardSkeleton.FitPeopleRail(PeopleSkeleton, e.NewSize.Width);
+    }
+
+    private void ApplyEpisodeTrack(bool animateReveal = true)
+    {
+        var seasonLoading = ViewModel.IsSeriesLoading && ViewModel.Seasons.Count == 0;
+        var seasonRevealing = animateReveal && seasonWasLoading && !seasonLoading && ViewModel.Seasons.Count > 0;
+        seasonWasLoading = seasonLoading;
+        if (seasonRevealing) AnimateReveal(SeasonScroller, riseY: 0f);
+
         var loading = ViewModel.IsEpisodesLoading || (ViewModel.IsSeriesLoading && ViewModel.Episodes.Count == 0);
+        var revealing = animateReveal && episodeTrackWasLoading && !loading && ViewModel.Episodes.Count > 0;
+        episodeTrackWasLoading = loading;
         EpisodeSkeleton.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
         EpisodeScroller.Visibility = loading ? Visibility.Collapsed : Visibility.Visible;
-        if (loading) CardSkeleton.FitRail(EpisodeSkeleton, EpisodeTrack.ActualWidth, landscape: true, episode: true);
+        if (loading)
+        {
+            ResetRevealVisual(EpisodeScroller);
+            CardSkeleton.FitRail(EpisodeSkeleton, EpisodeTrack.ActualWidth, landscape: true, episode: true);
+        }
+        else if (revealing)
+        {
+            AnimateReveal(EpisodeScroller, riseY: 0f);
+        }
+    }
+
+    private void ApplyPeopleTrack(bool animateReveal = true)
+    {
+        var loading = ViewModel.IsPeopleLoading && !ViewModel.HasPeople;
+        var revealing = animateReveal && peopleTrackWasLoading && !loading && ViewModel.HasPeople;
+        peopleTrackWasLoading = loading;
+        PeopleSkeleton.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
+        PeopleScroller.Visibility = loading ? Visibility.Collapsed : Visibility.Visible;
+        if (loading)
+        {
+            ResetRevealVisual(PeopleScroller);
+            CardSkeleton.FitPeopleRail(PeopleSkeleton, PeopleTrack.ActualWidth);
+        }
+        else if (revealing)
+        {
+            AnimateReveal(PeopleScroller, riseY: 0f);
+        }
+    }
+
+    private bool CanAnimateReveal => active && IsLoaded && !disposed && !highContrast && window.IsActive
+        && Motion.IsActive(this) && !Motion.IsEntranceSuppressed(this)
+        && (motionObserver?.AnimationsEnabled ?? Motion.AnimationsEnabled);
+
+    private void AnimateReveal(UIElement target, float riseY)
+    {
+        if (!CanAnimateReveal) { ResetRevealVisual(target); return; }
+        ElementCompositionPreview.SetIsTranslationEnabled(target, true);
+        var visual = ElementCompositionPreview.GetElementVisual(target);
+        visual.StopAnimation("Opacity");
+        visual.Properties.StopAnimation("Translation");
+        visual.Opacity = 0f;
+        visual.Properties.InsertVector3("Translation", new Vector3(0, riseY, 0));
+        var compositor = visual.Compositor;
+        using var easing = Motion.CreateEasing(compositor, Motion.EaseOut);
+        using var fade = compositor.CreateScalarKeyFrameAnimation();
+        fade.Duration = Motion.Feedback;
+        fade.InsertKeyFrame(1f, 1f, easing);
+        visual.StartAnimation("Opacity", fade);
+        if (riseY != 0f)
+        {
+            using var move = compositor.CreateVector3KeyFrameAnimation();
+            move.Duration = Motion.Feedback;
+            move.InsertKeyFrame(1f, Vector3.Zero, easing);
+            visual.Properties.StartAnimation("Translation", move);
+        }
+    }
+
+    private static void ResetRevealVisual(UIElement target)
+    {
+        ElementCompositionPreview.SetIsTranslationEnabled(target, true);
+        var visual = ElementCompositionPreview.GetElementVisual(target);
+        visual.StopAnimation("Opacity");
+        visual.Properties.StopAnimation("Translation");
+        visual.Opacity = 1f;
+        visual.Properties.InsertVector3("Translation", Vector3.Zero);
     }
 
     private void CancelEpisodePosition()
@@ -500,7 +602,7 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
         if (!active || !IsLoaded || disposed || highContrast || XamlRoot is null || owner is not { } current ||
             (!ViewModel.HasContent && !ViewModel.HasError)) return;
         var image = ViewModel.HasContent ? ViewModel.Backdrop as ImageRef : null;
-        var width = (int)Math.Ceiling(Math.Max(ActualWidth, 960) * XamlRoot.RasterizationScale);
+        var width = transitions.Backdrop?.RequiredDecodeWidth ?? 0;
         if (backdropRequested && Equals(requestedBackdrop, image) && requestedDecodeWidth >= width) return;
         CancelBackdrop();
         backdropRequested = true;
@@ -578,13 +680,175 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
 
     void IMotionParticipant.SettleMotion() => SettleMotion();
 
+    private void OnPlayButtonSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (!playWidthAnimating && e.NewSize.Width > 0) lastPlayWidth = e.NewSize.Width;
+    }
+
+    /// <summary>主播放胶囊文案变化（如「播放」↔「播放 第 1 集」）时，纯 GPU 裁剪胶囊平滑伸缩并带动右侧次钮同步滑移。</summary>
+    private void AnimatePlayButtonWidth()
+    {
+        if (disposed || !active || !IsLoaded || !ViewModel.HasContent) return;
+        var fromWidth = playWidthAnimating && playWidthGeometry is not null ? playWidthGeometry.Size.X : lastPlayWidth;
+        if (fromWidth <= 0)
+        {
+            SettlePlayWidth();
+            return;
+        }
+        var canAnimate = !highContrast && window.IsActive && Motion.IsActive(this) &&
+            (motionObserver?.AnimationsEnabled ?? Motion.AnimationsEnabled);
+        if (!canAnimate)
+        {
+            SettlePlayWidth();
+            return;
+        }
+
+        // 先停止旧动画并按自然内容宽度精确测量目标宽，不触发逐帧重排。
+        ReleasePlayWidthResources();
+        PlayButton.Width = double.NaN;
+        PlayLabelText.Text = ViewModel.PlayLabel;
+        PlayButton.Measure(new Windows.Foundation.Size(double.PositiveInfinity, PlayButton.Height));
+        var toWidth = Math.Ceiling(PlayButton.DesiredSize.Width);
+        var height = (float)(PlayButton.ActualHeight > 0 ? PlayButton.ActualHeight : PlayButton.Height);
+        if (toWidth <= 0 || height <= 0 || Math.Abs(toWidth - fromWidth) < 2)
+        {
+            SettlePlayWidth();
+            return;
+        }
+
+        playWidthAnimating = true;
+        var shrinking = toWidth < fromWidth;
+        if (shrinking) PlayButton.Width = fromWidth;
+
+        var playVisual = ElementCompositionPreview.GetElementVisual(PlayButton);
+        var compositor = playVisual.Compositor;
+        var radius = height / 2f;
+        var geometry = compositor.CreateRoundedRectangleGeometry();
+        geometry.CornerRadius = new Vector2(radius, radius);
+        geometry.Size = new Vector2((float)fromWidth, height);
+        var clip = compositor.CreateGeometricClip(geometry);
+        playVisual.Clip = clip;
+        playWidthGeometry = geometry;
+        playWidthClip = clip;
+
+        var generation = ++playWidthGeneration;
+        var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+        playWidthBatch = batch;
+        batch.Completed += (_, _) =>
+        {
+            if (generation != playWidthGeneration || !ReferenceEquals(playWidthBatch, batch)) return;
+            SettlePlayWidth();
+            if (PlayButton.ActualWidth > 0) lastPlayWidth = PlayButton.ActualWidth;
+        };
+
+        using var easing = Motion.CreateEasing(compositor, Motion.EaseOut);
+        using var sizeAnim = compositor.CreateVector2KeyFrameAnimation();
+        sizeAnim.Duration = Motion.Content;
+        sizeAnim.InsertKeyFrame(0f, new Vector2((float)fromWidth, height));
+        sizeAnim.InsertKeyFrame(1f, new Vector2((float)toWidth, height), easing);
+        geometry.StartAnimation("Size", sizeAnim);
+
+        var deltaX = (float)(shrinking ? toWidth - fromWidth : fromWidth - toWidth);
+        AnimateSiblingShift(compositor, ReplayButton, shrinking ? 0f : deltaX, shrinking ? deltaX : 0f, easing);
+        AnimateSiblingShift(compositor, VersionButton, shrinking ? 0f : deltaX, shrinking ? deltaX : 0f, easing);
+
+        var labelVisual = ElementCompositionPreview.GetElementVisual(PlayLabelText);
+        labelVisual.StopAnimation("Opacity");
+        using var fade = compositor.CreateScalarKeyFrameAnimation();
+        fade.Duration = Motion.Feedback;
+        fade.InsertKeyFrame(0f, 0.25f);
+        fade.InsertKeyFrame(1f, 1f, easing);
+        labelVisual.StartAnimation("Opacity", fade);
+
+        batch.End();
+    }
+
+    private static void AnimateSiblingShift(Compositor compositor, UIElement sibling, float fromX, float toX, CompositionEasingFunction easing)
+    {
+        if (sibling.Visibility != Visibility.Visible) return;
+        var visual = ElementCompositionPreview.GetElementVisual(sibling);
+        visual.Properties.StopAnimation("Translation");
+        visual.Properties.InsertVector3("Translation", new Vector3(fromX, 0, 0));
+        using var shift = compositor.CreateVector3KeyFrameAnimation();
+        shift.Duration = Motion.Content;
+        shift.InsertKeyFrame(1f, new Vector3(toX, 0, 0), easing);
+        visual.Properties.StartAnimation("Translation", shift);
+    }
+
+    private void SettlePlayWidth()
+    {
+        playWidthGeneration++;
+        playWidthAnimating = false;
+        ReleasePlayWidthResources();
+        PlayButton.Width = double.NaN;
+        ResetSiblingShift(ReplayButton);
+        ResetSiblingShift(VersionButton);
+        var labelVisual = ElementCompositionPreview.GetElementVisual(PlayLabelText);
+        labelVisual.StopAnimation("Opacity");
+        labelVisual.Opacity = 1f;
+    }
+
+    private void ReleasePlayWidthResources()
+    {
+        playWidthBatch?.Dispose();
+        playWidthBatch = null;
+        if (PlayButton is not null) ElementCompositionPreview.GetElementVisual(PlayButton).Clip = null;
+        playWidthClip?.Dispose();
+        playWidthClip = null;
+        playWidthGeometry?.Dispose();
+        playWidthGeometry = null;
+    }
+
+    private static void ResetSiblingShift(UIElement sibling)
+    {
+        var visual = ElementCompositionPreview.GetElementVisual(sibling);
+        visual.Properties.StopAnimation("Translation");
+        visual.Properties.InsertVector3("Translation", Vector3.Zero);
+    }
+
     private void SettleMotion()
     {
         StopRailScrolling();
         SettleContent();
+        SettlePlayWidth();
+        ResetRevealVisual(SeasonScroller);
+        ResetRevealVisual(EpisodeScroller);
+        ResetRevealVisual(PeopleScroller);
         var play = ElementCompositionPreview.GetElementVisual(PlayButton);
         play.StopAnimation("Opacity");
         play.Opacity = 1;
+    }
+
+    void IHeroTransitionPage.PrepareHeroEntrance()
+    {
+        // 从首页 Hero 点入：共享文案从偏下（首页位置）轻盈上移到位，操作钮与对齐卡片区自然浮现。
+        HeroArt.SetLayerVisual(Copy, 0f, 52f);
+        HeroArt.SetLayerVisual(Actions, 0f, 10f);
+        HeroArt.SetLayerVisual(BodyContent, 0f, 6f);
+    }
+
+    void IHeroTransitionPage.AnimateHeroTransition(Compositor compositor, bool incoming)
+    {
+        if (incoming)
+        {
+            HeroArt.AnimateLayer(compositor, Copy, 1f, 0f, Motion.Content, Motion.EaseOut);
+            HeroArt.AnimateLayer(compositor, Actions, 1f, 0f, Motion.Content, Motion.EaseOut, TimeSpan.FromMilliseconds(40));
+            HeroArt.AnimateLayer(compositor, BodyContent, 1f, 0f, Motion.Content, Motion.EaseOut);
+        }
+        else
+        {
+            // 返回首页同一张 Hero：文案顺势下移回首页位置，操作钮与卡片区轻柔淡出。
+            HeroArt.AnimateLayer(compositor, Copy, 0f, 48f, Motion.Feedback, Motion.EaseOut);
+            HeroArt.AnimateLayer(compositor, Actions, 0f, 10f, Motion.Exit, Motion.EaseIn);
+            HeroArt.AnimateLayer(compositor, BodyContent, 0f, 0f, Motion.Exit, Motion.EaseIn);
+        }
+    }
+
+    void IHeroTransitionPage.ResetHeroTransition()
+    {
+        HeroArt.SetLayerVisual(Copy, 1f, 0f);
+        HeroArt.SetLayerVisual(Actions, 1f, 0f);
+        HeroArt.SetLayerVisual(BodyContent, 1f, 0f);
     }
 
     private void OnMotionChanged(bool enabled)
@@ -636,17 +900,18 @@ public sealed partial class DetailPage : UserControl, INavigablePage, IMotionPar
     {
         if (!active || sender is not FrameworkElement { Tag: string id }) return;
         if (sender is ToggleButton seasonButton) seasonButton.IsChecked = true;
-        if (ViewModel.SelectedSeasonId == id) return;
+        var sameSeason = ViewModel.SelectedSeasonId == id;
         CancelEpisodePosition();
-        animateEpisodePosition = true;
         ViewModel.SelectSeason(id);
+        if (sameSeason) return;
+        animateEpisodePosition = true;
         EpisodeScroller.ScrollTo(0, 0, Instant);
         RequestEpisodePosition();
     }
 
     private void OnEpisodeClick(object sender, RoutedEventArgs e)
     {
-        if (!active || sender is not EpisodeCard { Episode: { } episode } || ViewModel.SelectedEpisodeId == episode.Id) return;
+        if (!active || sender is not EpisodeCard { Episode: { } episode }) return;
         CancelEpisodePosition();
         animateEpisodePosition = true;
         ViewModel.SelectEpisode(episode.Id);

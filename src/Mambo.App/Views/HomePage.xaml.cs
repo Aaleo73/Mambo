@@ -4,8 +4,10 @@ using Mambo.App.Themes;
 using Mambo.App.ViewModels;
 using Mambo.App.Views.Controls;
 using Mambo.Core.Contracts;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using WinRT;
 
 namespace Mambo.App.Views;
@@ -13,14 +15,16 @@ namespace Mambo.App.Views;
 /// <summary>
 /// 首页状态依次判断：恢复中空白 → 恢复失败 → 未登录引导 → 全部加载中骨架屏 → 媒体库失败 → 内容。
 /// </summary>
-public sealed partial class HomePage : UserControl, INavigablePage, IDisposable
+public sealed partial class HomePage : UserControl, INavigablePage, IHeroTransitionPage, IDisposable
 {
     private readonly ShellViewModel shell;
     private readonly ISessionService session;
     private readonly ILibraryService library;
     private readonly Navigator navigator;
     private readonly TitleBarService titleBar;
+    private readonly WindowContext window;
     private readonly BrowseTransitionCoordinator transitions;
+    private readonly HeroPreloader heroPreloader;
     private readonly Dictionary<UIElement, RailViewModel> preparedRails = [];
     private bool railsQueued;
     private NavEntry? owner;
@@ -42,11 +46,18 @@ public sealed partial class HomePage : UserControl, INavigablePage, IDisposable
         this.library = library;
         this.navigator = navigator;
         this.titleBar = titleBar;
+        this.window = window;
         this.transitions = transitions;
+        heroPreloader = new HeroPreloader(library, () => XamlRoot?.RasterizationScale ?? 1.0);
         InitializeComponent();
+        ElementCompositionPreview.SetIsTranslationEnabled(Hero, true);
+        ElementCompositionPreview.SetIsTranslationEnabled(RailsHost, true);
         try
         {
             Hero.Initialize(window, transitions);
+            Hero.DisplayedSlideChanged += OnDisplayedHeroChanged;
+            Hero.DisplayedSlideFocused += OnDisplayedHeroFocused;
+            window.ActiveChanged += OnWindowActiveChanged;
             shell.PropertyChanged += OnShellPropertyChanged;
             SizeChanged += OnSizeChanged;
             Loaded += OnLoaded;
@@ -72,6 +83,7 @@ public sealed partial class HomePage : UserControl, INavigablePage, IDisposable
         Hero.SetPageActive(!covered);
         UpdateRailActivity();
         UpdateDots();
+        UpdatePreloader();
         if (created) scrollRestore = ScrollState.Restore(Scroller, entry.VerticalOffset);
     }
 
@@ -87,6 +99,7 @@ public sealed partial class HomePage : UserControl, INavigablePage, IDisposable
         Hero.SetPageActive(false);
         UpdateRailActivity();
         titleBar.Hide(Hero.Dots);
+        UpdatePreloader();
     }
 
     public void Refresh() => _ = content?.RefreshAsync();
@@ -105,15 +118,20 @@ public sealed partial class HomePage : UserControl, INavigablePage, IDisposable
         Hero.SetPageActive(active && !covered);
         if (covered) wheelScroller?.Stop();
         UpdateRailActivity();
+        UpdatePreloader();
     }
 
     public void Dispose()
     {
         if (disposed) return;
         disposed = true;
+        Hero.DisplayedSlideChanged -= OnDisplayedHeroChanged;
+        Hero.DisplayedSlideFocused -= OnDisplayedHeroFocused;
+        window.ActiveChanged -= OnWindowActiveChanged;
         shell.PropertyChanged -= OnShellPropertyChanged;
         SizeChanged -= OnSizeChanged;
         Loaded -= OnLoaded;
+        heroPreloader.Dispose();
         wheelScroller?.Dispose();
         wheelScroller = null;
         try { scrollRestore?.Dispose(); }
@@ -185,6 +203,7 @@ public sealed partial class HomePage : UserControl, INavigablePage, IDisposable
         content.Dispose();
         content = null;
         Hero.SetSlides([]);
+        heroPreloader.ResetAccount();
     }
 
     private void OnRailPrepared(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs args)
@@ -226,13 +245,32 @@ public sealed partial class HomePage : UserControl, INavigablePage, IDisposable
         UpdateHeroVisibility();
         ShowState(LoadFailed, nameof(LoadFailed), failed);
         ContentPanel.Visibility = loading || content?.HasContent == true ? Visibility.Visible : Visibility.Collapsed;
+        UpdatePreloader();
     }
 
     private void OnSlidesChanged(object? sender, EventArgs e)
     {
-        Hero.SetSlides(content?.Slides ?? []);
+        var slides = content?.Slides ?? [];
+        Hero.SetSlides(slides);
+        heroPreloader.SetSlides(slides);
         UpdateHeroVisibility();
         UpdateDots();
+        UpdatePreloader();
+    }
+
+    private void OnDisplayedHeroChanged(HeroSlideViewModel? slide)
+    {
+        heroPreloader.SetDisplayedSlide(slide);
+        UpdatePreloader();
+    }
+
+    private void OnDisplayedHeroFocused() => heroPreloader.PrioritizeDisplayedSlide();
+    private void OnWindowActiveChanged(object? sender, EventArgs e) => UpdatePreloader();
+
+    private void UpdatePreloader()
+    {
+        var ready = !disposed && active && !covered && window.IsActive && shell.IsLoggedIn && content is { HasContent: true } && Hero.Count > 0;
+        heroPreloader.SetActive(ready);
     }
 
     private void UpdateHeroVisibility()
@@ -253,6 +291,7 @@ public sealed partial class HomePage : UserControl, INavigablePage, IDisposable
 
     private void UpdateHeroHeight()
     {
+        if (ActualWidth <= 0) return;
         HeroStage.Height = HeroArt.Height(XamlRoot?.Size.Height ?? ActualHeight, ActualWidth);
         UpdateHeroFraction();
         UpdateBackdropGeometry();
@@ -274,7 +313,7 @@ public sealed partial class HomePage : UserControl, INavigablePage, IDisposable
     private void OnLoaded(object sender, RoutedEventArgs e) => UpdateHeroHeight();
     private void UpdateBackdropGeometry()
     {
-        if (!active || owner is null || disposed) return;
+        if (!active || owner is null || disposed || ActualWidth <= 0) return;
         // 缓存页重新显示时不一定再触发 ViewChanged。静止时直接按保留的偏移定位，
         // 开始滚动后再让合成器逐帧跟随 ScrollView。
         if (Scroller.State == ScrollingInteractionState.Idle || Scroller.ScrollPresenter is null) scrollProperties = null;
@@ -293,5 +332,33 @@ public sealed partial class HomePage : UserControl, INavigablePage, IDisposable
         try { await session.RestoreAsync(); }
         catch (AppException) { }
         catch (OperationCanceledException) { }
+    }
+
+    void IHeroTransitionPage.PrepareHeroEntrance()
+    {
+        // 从详情页返回同一张 Hero：文案从详情页所在高度轻落回首页原位，下方最近播放卡片在对齐位置轻盈浮现。
+        HeroArt.SetLayerVisual(Hero, 0f, -48f);
+        HeroArt.SetLayerVisual(RailsHost, 0f, 6f);
+    }
+
+    void IHeroTransitionPage.AnimateHeroTransition(Compositor compositor, bool incoming)
+    {
+        if (incoming)
+        {
+            HeroArt.AnimateLayer(compositor, Hero, 1f, 0f, Motion.Content, Motion.EaseOut);
+            HeroArt.AnimateLayer(compositor, RailsHost, 1f, 0f, Motion.Content, Motion.EaseOut);
+        }
+        else
+        {
+            // 点进详情页：Hero 文案顺着目标方向轻柔上移淡出，下方卡片轨原地淡出让位。
+            HeroArt.AnimateLayer(compositor, Hero, 0f, -44f, Motion.Feedback, Motion.EaseOut);
+            HeroArt.AnimateLayer(compositor, RailsHost, 0f, 0f, Motion.Exit, Motion.EaseIn);
+        }
+    }
+
+    void IHeroTransitionPage.ResetHeroTransition()
+    {
+        HeroArt.SetLayerVisual(Hero, 1f, 0f);
+        HeroArt.SetLayerVisual(RailsHost, 1f, 0f);
     }
 }

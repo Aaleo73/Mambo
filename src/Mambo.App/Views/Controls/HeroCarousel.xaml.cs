@@ -74,6 +74,8 @@ public sealed partial class HeroCarousel : UserControl, IDisposable, IMotionPart
     public HeroDots Dots { get; }
     public int Count => Math.Max(slides.Count, restoredSlide is null ? 0 : 1);
     internal HeroSlideViewModel? DisplayedSlide => displayedSlide;
+    internal event Action<HeroSlideViewModel?>? DisplayedSlideChanged;
+    internal event Action? DisplayedSlideFocused;
     internal HeroSlideViewModel? RequestedSlide => requestedSlide;
     internal int PresentedInfoCount => (FirstInfo.Visibility == Visibility.Visible && FirstInfo.Slide is not null ? 1 : 0)
         + (SecondInfo.Visibility == Visibility.Visible && SecondInfo.Slide is not null ? 1 : 0);
@@ -131,6 +133,7 @@ public sealed partial class HeroCarousel : UserControl, IDisposable, IMotionPart
             SecondInfo.Clear();
             Root.IsHitTestVisible = false;
             AutomationProperties.SetName(Root, "首页推荐");
+            DisplayedSlideChanged?.Invoke(null);
             if (pageActive && owner is not null) RequestEmptyBackdrop(owner);
             return;
         }
@@ -176,7 +179,7 @@ public sealed partial class HeroCarousel : UserControl, IDisposable, IMotionPart
             for (var i = 0; i < slides.Count; i++) if (slides[i].Id == slide.Id) return i;
         return -1;
     }
-    private int PixelWidth => (int)Math.Ceiling(Math.Max(ActualWidth, 960) * (XamlRoot?.RasterizationScale ?? 1));
+    private int PixelWidth => transitions?.Backdrop?.RequiredDecodeWidth ?? 0;
     private bool CanPresent => !disposed && pageActive && IsLoaded && owner is not null && transitions is not null && (window?.IsActive ?? true);
     private bool CanAnimate => CanPresent && !highContrast && (motionObserver?.AnimationsEnabled ?? Motion.AnimationsEnabled)
         && Motion.IsActive(this) && !Motion.IsEntranceSuppressed(this);
@@ -327,6 +330,7 @@ public sealed partial class HeroCarousel : UserControl, IDisposable, IMotionPart
         transitions!.CommitHero(request.Owner, request.Slide);
         AutomationProperties.SetName(Root, request.Slide.Title);
         Root.IsHitTestVisible = pageActive;
+        DisplayedSlideChanged?.Invoke(displayedSlide);
         Dots.SetActive(nextIndex, request.Animate && CanAnimate);
         SetPanelAccessible(FirstInfo, ReferenceEquals(panel, FirstInfo));
         SetPanelAccessible(SecondInfo, ReferenceEquals(panel, SecondInfo));
@@ -531,9 +535,9 @@ public sealed partial class HeroCarousel : UserControl, IDisposable, IMotionPart
     }
     private void OnDotsHoverChanged(object? sender, bool hover) { dotsHovering = hover; UpdateTimer(); }
     private void OnDotsFocusChanged(object? sender, bool focus) { dotsFocused = focus; UpdateTimer(); }
-    private void OnPointerEntered(object sender, PointerRoutedEventArgs e) { hovering = true; UpdateTimer(); }
+    private void OnPointerEntered(object sender, PointerRoutedEventArgs e) { hovering = true; UpdateTimer(); DisplayedSlideFocused?.Invoke(); }
     private void OnPointerExited(object sender, PointerRoutedEventArgs e) { hovering = false; UpdateTimer(); }
-    private void OnFocusChanged(object sender, RoutedEventArgs e) { focused = Root.FocusState != FocusState.Unfocused; UpdateTimer(); }
+    private void OnFocusChanged(object sender, RoutedEventArgs e) { focused = Root.FocusState != FocusState.Unfocused; UpdateTimer(); if (focused) DisplayedSlideFocused?.Invoke(); }
     private void OnClick(object sender, RoutedEventArgs e)
     {
         if (!disposed && pageActive && displayedSlide is { } slide) transitions?.OpenHero(slide);
@@ -546,6 +550,8 @@ public sealed partial class HeroCarousel : UserControl, IDisposable, IMotionPart
         CancelRequest();
         SettleForeground();
         timer.Tick -= OnTimer;
+        DisplayedSlideChanged = null;
+        DisplayedSlideFocused = null;
         Loaded -= OnLoaded;
         Unloaded -= OnUnloaded;
         SizeChanged -= OnSizeChanged;

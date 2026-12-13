@@ -62,6 +62,9 @@ public sealed partial class HeroBackdropPresenter : Grid, IDisposable
     internal LoadedImageSurface? LowerSurface => lower?.Surface?.Surface;
     internal LoadedImageSurface? UpperSurface => upper?.Surface?.Surface;
     internal int DisplayedDecodeWidth => target?.Surface?.DecodeWidth ?? 0;
+    // 分数 DPI 下，轮播和详情页的布局宽度可能相差一个物理像素。
+    // 两页都按实际承载背景的控件取图，避免首进详情时为同一张图重新解码并替换可见表面。
+    internal int RequiredDecodeWidth => ImageLoader.GetPixelWidth(Math.Max(ActualWidth, 960), XamlRoot?.RasterizationScale ?? 1);
     internal int PresentedSurfaceCount => (lower?.Surface is null ? 0 : 1) + (upper?.Surface is null ? 0 : 1);
     internal int InFlightDecodeCount { get; private set; }
     internal long FetchStartedCount { get; private set; }

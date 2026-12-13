@@ -35,6 +35,12 @@
         <Setter Property="Background" Value="{ThemeResource SkeletonBrush}"/>
         <Setter Property="CornerRadius" Value="{StaticResource CornerRadiusL}"/>
     </Style>
+    <!-- 骨架封面槽：与真实卡片未出图时的底色与 1px 描边保持一致，避免无框→有框→有图的三态闪烁 -->
+    <Style x:Key="SkeletonArtBorderStyle" TargetType="Border">
+        <Setter Property="Background" Value="{ThemeResource ImagePlaceholderBrush}"/>
+        <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeBrush}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+    </Style>
 
     <!--
         卡片行的翻页箭头：标题行右侧常显的 28px 圆钮。它会压在首页和详情页的大图上，
@@ -145,7 +151,7 @@
         </Setter>
     </Style>
 
-    <!-- 最近播放卡片右上角的 28px 移除按钮：常态隐藏，悬停轻透浮现，指针移入转轻红提示 -->
+    <!-- 最近播放卡片右上角的 28px 移除按钮：与右下角实心白播放钮同材质，悬停图标转柔和危险红 -->
     <Style x:Key="CardRemoveButtonStyle" TargetType="Button">
         <Setter Property="Width" Value="28"/>
         <Setter Property="Height" Value="28"/>
@@ -167,20 +173,27 @@
                             <VisualStateGroup x:Name="CommonStates">
                                 <VisualState x:Name="Normal"/>
                                 <VisualState x:Name="PointerOver">
-                                    <VisualState.Setters><Setter Target="Surface.Background" Value="{ThemeResource CardRemoveHoverBrush}"/></VisualState.Setters>
+                                    <VisualState.Setters>
+                                        <Setter Target="Surface.Background" Value="{ThemeResource CardRemoveHoverBrush}"/>
+                                        <Setter Target="Icon.Foreground" Value="{ThemeResource CardRemoveHoverForegroundBrush}"/>
+                                    </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="Pressed">
-                                    <VisualState.Setters><Setter Target="Surface.Background" Value="{ThemeResource CardRemovePressedBrush}"/></VisualState.Setters>
+                                    <VisualState.Setters>
+                                        <Setter Target="Surface.Background" Value="{ThemeResource CardRemovePressedBrush}"/>
+                                        <Setter Target="Icon.Foreground" Value="{ThemeResource CardRemoveHoverForegroundBrush}"/>
+                                    </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="Disabled">
                                     <VisualState.Setters><Setter Target="Root.Opacity" Value="0.45"/></VisualState.Setters>
                                 </VisualState>
                             </VisualStateGroup>
                         </VisualStateManager.VisualStateGroups>
+                        <Border themes:SoftShadow.Kind="Glass" CornerRadius="{TemplateBinding CornerRadius}"/>
                         <Border x:Name="Surface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}">
                             <Border.BackgroundTransition><BrushTransition Duration="0:0:0.16"/></Border.BackgroundTransition>
-                            <themes:LineIcon Glyph="{StaticResource IconClose}" Width="12" Height="12" StrokeWidth="2.2"
+                            <themes:LineIcon x:Name="Icon" Glyph="{StaticResource IconClose}" Width="11.5" Height="11.5" StrokeWidth="2.0"
                                              Foreground="{TemplateBinding Foreground}" HorizontalAlignment="Center"/>
                         </Border>
                     </Grid>

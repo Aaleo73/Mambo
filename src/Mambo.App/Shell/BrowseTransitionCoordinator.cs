@@ -3,7 +3,7 @@ using Mambo.Core.Contracts;
 
 namespace Mambo.App.Shell;
 
-internal enum BrowseTransitionKind { None, PeerForward, PeerBackward, DetailEnter, DetailLeave, DetailForward, DetailBackward }
+internal enum BrowseTransitionKind { None, PeerForward, PeerBackward, DetailEnter, DetailLeave, DetailForward, DetailBackward, HeroDetail }
 
 /// <summary>浏览交接与唯一背景的窗口级所有者，不持有卡片容器、坐标或封面快照。</summary>
 public sealed class BrowseTransitionCoordinator : IDisposable
@@ -60,15 +60,18 @@ public sealed class BrowseTransitionCoordinator : IDisposable
         AdvanceGeneration();
         owner = args.To;
         returningOwner = null;
+        var heroTransition = false;
         if (openingHero is { } opening && args.Mode == NavigationMode.New &&
             ReferenceEquals(args.From, committedHeroOwner) && args.To.Route.Equals(Route.Detail(opening.Id)))
         {
             heroReturn = new HeroReturn(args.From!, args.To, opening);
+            heroTransition = args.From!.VerticalOffset < 24;
         }
         else if (heroReturn is { } saved && args.Mode == NavigationMode.Back &&
             ReferenceEquals(args.From, saved.Detail) && ReferenceEquals(args.To, saved.Source))
         {
             returningOwner = args.To;
+            heroTransition = args.From!.VerticalOffset < 24 && args.To.VerticalOffset < 24;
         }
         else
         {
@@ -84,6 +87,7 @@ public sealed class BrowseTransitionCoordinator : IDisposable
         if (args.From is null || args.Mode == NavigationMode.Reset ||
             (args.Mode == NavigationMode.Replace && args.From.Route.Kind == PageKind.Search && args.To.Route.Kind == PageKind.Search))
             return BrowseTransitionKind.None;
+        if (heroTransition) return BrowseTransitionKind.HeroDetail;
         if (args.From.Route.Kind == PageKind.Detail && args.To.Route.Kind == PageKind.Detail)
             return args.Mode == NavigationMode.Back ? BrowseTransitionKind.DetailBackward : BrowseTransitionKind.DetailForward;
         if (args.To.Route.Kind == PageKind.Detail && args.From.Route.Kind != PageKind.Detail &&
@@ -122,6 +126,9 @@ public sealed class BrowseTransitionCoordinator : IDisposable
 
     internal HeroSlideViewModel? RestoredHero(NavEntry requestedOwner) =>
         ReferenceEquals(requestedOwner, returningOwner) ? heroReturn?.Slide : null;
+
+    internal HeroSlideViewModel? PeekOpeningHero(string? itemId) =>
+        !disposed && itemId is not null && openingHero is { } opening && opening.Id == itemId ? opening : null;
 
     internal void CommitHero(NavEntry requestedOwner, HeroSlideViewModel slide)
     {

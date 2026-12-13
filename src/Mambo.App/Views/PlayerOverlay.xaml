@@ -149,11 +149,126 @@
                 </Setter.Value>
             </Setter>
         </Style>
-        <!-- 中央暂停轻烟圆章：轻盈半透黑底 + 极轻高光边 + 白色三角 -->
+        <!-- 跳过片头浮层胶囊：与播放器暗色面板同源高不透明实底，自带快进图标，任意亮暗画面皆清晰 -->
+        <Style x:Key="PlayerSkipIntroButton" TargetType="Button" BasedOn="{StaticResource PlayerButton}">
+            <Setter Property="Height" Value="38"/>
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="Padding" Value="14,0,16,0"/>
+            <Setter Property="CornerRadius" Value="19"/>
+            <Setter Property="Background" Value="{ThemeResource PlayerPromptBackgroundBrush}"/>
+            <Setter Property="BorderBrush" Value="{ThemeResource PlayerPromptStrokeBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Foreground" Value="{ThemeResource PlayerTextPrimaryBrush}"/>
+            <Setter Property="FontFamily" Value="{StaticResource MiSansMediumFontFamily}"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="themes:PressMotion.Scale" Value="0.96"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal"/>
+                                    <VisualState x:Name="PointerOver"><VisualState.Setters><Setter Target="ButtonRoot.Background" Value="{ThemeResource PlayerPromptHoverBrush}"/></VisualState.Setters></VisualState>
+                                    <VisualState x:Name="Pressed"><VisualState.Setters><Setter Target="ButtonRoot.Background" Value="{ThemeResource PlayerPromptPressedBrush}"/></VisualState.Setters></VisualState>
+                                    <VisualState x:Name="Disabled"><VisualState.Setters><Setter Target="ButtonRoot.Opacity" Value=".45"/></VisualState.Setters></VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                            <Border CornerRadius="{TemplateBinding CornerRadius}" themes:SoftShadow.Kind="Dropdown" IsHitTestVisible="False"/>
+                            <Border x:Name="ButtonRoot" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}">
+                                <Border.BackgroundTransition><BrushTransition Duration="0:0:0.16"/></Border.BackgroundTransition>
+                            </Border>
+                            <StackPanel Orientation="Horizontal" Spacing="7" Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <themes:LineIcon Glyph="{StaticResource IconSkipNext}" Width="14" Height="14" Filled="True" Foreground="{TemplateBinding Foreground}"/>
+                                <ContentPresenter x:Name="ButtonContent" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" Foreground="{TemplateBinding Foreground}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- 续播卡片主按钮：与全站一致的纯白实心胶囊 + 精致实心播放三角 -->
+        <Style x:Key="PlayerUpNextPlayButton" TargetType="Button" BasedOn="{StaticResource PlayerSolidButton}">
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="Padding" Value="13,0,15,0"/>
+            <Setter Property="CornerRadius" Value="16"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="themes:PressMotion.Scale" Value="0.96"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal"/>
+                                    <VisualState x:Name="PointerOver"><VisualState.Setters><Setter Target="ButtonRoot.Background" Value="{ThemeResource PlayerPlayHoverBrush}"/></VisualState.Setters></VisualState>
+                                    <VisualState x:Name="Pressed"><VisualState.Setters><Setter Target="ButtonRoot.Background" Value="{ThemeResource PlayerPlayPressedBrush}"/></VisualState.Setters></VisualState>
+                                    <VisualState x:Name="Disabled"><VisualState.Setters><Setter Target="ButtonRoot.Opacity" Value=".45"/></VisualState.Setters></VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                            <Border x:Name="ButtonRoot" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}">
+                                <Border.BackgroundTransition><BrushTransition Duration="0:0:0.16"/></Border.BackgroundTransition>
+                            </Border>
+                            <StackPanel Orientation="Horizontal" Spacing="6" Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <themes:LineIcon Glyph="{StaticResource IconPlay}" Width="12" Height="12" Filled="True" Foreground="{TemplateBinding Foreground}"/>
+                                <ContentPresenter x:Name="ButtonContent" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" Foreground="{TemplateBinding Foreground}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- 续播卡片次按钮：克制暗面柔和胶囊，悬停提亮文字与底色 -->
+        <Style x:Key="PlayerPromptSecondaryButton" TargetType="Button" BasedOn="{StaticResource PlayerButton}">
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="Padding" Value="14,0"/>
+            <Setter Property="CornerRadius" Value="16"/>
+            <Setter Property="Background" Value="{ThemeResource PlayerPromptSecondaryBrush}"/>
+            <Setter Property="BorderBrush" Value="{ThemeResource PlayerPromptSecondaryStrokeBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Foreground" Value="{ThemeResource PlayerTextSecondaryBrush}"/>
+            <Setter Property="FontFamily" Value="{StaticResource MiSansMediumFontFamily}"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="themes:PressMotion.Scale" Value="0.96"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal"/>
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="ButtonRoot.Background" Value="{ThemeResource PlayerPromptSecondaryHoverBrush}"/>
+                                            <Setter Target="ButtonContent.Foreground" Value="{ThemeResource PlayerTextPrimaryBrush}"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="ButtonRoot.Background" Value="{ThemeResource PlayerPromptSecondaryPressedBrush}"/>
+                                            <Setter Target="ButtonContent.Foreground" Value="{ThemeResource PlayerTextPrimaryBrush}"/>
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Disabled"><VisualState.Setters><Setter Target="ButtonRoot.Opacity" Value=".45"/></VisualState.Setters></VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                            <Border x:Name="ButtonRoot" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}">
+                                <Border.BackgroundTransition><BrushTransition Duration="0:0:0.16"/></Border.BackgroundTransition>
+                            </Border>
+                            <ContentPresenter x:Name="ButtonContent" Margin="{TemplateBinding Padding}" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" Foreground="{TemplateBinding Foreground}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- 中央暂停主播放章：与全站播放按钮统一的纯净柔白实心圆 + 深炭实心三角，告别假透明黑底 -->
         <Style x:Key="PlayerBigPlayButton" TargetType="Button" BasedOn="{StaticResource PlayerButton}">
-            <Setter Property="Width" Value="60"/>
-            <Setter Property="Height" Value="60"/>
-            <Setter Property="CornerRadius" Value="30"/>
+            <Setter Property="Width" Value="58"/>
+            <Setter Property="Height" Value="58"/>
+            <Setter Property="CornerRadius" Value="29"/>
             <Setter Property="Background" Value="{ThemeResource PlayerBigPlayBackgroundBrush}"/>
             <Setter Property="BorderBrush" Value="{ThemeResource PlayerBigPlayStrokeBrush}"/>
             <Setter Property="BorderThickness" Value="1"/>
@@ -410,10 +525,10 @@
                     </Canvas>
                 </Grid>
             </Grid>
-            <Button x:Name="BigPlay" Style="{StaticResource PlayerBigPlayButton}" Tag="Center"
+            <Button x:Name="BigPlay" Style="{StaticResource PlayerBigPlayButton}" Tag="Play"
                     AllowFocusOnInteraction="False" HorizontalAlignment="Center" VerticalAlignment="Center" Click="OnPauseClick"
                     Visibility="Collapsed" IsHitTestVisible="True" AutomationProperties.Name="继续播放">
-                <themes:LineIcon Glyph="{StaticResource IconPlay}" Width="24" Height="24" Filled="True" Margin="3,0,0,0"/>
+                <themes:LineIcon Glyph="{StaticResource IconPlay}" Width="22" Height="22" Filled="True" Margin="1,0,0,0"/>
             </Button>
             <Canvas x:Name="VolumeCanvas" SizeChanged="OnVolumeLayoutChanged">
                 <!-- 外层透明桥接 8 DIP 间距保证跨入滑块不闪退，内层为独立 14 圆角悬浮胶囊卡片，与其余 5 个面板同高度齐平 -->
@@ -510,24 +625,30 @@
             </Grid>
         </Grid>
 
-        <Button x:Name="SkipIntroButton" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,104"
-                Visibility="Collapsed" Style="{ThemeResource PlayerPillButton}" Height="40" Padding="18,0" CornerRadius="20"
-                Content="跳过片头" AutomationProperties.Name="跳过片头" Click="OnSkipIntroClick"/>
-        <Grid x:Name="UpNext" Width="340" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,104" Visibility="Collapsed">
-            <Border CornerRadius="16" themes:SoftShadow.Kind="Popup" IsHitTestVisible="False"/>
-            <Border Padding="16,14" CornerRadius="16" Background="{ThemeResource PlayerPanelBrush}" BorderBrush="{ThemeResource PlayerMenuStrokeBrush}" BorderThickness="1">
-            <StackPanel Spacing="10">
-                <Grid>
-                    <TextBlock FontFamily="{StaticResource MiSansMediumFontFamily}" Text="即将播放" Foreground="{ThemeResource PlayerTextSecondaryBrush}" FontSize="12" FontWeight="Medium" VerticalAlignment="Center"/>
-                    <TextBlock FontFamily="{StaticResource MiSansMediumFontFamily}" Text="{x:Bind ViewModel.RemainingText, Mode=OneWay}" Foreground="{ThemeResource PlayerTextTertiaryBrush}" FontSize="12" FontWeight="Medium" HorizontalAlignment="Right" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
-                </Grid>
-                <TextBlock FontFamily="{StaticResource MiSansSemiboldFontFamily}" Text="{x:Bind ViewModel.NextTitle, Mode=OneWay}" Foreground="{ThemeResource PlayerTextPrimaryBrush}" FontSize="14.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
-                    <Button x:Name="UpNextPlayButton" Content="立即播放" AutomationProperties.Name="立即播放下一集" Style="{StaticResource PlayerSolidButton}" Height="34" Padding="16,0" CornerRadius="17" Click="OnNextClick"/>
-                    <Button x:Name="UpNextCancelButton" Content="取消连播" AutomationProperties.Name="取消连播，本集播完后停止" Style="{ThemeResource PlayerPillButton}" Height="34" Padding="16,0" CornerRadius="17" Click="OnDismissUpNextClick"/>
-                </StackPanel>
-            </StackPanel>
-            </Border>
+        <!-- 右下角主动浮层坞：随底部控制栏显隐平滑升降，无控制栏时轻贴画角，控制栏出现时自动抬起避让 -->
+        <Grid x:Name="PromptDock" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,100">
+            <Button x:Name="SkipIntroButton" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                    Visibility="Collapsed" Style="{StaticResource PlayerSkipIntroButton}"
+                    Content="跳过片头" AutomationProperties.Name="跳过片头" Click="OnSkipIntroClick"/>
+            <Grid x:Name="UpNext" Width="304" HorizontalAlignment="Right" VerticalAlignment="Bottom" Visibility="Collapsed">
+                <Border CornerRadius="14" themes:SoftShadow.Kind="Dropdown" IsHitTestVisible="False"/>
+                <Border Padding="15,12,15,13" CornerRadius="14" Background="{ThemeResource PlayerPromptBackgroundBrush}" BorderBrush="{ThemeResource PlayerPromptStrokeBrush}" BorderThickness="1">
+                    <StackPanel Spacing="9">
+                        <Grid ColumnSpacing="8">
+                            <TextBlock FontFamily="{StaticResource MiSansMediumFontFamily}" Text="即将播放" Foreground="{ThemeResource PlayerTextSecondaryBrush}" FontSize="12" FontWeight="Medium" VerticalAlignment="Center"/>
+                            <StackPanel Orientation="Horizontal" Spacing="3" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <TextBlock FontFamily="{StaticResource MiSansMediumFontFamily}" Text="{x:Bind ViewModel.RemainingText, Mode=OneWay}" Foreground="{ThemeResource PlayerTextPrimaryBrush}" FontSize="12" FontWeight="Medium" Typography.NumeralAlignment="Tabular"/>
+                                <TextBlock FontFamily="{StaticResource MiSansRegularFontFamily}" Text="后播放" Foreground="{ThemeResource PlayerTextTertiaryBrush}" FontSize="12"/>
+                            </StackPanel>
+                        </Grid>
+                        <TextBlock FontFamily="{StaticResource MiSansSemiboldFontFamily}" Text="{x:Bind ViewModel.NextTitle, Mode=OneWay}" Foreground="{ThemeResource PlayerTextPrimaryBrush}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
+                            <Button x:Name="UpNextPlayButton" Content="立即播放" AutomationProperties.Name="立即播放下一集" Style="{StaticResource PlayerUpNextPlayButton}" Click="OnNextClick"/>
+                            <Button x:Name="UpNextCancelButton" Content="取消连播" AutomationProperties.Name="取消连播，本集播完后停止" Style="{StaticResource PlayerPromptSecondaryButton}" Click="OnDismissUpNextClick"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </Grid>
         </Grid>
 
         </Grid>

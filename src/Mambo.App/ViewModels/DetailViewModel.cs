@@ -14,6 +14,7 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
     private readonly ILibraryService library;
     private readonly PlaybackLauncher launcher;
     private readonly IPlaybackService playback;
+    private readonly HeroSlideViewModel? heroPreview;
     private readonly CancellationTokenSource scope = new();
     private readonly IQuery<MediaItem> detail = null!;
     private IQuery<MediaItem>? seriesDetail;
@@ -37,7 +38,8 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
     private bool disposed;
     private int episodeGeneration;
 
-    public DetailViewModel(ILibraryService library, PlaybackLauncher launcher, IPlaybackService playback, string itemId)
+    public DetailViewModel(ILibraryService library, PlaybackLauncher launcher, IPlaybackService playback, string itemId,
+        HeroSlideViewModel? heroPreview = null)
     {
         ArgumentNullException.ThrowIfNull(library);
         ArgumentNullException.ThrowIfNull(launcher);
@@ -46,6 +48,7 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
         this.library = library;
         this.launcher = launcher;
         this.playback = playback;
+        this.heroPreview = heroPreview;
         try
         {
             detail = library.ObserveDetail(itemId, scope.Token);
@@ -90,6 +93,7 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial object? Logo { get; private set; }
     [ObservableProperty] public partial bool ShowEpisodeSection { get; private set; }
     [ObservableProperty] public partial bool IsSeriesLoading { get; private set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowPeopleSection))] public partial bool IsPeopleLoading { get; private set; }
     [ObservableProperty] public partial string SeriesErrorText { get; private set; } = "";
     [ObservableProperty] public partial bool HasSeriesError { get; private set; }
     [ObservableProperty] public partial bool IsEpisodesLoading { get; private set; }
@@ -107,6 +111,7 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
     public bool HasContextLine => HasEpisodeLine || HasPlayHint;
     public bool HasContextDot => HasEpisodeLine && HasPlayHint;
     public bool HasPeople => People.Count > 0;
+    public bool ShowPeopleSection => HasPeople || IsPeopleLoading;
     public bool HasProgress => ProgressFraction > 0;
     public bool CanPlay => !IsStarting && PlayItemId.Length > 0;
     public bool CanReplay => CanPlay && ProgressFraction > 0;
@@ -182,7 +187,8 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
     private PlaybackLaunchHint BuildLaunchHint(string targetId)
     {
         var seriesName = seriesDetail?.Current?.Name
-            ?? (item?.Kind == MediaKind.Series ? item.Name : item?.SeriesName);
+            ?? (item?.Kind == MediaKind.Series ? item.Name : item?.SeriesName)
+            ?? (heroPreview?.SeriesId is { Length: > 0 } ? heroPreview.Title : null);
         var isEpisodic = ShowEpisodeSection
             || item?.Kind is MediaKind.Series or MediaKind.Season or MediaKind.Episode
             || !string.IsNullOrEmpty(item?.SeriesId);
@@ -192,13 +198,19 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
             ImmutableArray<PlaybackEntry> entries = [.. Episodes.Select(ep => PlaybackLaunchHint.FromMediaItem(ep.Item, seriesName))];
             return new PlaybackLaunchHint(targetId, true, entries.FirstOrDefault(ep => ep.ItemId == targetId), entries);
         }
-        var target = matched ?? (selectedEpisode?.Id == targetId ? selectedEpisode : item);
+        var target = matched ?? (selectedEpisode?.Id == targetId ? selectedEpisode
+            : nextUp?.Current is { } next && next.Id == targetId ? next : item);
         return new PlaybackLaunchHint(targetId, isEpisodic,
             target is null ? null : PlaybackLaunchHint.FromMediaItem(target, seriesName));
     }
 
     public void SelectEpisode(string itemId)
     {
+        if (selectedEpisode?.Id == itemId)
+        {
+            ClearEpisodeSelection();
+            return;
+        }
         var target = Episodes.FirstOrDefault(e => e.Id == itemId)?.Item;
         if (target is null) return;
         manualEpisode = true;
@@ -208,14 +220,29 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
         ApplyEpisodeSelection();
     }
 
+    public void ClearEpisodeSelection()
+    {
+        if (selectedEpisode is null && preferredEpisodeId is null) return;
+        manualEpisode = true;
+        preferredEpisodeId = null;
+        selectedEpisode = null;
+        ApplyEpisodeSelection();
+        ApplyHero();
+    }
+
     public void SelectSeason(string seasonId)
     {
         if (!Seasons.Any(s => s.Id == seasonId)) return;
         manualSeason = true;
-        if (selectedSeasonId == seasonId) return;
         manualEpisode = false;
         preferredEpisodeId = null;
         selectedEpisode = null;
+        if (selectedSeasonId == seasonId)
+        {
+            ApplyEpisodeSelection();
+            ApplyHero();
+            return;
+        }
         ChangeSeason(seasonId);
     }
 
@@ -279,30 +306,70 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
         HasRefreshError = detail.Error is not null && detail.IsInitialized && detail.Current is not null;
         ErrorText = detail.Error?.Message ?? "";
         item = detail.IsInitialized ? detail.Current : null;
-        if (item is null) { HasContent = false; return; }
-        var wanted = item.Kind == MediaKind.Series ? item.Id : item.SeriesId;
-        if (seriesId != wanted)
+        if (item is null)
         {
-            DisposeSeries();
-            seriesId = wanted;
-            if (wanted is not null)
+            if (IsLoading && heroPreview is { } preview)
             {
-                if (item.Kind != MediaKind.Series)
+                // 从首页 Hero 点入时先用已展示的同作品信息占位，并立即并行发起季/集查询，
+                // 让底部首帧就呈现与首页对齐的骨架卡片，消除空白与串行等待。
+                IsLoading = false;
+                Title = preview.Title;
+                Overview = preview.Overview;
+                Meta = new HeroMetaInfo(preview.RatingText, preview.Year, preview.Genres, preview.OfficialRating);
+                Backdrop = preview.Backdrop;
+                Logo = preview.Logo;
+                HasContent = true;
+                if (preview.SeriesId is { Length: > 0 } previewSeriesId)
                 {
-                    seriesDetail = library.ObserveDetail(wanted, scope.Token);
-                    seriesDetail.Updated += OnSeriesUpdated;
+                    IsPeopleLoading = false;
+                    EnsureSeriesObserved(previewSeriesId, preview.Kind, preview.Id);
+                    ApplySeries();
                 }
-                nextUp = library.ObserveNextUp(wanted, scope.Token);
-                seasons = library.ObserveSeasons(wanted, scope.Token);
-                nextUp.Updated += OnSeriesUpdated;
-                seasons.Updated += OnSeriesUpdated;
-                if (item.Kind == MediaKind.Episode) preferredEpisodeId = item.Id;
+                else
+                {
+                    ShowEpisodeSection = false;
+                    IsSeriesLoading = false;
+                    IsPeopleLoading = true;
+                    if (preview.Kind is MediaKind.Movie or MediaKind.Video) PlayItemId = preview.Id;
+                }
+                OnPropertyChanged(nameof(HasLogo));
+                OnPropertyChanged(nameof(HasTitle));
+                OnPropertyChanged(nameof(CanPlay));
+                OnPropertyChanged(nameof(CanReplay));
+                return;
             }
+            DisposeSeries();
+            ShowEpisodeSection = false;
+            IsSeriesLoading = false;
+            IsPeopleLoading = false;
+            HasContent = false;
+            return;
         }
+        IsPeopleLoading = false;
+        var wanted = item.Kind == MediaKind.Series ? item.Id : item.SeriesId;
+        EnsureSeriesObserved(wanted, item.Kind, item.Id);
         if (selectedEpisode?.Id == item.Id) selectedEpisode = item;
         ApplySeries();
         HasContent = true;
         OnStartingChanged(null, EventArgs.Empty);
+    }
+
+    private void EnsureSeriesObserved(string? wanted, MediaKind kind, string entryId)
+    {
+        if (seriesId == wanted) return;
+        DisposeSeries();
+        seriesId = wanted;
+        if (wanted is null) return;
+        if (kind != MediaKind.Series)
+        {
+            seriesDetail = library.ObserveDetail(wanted, scope.Token);
+            seriesDetail.Updated += OnSeriesUpdated;
+        }
+        nextUp = library.ObserveNextUp(wanted, scope.Token);
+        seasons = library.ObserveSeasons(wanted, scope.Token);
+        nextUp.Updated += OnSeriesUpdated;
+        seasons.Updated += OnSeriesUpdated;
+        if (kind == MediaKind.Episode) preferredEpisodeId = entryId;
     }
 
     private void ApplySeries()
@@ -321,14 +388,15 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
             Seasons.Clear();
             foreach (var season in values) Seasons.Add(new DetailSeasonViewModel(season));
         }
-        var target = item?.Kind == MediaKind.Episode && !manualEpisode ? item : nextUp?.Current;
-        if (!manualEpisode && target is not null && !manualSeason)
+        var resumeTarget = item?.Kind == MediaKind.Episode && !manualEpisode ? item : nextUp?.Current;
+        // 仅当直接进入单集详情时默认选中该集；进入剧集/季详情保持总览态，展示剧集总简介。
+        if (item?.Kind == MediaKind.Episode && !manualEpisode && !manualSeason)
         {
-            preferredEpisodeId = target.Id;
-            selectedEpisode = target;
+            preferredEpisodeId = item.Id;
+            selectedEpisode = item;
         }
         var wanted = preferredSeasonId ?? selectedSeasonId;
-        if (!manualSeason && target?.SeasonId is { } targetSeason && values.Any(s => s.Id == targetSeason)) wanted = targetSeason;
+        if (!manualSeason && resumeTarget?.SeasonId is { } targetSeason && values.Any(s => s.Id == targetSeason)) wanted = targetSeason;
         else if (!values.Any(s => s.Id == wanted)) wanted = item?.Kind == MediaKind.Season && values.Any(s => s.Id == item.Id)
             ? item.Id : values.FirstOrDefault()?.Id;
         if (values.Length > 0) preferredSeasonId = null;
@@ -385,13 +453,12 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
             }
         }
         else if (IsEpisodesEmpty) selectedEpisode = null;
-        else if (preferredEpisodeId is null && Episodes.Count > 0) selectedEpisode = Episodes[0].Item;
-        else if (query is { IsInitialized: true, HasMore: false, Error: null } && Episodes.Count > 0)
+        else if (preferredEpisodeId is not null && query is { IsInitialized: true, HasMore: false, Error: null })
         {
             preferredEpisodeId = null;
-            selectedEpisode = Episodes[0].Item;
+            selectedEpisode = null;
         }
-        else if (query is { IsInitialized: true, HasMore: true, IsLoading: false, Error: null } && !locatingEpisode)
+        else if (preferredEpisodeId is not null && query is { IsInitialized: true, HasMore: true, IsLoading: false, Error: null } && !locatingEpisode)
             _ = LocateEpisodeAsync(query, episodeGeneration);
         ApplyEpisodeSelection();
         ApplyHero();
@@ -460,34 +527,50 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
         return entry.Kind == MediaKind.Episode && (seasonId is null || entry.SeasonId == seasonId) ? entry : null;
     }
 
+    private MediaItem? DefaultSeasonPlayTarget()
+    {
+        if (item is null || item.Kind is MediaKind.Movie or MediaKind.Video) return null;
+        if (!manualSeason && nextUp?.Current is { } next &&
+            (selectedSeasonId is null || next.SeasonId is null || next.SeasonId == selectedSeasonId))
+            return Episodes.FirstOrDefault(e => e.Id == next.Id)?.Item ?? next;
+        return Episodes.Count > 0 ? Episodes[0].Item : null;
+    }
+
     private void ApplyHero()
     {
         if (item is null || disposed) return;
         var heading = seriesDetail?.Current ?? item;
-        var target = PlaybackTarget(item, selectedEpisode, selectedSeasonId);
+        var explicitTarget = PlaybackTarget(item, selectedEpisode, selectedSeasonId);
+        var target = explicitTarget ?? DefaultSeasonPlayTarget();
+        var showEpisodeDetails = selectedEpisode is not null;
         Title = heading.Kind == MediaKind.Episode && !string.IsNullOrEmpty(heading.SeriesName) ? heading.SeriesName! : heading.Name;
         Backdrop = ImagePicker.First(item, ImageKind.Backdrop) ?? ImagePicker.First(heading, ImageKind.Backdrop, ImageKind.Primary) ?? ImagePicker.First(item, ImageKind.Primary);
         Logo = ImagePicker.First(heading, ImageKind.Logo) ?? ImagePicker.First(item, ImageKind.Logo);
-        Overview = target?.Overview ?? heading.Overview ?? "";
+        Overview = showEpisodeDetails && !string.IsNullOrWhiteSpace(explicitTarget?.Overview)
+            ? explicitTarget!.Overview!
+            : heading.Overview ?? "";
         Meta = new HeroMetaInfo(heading.CommunityRating is > 0 and var rating ? rating.ToString("0.0", CultureInfo.InvariantCulture) : "",
             MediaCardViewModel.Year(heading), string.Join("/", heading.Genres.Take(3)), heading.OfficialRating ?? "");
-        EpisodeLine = target?.Kind == MediaKind.Episode
-            ? MediaCardViewModel.JoinParts(target.ParentIndexNumber is { } season ? $"第 {season} 季" : "",
-                target.IndexNumber is { } episode ? $"第 {episode} 集" : "", MediaCardViewModel.DistinctEpisodeName(target)) : "";
         PlayItemId = target?.Id ?? "";
         ObserveVersions(PlayItemId);
         ProgressFraction = target is null ? 0 : MediaCardViewModel.Progress(target);
+        EpisodeLine = target?.Kind == MediaKind.Episode && (showEpisodeDetails || ProgressFraction > 0)
+            ? MediaCardViewModel.JoinParts(target.ParentIndexNumber is { } season ? $"第 {season} 季" : "",
+                target.IndexNumber is { } episode ? $"第 {episode} 集" : "", MediaCardViewModel.DistinctEpisodeName(target)) : "";
         PlayLabel = (ProgressFraction > 0 ? "继续播放" : target?.UserData.Played == true ? "重新播放" : "播放") +
             (target?.Kind == MediaKind.Episode && target.IndexNumber is { } number ? $" 第 {number} 集" : "");
-        PlayHint = target is null ? "请选择一集" : ProgressFraction > 0 ? MediaCardViewModel.RemainingText(target) : Duration(target.RunTimeTicks);
-        if (target?.UserData.Played == true) PlayHint = MediaCardViewModel.JoinParts("已看完", PlayHint);
+        var showDuration = showEpisodeDetails || item.Kind is MediaKind.Movie or MediaKind.Video;
+        PlayHint = target is null ? "请选择一集"
+            : ProgressFraction > 0 ? MediaCardViewModel.RemainingText(target)
+            : showDuration ? Duration(target.RunTimeTicks) : "";
+        if (target?.UserData.Played == true && showDuration) PlayHint = MediaCardViewModel.JoinParts("已看完", PlayHint);
         var people = heading.People.IsDefaultOrEmpty ? item.People : heading.People;
         if (!people.Select(p => p.Id).SequenceEqual(People.Select(p => p.Id)) || people.Where((p, index) => p != People[index].Person).Any())
         {
             People.Clear();
             foreach (var person in people) People.Add(new DetailPersonViewModel(person));
         }
-        foreach (var property in new[] { nameof(HasLogo), nameof(HasTitle), nameof(HasEpisodeLine), nameof(HasContextLine), nameof(HasContextDot), nameof(HasPeople), nameof(HasProgress), nameof(CanPlay), nameof(CanReplay), nameof(SelectedEpisodeId) })
+        foreach (var property in new[] { nameof(HasLogo), nameof(HasTitle), nameof(HasEpisodeLine), nameof(HasContextLine), nameof(HasContextDot), nameof(HasPeople), nameof(ShowPeopleSection), nameof(HasProgress), nameof(CanPlay), nameof(CanReplay), nameof(SelectedEpisodeId) })
             OnPropertyChanged(property);
     }
 
@@ -497,6 +580,7 @@ public sealed partial class DetailViewModel : ObservableObject, IDisposable
         if (nextUp is not null) { nextUp.Updated -= OnSeriesUpdated; nextUp.Dispose(); }
         if (seasons is not null) { seasons.Updated -= OnSeriesUpdated; seasons.Dispose(); }
         if (episodes is not null) { episodes.Updated -= OnEpisodesUpdated; episodes.Dispose(); }
+        seriesId = null;
         seriesDetail = null; nextUp = null; seasons = null; episodes = null;
         selectedSeasonId = null; selectedEpisode = null; preferredEpisodeId = null;
         Seasons.Clear(); Episodes.Clear();

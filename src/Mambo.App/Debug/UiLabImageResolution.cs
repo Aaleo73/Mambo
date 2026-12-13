@@ -4,6 +4,7 @@ using Mambo.App.Images;
 using Mambo.App.Shell;
 using Mambo.App.Themes;
 using Mambo.App.ViewModels;
+using Mambo.App.Views;
 using Mambo.App.Views.Controls;
 using Mambo.Core.Contracts;
 using Microsoft.Extensions.DependencyInjection;
@@ -23,6 +24,7 @@ internal static partial class UiLabSmoke
         try
         {
             await WaitAsync(() => window.Shell.IsLoaded && window.Shell.ActualWidth > 0, token);
+            await CheckHeroDetailResolutionAsync(window, report, token);
             await RunImageResolutionAsync(window, report, token, comparePosterWidths: true);
             report.Passed = true;
             report.Stage = "Completed";
@@ -35,6 +37,57 @@ internal static partial class UiLabSmoke
             await File.WriteAllTextAsync(path, System.Text.Json.JsonSerializer.Serialize(report, UiLabJsonContext.Default.MotionReport), CancellationToken.None);
             await window.CloseForSmokeAsync();
             window.Close();
+        }
+    }
+
+    private static async Task CheckHeroDetailResolutionAsync(MainWindow window, MotionReport report, CancellationToken token)
+    {
+        report.Stage = "首页轮播首次进入详情";
+        var host = window.Shell.PageHost;
+        var backdrop = window.Shell.FindName("HeroBackdrop").As<HeroBackdropPresenter>();
+        await MotionUntilAsync(() => host.CurrentPage is HomePage { Carousel.Count: >= 2 } && backdrop.DisplayedSurface is not null, token);
+        var hero = host.CurrentPage.As<HomePage>().Carousel;
+        await SettleHeroAsync(hero, backdrop, token);
+
+        // 模拟分数 DPI 下 ScrollView 内的轮播略窄于背景。固定在 960 DIP 解码下限以上，
+        // 再换一张图，避免复用上一张已解码的大图掩盖尺寸差异。
+        var well = backdrop.Parent.As<Grid>();
+        var originalWidth = well.Width;
+        var originalMaxWidth = hero.MaxWidth;
+        try
+        {
+            well.Width = 1200;
+            hero.MaxWidth = 1198;
+            await AwaitNextRenderingAsync(token);
+            await SelectHeroAsync(hero, 1, token);
+            await SettleHeroAsync(hero, backdrop, token);
+            MotionCheck(report, "HeroForegroundNarrowerThanBackdrop", HeroCueMatches(hero, 1) &&
+                hero.ActualWidth > 960 && hero.ActualWidth < backdrop.ActualWidth);
+            var surface = backdrop.DisplayedSurface;
+            var expectedWidth = ImageLoader.GetPixelWidth(backdrop.ActualWidth, backdrop.XamlRoot.RasterizationScale);
+            var fetches = backdrop.FetchStartedCount;
+            var decodes = backdrop.DecodeStartedCount;
+            bool SameBackdrop() => surface is not null && backdrop.DisplayedDecodeWidth == expectedWidth &&
+                ReferenceEquals(surface, backdrop.DisplayedSurface) && backdrop.FetchStartedCount == fetches &&
+                backdrop.DecodeStartedCount == decodes;
+            report.Measurements["HeroDecodeWidth"] = backdrop.DisplayedDecodeWidth;
+            InvokeMotionButton(hero.FindName("Root").As<Button>());
+            await MotionUntilAsync(() => host.CurrentPage is DetailPage { ViewModel.HasContent: true }, token);
+            await host.PendingTransition.WaitAsync(token);
+            await backdrop.PendingTransition.WaitAsync(token);
+            report.Measurements["HeroDetailDecodeWidth"] = backdrop.DisplayedDecodeWidth;
+            MotionCheck(report, "HeroDetailKeepsSurfaceAcrossLayoutRounding", SameBackdrop());
+
+            window.Services.GetRequiredService<Navigator>().GoBack();
+            await host.PendingTransition.WaitAsync(token);
+            await SettleHeroAsync(hero, backdrop, token);
+            MotionCheck(report, "HeroReturnKeepsSurfaceAcrossLayoutRounding",
+                host.PresentedPage is HomePage && HeroCueMatches(hero, 1) && SameBackdrop());
+        }
+        finally
+        {
+            hero.MaxWidth = originalMaxWidth;
+            well.Width = originalWidth;
         }
     }
 

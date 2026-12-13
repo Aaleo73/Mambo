@@ -235,6 +235,7 @@ internal static partial class UiLabSmoke
             await SettleHeroAsync(hero, backdrop, token);
             MotionCheck(report, "HeroDotsDarkThemeSwitch", HeroCueMatches(hero, 1));
             await ShotAsync(window, directory, "home-hero-dark", new UiLabReport(), token);
+            await CheckHeroTitleTransitionAsync(window, hero, report, token);
 
             navigation.Navigate(Route.Settings);
             await window.Shell.PageHost.PendingTransition.WaitAsync(token);
@@ -279,6 +280,41 @@ internal static partial class UiLabSmoke
             await window.CloseForSmokeAsync();
             window.Close();
         }
+    }
+
+    private static async Task CheckHeroTitleTransitionAsync(MainWindow window, HeroCarousel hero, MotionReport report, CancellationToken token)
+    {
+        var shell = window.Shell;
+        var navigation = window.Services.GetRequiredService<Navigator>();
+        var center = shell.FindName("CenterContent").As<ContentPresenter>();
+        var title = shell.FindName("TitleLabel").As<TextBlock>();
+        var animate = Motion.AnimationsEnabled && window.Services.GetRequiredService<WindowContext>().IsActive;
+        report.Measurements["HeroTitleAnimationsEnabled"] = animate ? 1 : 0;
+        bool DotsRestored() => ReferenceEquals(center.Content, hero.Dots) && center.Visibility == Visibility.Visible &&
+            center.IsHitTestVisible && shell.PassthroughElements.Contains(center) &&
+            title.Visibility == Visibility.Collapsed && title.Text.Length == 0;
+
+        await MotionUntilAsync(() => !shell.IsTitleTransitioning && DotsRestored(), token);
+        window.Services.GetRequiredService<BrowseTransitionCoordinator>().OpenHero(hero.DisplayedSlide!);
+        MotionCheck(report, "HeroDotsReleaseInputBeforeExit", !center.IsHitTestVisible && !shell.PassthroughElements.Contains(center) &&
+            (!animate || shell.IsTitleTransitioning && ReferenceEquals(center.Content, hero.Dots) && title.Visibility == Visibility.Collapsed));
+        await shell.PageHost.PendingTransition.WaitAsync(token);
+        await MotionUntilAsync(() => !shell.IsTitleTransitioning && title.Text.Length > 0, token);
+        MotionCheck(report, "HeroTitleReplacesDots", shell.PageHost.CurrentPage is DetailPage detail && title.Text == detail.ViewModel.Title &&
+            title.Visibility == Visibility.Visible && center.Content is null && center.Visibility == Visibility.Collapsed);
+
+        var previous = title.Text;
+        navigation.GoBack();
+        MotionCheck(report, "HeroTitleRemainsDuringExit", animate
+            ? shell.IsTitleTransitioning && title.Text == previous && title.Visibility == Visibility.Visible && center.Content is null
+            : DotsRestored());
+        await shell.PageHost.PendingTransition.WaitAsync(token);
+        await MotionUntilAsync(() => !shell.IsTitleTransitioning && DotsRestored(), token);
+        MotionCheck(report, "HeroTitleReversesDuringNavigation", navigation.GoForward() &&
+            shell.PageHost.CurrentPage is DetailPage && (!animate || shell.IsTitleTransitioning) && navigation.GoBack());
+        await shell.PageHost.PendingTransition.WaitAsync(token);
+        await MotionUntilAsync(() => !shell.IsTitleTransitioning, token);
+        MotionCheck(report, "HeroTitleReversalRestoresInteractiveDots", shell.PageHost.CurrentPage is HomePage && DotsRestored());
     }
 
     private static async Task RunPlayerRedesignOnlyAsync(MainWindow window, string reportPath, CancellationToken token)
@@ -331,8 +367,18 @@ internal static partial class UiLabSmoke
             await ShotAsync(window, directory, "player-dark-bulletchat", new UiLabReport(), token);
 
             await settings.UpdateAsync(value => value with { ThemeMode = SettingsThemeMode.Light }, token);
+            var previousTitle = player.ViewModel.ShellTitle;
+            var other = session.Snapshot.Entries.First(entry => entry.ItemId != session.Snapshot.Entry?.ItemId);
+            await session.SelectEntryAsync(other.ItemId, token);
+            await MotionUntilAsync(() => player.ViewModel.ShellTitle != previousTitle, token);
+            MotionCheck(report, "EpisodeTitleStartsTransition", Motion.AnimationsEnabled && services.GetRequiredService<WindowContext>().IsActive
+                ? window.Shell.IsTitleTransitioning
+                : window.Shell.ViewModel.TitleText == player.ViewModel.ShellTitle);
             await session.CloseAsync(cancellationToken: token);
+            MotionCheck(report, "PlayerExitSettlesEpisodeTitle", !window.Shell.IsTitleTransitioning);
             await MotionUntilAsync(() => playback.Current is null && window.Shell.ActivePlayer is null && !window.Shell.IsTransitioning, token);
+            MotionCheck(report, "PlayerExitRestoresHomeTitleBar", window.Shell.ViewModel.TitleText.Length == 0 &&
+                window.Shell.FindName("CenterContent").As<ContentPresenter>().IsHitTestVisible);
             await MotionUntilAsync(() => window.Shell.ActualTheme == ElementTheme.Light, token);
             MotionCheck(report, "PlaybackExitKeepsLightTheme", !window.Shell.IsPlayerFacing && window.Shell.ActualTheme == ElementTheme.Light);
 

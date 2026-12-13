@@ -39,16 +39,19 @@
                         <controls:HeroCarousel x:Name="Hero"/>
                         <controls:HeroCopySkeleton x:Name="HeroSkeleton" x:Load="False" VerticalAlignment="Bottom" Margin="{StaticResource HomeHeroCopyMargin}" Visibility="Collapsed"/>
                     </Grid>
-                    <!-- 横版行与竖版行高度不同，分开后滚动和返回时不会用横版行高估算整个库列表。 -->
-                    <controls:CardRail x:Name="ContinueRail" x:Load="False"/>
-                    <ItemsRepeater x:Name="RailList" VerticalCacheLength="1.5"
-                                   ElementPrepared="OnRailPrepared" ElementClearing="OnRailClearing">
-                        <ItemsRepeater.ItemTemplate>
-                            <DataTemplate x:DataType="vm:RailViewModel">
-                                <controls:CardRail Rail="{x:Bind}"/>
-                            </DataTemplate>
-                        </ItemsRepeater.ItemTemplate>
-                    </ItemsRepeater>
+                    <!-- 卡片轨独立包裹，供 Hero 到详情页无缝衔接时与 Hero 文案分层过渡。 -->
+                    <StackPanel x:Name="RailsHost">
+                        <!-- 横版行与竖版行高度不同，分开后滚动和返回时不会用横版行高估算整个库列表。 -->
+                        <controls:CardRail x:Name="ContinueRail" x:Load="False"/>
+                        <ItemsRepeater x:Name="RailList" VerticalCacheLength="1.5"
+                                       ElementPrepared="OnRailPrepared" ElementClearing="OnRailClearing">
+                            <ItemsRepeater.ItemTemplate>
+                                <DataTemplate x:DataType="vm:RailViewModel">
+                                    <controls:CardRail Rail="{x:Bind}"/>
+                                </DataTemplate>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
+                    </StackPanel>
                 </StackPanel>
                 <controls:StateView x:Name="LoadFailed" x:Load="False" Title="首页加载失败" Visibility="Collapsed">
                     <controls:StateView.Actions>

@@ -80,11 +80,12 @@
             <SolidColorBrush x:Key="PosterRatingBackgroundBrush" Color="#7A0C0E12"/>
             <SolidColorBrush x:Key="PosterRatingBorderBrush" Color="Transparent"/>
             <SolidColorBrush x:Key="PosterRatingForegroundBrush" Color="#FFFFFFFF"/>
-            <SolidColorBrush x:Key="CardRemoveBackgroundBrush" Color="#7A0C0E12"/>
-            <SolidColorBrush x:Key="CardRemoveHoverBrush" Color="#CCBF2618"/>
-            <SolidColorBrush x:Key="CardRemovePressedBrush" Color="#E6A52315"/>
-            <SolidColorBrush x:Key="CardRemoveBorderBrush" Color="#24FFFFFF"/>
-            <SolidColorBrush x:Key="CardRemoveForegroundBrush" Color="#F5FFFFFF"/>
+            <SolidColorBrush x:Key="CardRemoveBackgroundBrush" Color="#EBFFFFFF"/>
+            <SolidColorBrush x:Key="CardRemoveHoverBrush" Color="#FFFFFFFF"/>
+            <SolidColorBrush x:Key="CardRemovePressedBrush" Color="#FFE6E8EC"/>
+            <SolidColorBrush x:Key="CardRemoveBorderBrush" Color="Transparent"/>
+            <SolidColorBrush x:Key="CardRemoveForegroundBrush" Color="#CC181A1F"/>
+            <SolidColorBrush x:Key="CardRemoveHoverForegroundBrush" Color="#FFC42B1C"/>
             <SolidColorBrush x:Key="PopupItemHoverBrush" Color="#0F000000"/>
             <SolidColorBrush x:Key="PopupItemPressedBrush" Color="#1A000000"/>
             <SolidColorBrush x:Key="PopupDividerBrush" Color="#14000000"/>
@@ -206,11 +207,19 @@
             <SolidColorBrush x:Key="PlayerPlayForegroundBrush" Color="#FF121317"/>
             <SolidColorBrush x:Key="PlayerPlayHoverBrush" Color="#FFE8EAEE"/>
             <SolidColorBrush x:Key="PlayerPlayPressedBrush" Color="#FFD6D8DD"/>
-            <SolidColorBrush x:Key="PlayerBigPlayBackgroundBrush" Color="#6B000000"/>
-            <SolidColorBrush x:Key="PlayerBigPlayHoverBrush" Color="#8C000000"/>
-            <SolidColorBrush x:Key="PlayerBigPlayPressedBrush" Color="#A6000000"/>
-            <SolidColorBrush x:Key="PlayerBigPlayStrokeBrush" Color="#22FFFFFF"/>
-            <SolidColorBrush x:Key="PlayerBigPlayForegroundBrush" Color="#F5FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerBigPlayBackgroundBrush" Color="#F2FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerBigPlayHoverBrush" Color="#FFFFFFFF"/>
+            <SolidColorBrush x:Key="PlayerBigPlayPressedBrush" Color="#FFE2E5EA"/>
+            <SolidColorBrush x:Key="PlayerBigPlayStrokeBrush" Color="Transparent"/>
+            <SolidColorBrush x:Key="PlayerBigPlayForegroundBrush" Color="#FF121317"/>
+            <SolidColorBrush x:Key="PlayerPromptBackgroundBrush" Color="#EB181A1F"/>
+            <SolidColorBrush x:Key="PlayerPromptHoverBrush" Color="#F5262A32"/>
+            <SolidColorBrush x:Key="PlayerPromptPressedBrush" Color="#FF1E2128"/>
+            <SolidColorBrush x:Key="PlayerPromptStrokeBrush" Color="#1EFFFFFF"/>
+            <SolidColorBrush x:Key="PlayerPromptSecondaryBrush" Color="#16FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerPromptSecondaryHoverBrush" Color="#26FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerPromptSecondaryPressedBrush" Color="#12FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerPromptSecondaryStrokeBrush" Color="#14FFFFFF"/>
             <SolidColorBrush x:Key="PlayerEpisodeTileBrush" Color="#0A000000"/>
             <SolidColorBrush x:Key="PlayerEpisodeTileStrokeBrush" Color="Transparent"/>
             <SolidColorBrush x:Key="PlayerEpisodeHoverBrush" Color="#14000000"/>
@@ -295,11 +304,12 @@
             <SolidColorBrush x:Key="PosterRatingBackgroundBrush" Color="#7A0C0E12"/>
             <SolidColorBrush x:Key="PosterRatingBorderBrush" Color="Transparent"/>
             <SolidColorBrush x:Key="PosterRatingForegroundBrush" Color="#FFFFFFFF"/>
-            <SolidColorBrush x:Key="CardRemoveBackgroundBrush" Color="#7A0C0E12"/>
-            <SolidColorBrush x:Key="CardRemoveHoverBrush" Color="#CCBF2618"/>
-            <SolidColorBrush x:Key="CardRemovePressedBrush" Color="#E6A52315"/>
-            <SolidColorBrush x:Key="CardRemoveBorderBrush" Color="#24FFFFFF"/>
-            <SolidColorBrush x:Key="CardRemoveForegroundBrush" Color="#F5FFFFFF"/>
+            <SolidColorBrush x:Key="CardRemoveBackgroundBrush" Color="#EBFFFFFF"/>
+            <SolidColorBrush x:Key="CardRemoveHoverBrush" Color="#FFFFFFFF"/>
+            <SolidColorBrush x:Key="CardRemovePressedBrush" Color="#FFE6E8EC"/>
+            <SolidColorBrush x:Key="CardRemoveBorderBrush" Color="Transparent"/>
+            <SolidColorBrush x:Key="CardRemoveForegroundBrush" Color="#CC181A1F"/>
+            <SolidColorBrush x:Key="CardRemoveHoverForegroundBrush" Color="#FFC42B1C"/>
             <SolidColorBrush x:Key="PopupItemHoverBrush" Color="#17FFFFFF"/>
             <SolidColorBrush x:Key="PopupItemPressedBrush" Color="#24FFFFFF"/>
             <SolidColorBrush x:Key="PopupDividerBrush" Color="#1AFFFFFF"/>
@@ -421,11 +431,19 @@
             <SolidColorBrush x:Key="PlayerPlayForegroundBrush" Color="#FF121317"/>
             <SolidColorBrush x:Key="PlayerPlayHoverBrush" Color="#FFE8EAEE"/>
             <SolidColorBrush x:Key="PlayerPlayPressedBrush" Color="#FFD6D8DD"/>
-            <SolidColorBrush x:Key="PlayerBigPlayBackgroundBrush" Color="#6B000000"/>
-            <SolidColorBrush x:Key="PlayerBigPlayHoverBrush" Color="#8C000000"/>
-            <SolidColorBrush x:Key="PlayerBigPlayPressedBrush" Color="#A6000000"/>
-            <SolidColorBrush x:Key="PlayerBigPlayStrokeBrush" Color="#22FFFFFF"/>
-            <SolidColorBrush x:Key="PlayerBigPlayForegroundBrush" Color="#F5FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerBigPlayBackgroundBrush" Color="#F2FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerBigPlayHoverBrush" Color="#FFFFFFFF"/>
+            <SolidColorBrush x:Key="PlayerBigPlayPressedBrush" Color="#FFE2E5EA"/>
+            <SolidColorBrush x:Key="PlayerBigPlayStrokeBrush" Color="Transparent"/>
+            <SolidColorBrush x:Key="PlayerBigPlayForegroundBrush" Color="#FF121317"/>
+            <SolidColorBrush x:Key="PlayerPromptBackgroundBrush" Color="#EB181A1F"/>
+            <SolidColorBrush x:Key="PlayerPromptHoverBrush" Color="#F5262A32"/>
+            <SolidColorBrush x:Key="PlayerPromptPressedBrush" Color="#FF1E2128"/>
+            <SolidColorBrush x:Key="PlayerPromptStrokeBrush" Color="#1EFFFFFF"/>
+            <SolidColorBrush x:Key="PlayerPromptSecondaryBrush" Color="#16FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerPromptSecondaryHoverBrush" Color="#26FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerPromptSecondaryPressedBrush" Color="#12FFFFFF"/>
+            <SolidColorBrush x:Key="PlayerPromptSecondaryStrokeBrush" Color="#14FFFFFF"/>
             <SolidColorBrush x:Key="PlayerEpisodeTileBrush" Color="#0DFFFFFF"/>
             <SolidColorBrush x:Key="PlayerEpisodeTileStrokeBrush" Color="Transparent"/>
             <SolidColorBrush x:Key="PlayerEpisodeHoverBrush" Color="#1AFFFFFF"/>
@@ -516,6 +534,7 @@
             <SolidColorBrush x:Key="CardRemovePressedBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
             <SolidColorBrush x:Key="CardRemoveBorderBrush" Color="{ThemeResource SystemColorButtonTextColor}"/>
             <SolidColorBrush x:Key="CardRemoveForegroundBrush" Color="{ThemeResource SystemColorButtonTextColor}"/>
+            <SolidColorBrush x:Key="CardRemoveHoverForegroundBrush" Color="{ThemeResource SystemColorHighlightTextColor}"/>
             <SolidColorBrush x:Key="PopupItemHoverBrush" Color="{ThemeResource SystemColorWindowColor}"/>
             <SolidColorBrush x:Key="PopupItemPressedBrush" Color="{ThemeResource SystemColorWindowColor}"/>
             <SolidColorBrush x:Key="PopupDividerBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
@@ -563,6 +582,14 @@
             <SolidColorBrush x:Key="PlayerBigPlayPressedBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
             <SolidColorBrush x:Key="PlayerBigPlayStrokeBrush" Color="{ThemeResource SystemColorButtonTextColor}"/>
             <SolidColorBrush x:Key="PlayerBigPlayForegroundBrush" Color="{ThemeResource SystemColorButtonTextColor}"/>
+            <SolidColorBrush x:Key="PlayerPromptBackgroundBrush" Color="{ThemeResource SystemColorWindowColor}"/>
+            <SolidColorBrush x:Key="PlayerPromptHoverBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
+            <SolidColorBrush x:Key="PlayerPromptPressedBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
+            <SolidColorBrush x:Key="PlayerPromptStrokeBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+            <SolidColorBrush x:Key="PlayerPromptSecondaryBrush" Color="{ThemeResource SystemColorButtonFaceColor}"/>
+            <SolidColorBrush x:Key="PlayerPromptSecondaryHoverBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
+            <SolidColorBrush x:Key="PlayerPromptSecondaryPressedBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
+            <SolidColorBrush x:Key="PlayerPromptSecondaryStrokeBrush" Color="{ThemeResource SystemColorButtonTextColor}"/>
             <SolidColorBrush x:Key="PlayerEpisodeTileBrush" Color="{ThemeResource SystemColorWindowColor}"/>
             <SolidColorBrush x:Key="PlayerEpisodeTileStrokeBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
             <SolidColorBrush x:Key="PlayerEpisodeHoverBrush" Color="{ThemeResource SystemColorWindowColor}"/>
@@ -710,7 +737,7 @@
     <x:Double x:Key="GridRowSpacing">24</x:Double>
     <x:Double x:Key="RailSpacing">12</x:Double>
     <Thickness x:Key="HomeHeroCopyMargin">24,0,32,20</Thickness>
-    <Thickness x:Key="DetailHeroCopyMargin">24,72,32,28</Thickness>
+    <Thickness x:Key="DetailHeroCopyMargin">24,72,32,20</Thickness>
     <x:Double x:Key="HeroCopySpacing">10</x:Double>
     <x:Double x:Key="HeroMinHeight">500</x:Double>
     <x:Double x:Key="HeroMaxHeight">600</x:Double>

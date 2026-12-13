@@ -8,7 +8,12 @@ public sealed class TitleBarService
     private Action<UIElement?>? presenter;
     private UIElement? owner;
 
-    public void Attach(Action<UIElement?> show) => presenter = show;
+    public void Attach(Action<UIElement?> show)
+    {
+        presenter = show;
+        // 缓存首页可能在外壳接管标题栏之前就已提交分页点。
+        if (owner is not null) show(owner);
+    }
 
     public void Show(UIElement content)
     {

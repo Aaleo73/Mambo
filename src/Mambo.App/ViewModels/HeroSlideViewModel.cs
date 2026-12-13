@@ -9,6 +9,8 @@ public sealed class HeroSlideViewModel
     internal HeroSlideViewModel(MediaItem item)
     {
         Id = item.Id;
+        Kind = item.Kind;
+        SeriesId = item.Kind == MediaKind.Series ? item.Id : item.SeriesId;
         Title = item.Kind == MediaKind.Episode && !string.IsNullOrEmpty(item.SeriesName) ? item.SeriesName! : item.Name;
         Overview = item.Overview ?? "";
         RatingText = item.CommunityRating is > 0 and var rating ? rating.ToString("0.0", CultureInfo.InvariantCulture) : "";
@@ -20,6 +22,8 @@ public sealed class HeroSlideViewModel
     }
 
     public string Id { get; }
+    internal MediaKind Kind { get; }
+    internal string? SeriesId { get; }
     public string Title { get; }
     public string Overview { get; }
     public string RatingText { get; }

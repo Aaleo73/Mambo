@@ -4,6 +4,7 @@ using Microsoft.UI.Composition;
 using Mambo.App.Themes;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Windows.UI;
 
 namespace Mambo.App.Views.Controls;
@@ -33,6 +34,34 @@ internal static class HeroArt
     public const float TitleShadowOpacity = 0.32f;
     public const float TextShadowBlur = 10;
     public const float TextShadowOpacity = 0.45f;
+
+    internal static void SetLayerVisual(UIElement element, float opacity, float offsetY)
+    {
+        var visual = ElementCompositionPreview.GetElementVisual(element);
+        visual.StopAnimation("Opacity");
+        visual.Properties.StopAnimation("Translation");
+        visual.Opacity = opacity;
+        visual.Properties.InsertVector3("Translation", new Vector3(0, offsetY, 0));
+    }
+
+    internal static void AnimateLayer(Compositor compositor, UIElement element, float opacity, float offsetY,
+        TimeSpan duration, (Vector2, Vector2) spline, TimeSpan delay = default)
+    {
+        var visual = ElementCompositionPreview.GetElementVisual(element);
+        using var easing = Motion.CreateEasing(compositor, spline);
+        using var fade = compositor.CreateScalarKeyFrameAnimation();
+        fade.Duration = duration;
+        fade.DelayTime = delay;
+        fade.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
+        fade.InsertKeyFrame(1f, opacity, easing);
+        using var move = compositor.CreateVector3KeyFrameAnimation();
+        move.Duration = duration;
+        move.DelayTime = delay;
+        move.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
+        move.InsertKeyFrame(1f, new Vector3(0, offsetY, 0), easing);
+        visual.StartAnimation("Opacity", fade);
+        visual.Properties.StartAnimation("Translation", move);
+    }
 
     public static CompositionLinearGradientBrush CreateEdgeFade(Compositor compositor)
     {

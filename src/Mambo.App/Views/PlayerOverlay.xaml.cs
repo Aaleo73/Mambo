@@ -33,7 +33,9 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     private readonly InputSystemCursor arrow = InputSystemCursor.Create(InputSystemCursorShape.Arrow);
     private readonly CancellationTokenSource lifetime = new();
     private readonly WindowMotionObserver motionObserver;
+    private const float PromptDockedOffsetY = 68f;
     private readonly PopupTransition bigPlayTransition;
+    private readonly PopupTransition skipIntroTransition;
     private readonly PopupTransition upNextTransition;
     private readonly PopupTransition episodeGridTransition;
     private readonly PopupTransition episodeListTransition;
@@ -41,6 +43,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     private readonly List<WeakReference<Button>> episodeButtons = [];
     private readonly List<(UIElement Element, RoutedEvent Event, object Handler)> routedHandlers = [];
     private ScalarKeyFrameAnimation? chromeAnimation;
+    private Vector3KeyFrameAnimation? promptDockAnimation;
     private CubicBezierEasingFunction? chromeEasing;
     private CompositionScopedBatch? chromeBatch;
     private ScalarKeyFrameAnimation? hintAnimation;
@@ -105,9 +108,12 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         episodePanelCollapsed = settings.Current.EpisodePanelCollapsed;
         useEpisodeGrid = settings.Current.UseEpisodeGrid;
         motionObserver = new(window, DispatcherQueue, OnMotionChanged);
-        // 大播放钮在控制层里，只淡变；即将播放卡片是独立弹层，带 4 DIP 位移。
+        // 大播放钮在控制层里，只淡变；跳过片头与即将播放卡片是独立弹层，带 4 DIP 位移。
         bigPlayTransition = new(BigPlay, rise: 0);
+        skipIntroTransition = new(SkipIntroButton);
         upNextTransition = new(UpNext);
+        ElementCompositionPreview.SetIsTranslationEnabled(PromptDock, true);
+        ElementCompositionPreview.GetElementVisual(PromptDock).Properties.InsertVector3("Translation", new Vector3(0, PromptDockedOffsetY, 0));
         episodeGridTransition = new(EpisodeGridLayout, new Vector3(-12, 0, 0), deferOpenAnimation: true, beforeOpenReveal: AlignEpisodeBeforeReveal);
         episodeListTransition = new(EpisodeListLayout, new Vector3(12, 0, 0), deferOpenAnimation: true, beforeOpenReveal: AlignEpisodeBeforeReveal);
         PresentEpisodeLayout(animate: false);
@@ -329,6 +335,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         ReleaseActiveResources();
         disposed = true;
         bigPlayTransition.Dispose();
+        skipIntroTransition.Dispose();
         upNextTransition.Dispose();
         episodeGridTransition.Dispose();
         episodeListTransition.Dispose();
@@ -538,7 +545,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     private bool ShouldShowChrome()
     {
         var focused = XamlRoot is null ? null : FocusManager.GetFocusedElement(XamlRoot) as DependencyObject;
-        var focusInControls = IsWithin(focused, Chrome) || IsWithin(focused, UpNext);
+        var focusInControls = IsWithin(focused, Chrome) || IsWithin(focused, UpNext) || IsWithin(focused, SkipIntroButton);
         return ViewModel.IsFailed || pointerPressed || seekPointerInside || HasOpenMenu || focusInControls
             || volumePointerInside || volumePopupPointerInside || dragVolume
             || pointerInside && Environment.TickCount64 - lastActivity < 3000;
@@ -562,15 +569,20 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         else if (changed)
         {
             var visual = ElementCompositionPreview.GetElementVisual(Chrome);
+            var dockVisual = ElementCompositionPreview.GetElementVisual(PromptDock);
             // 替换动画时不 Stop、不写旧端点；仅目标帧从当前合成器呈现值续接。
             ReleaseChromeAnimation();
             chromeAnimation = visual.Compositor.CreateScalarKeyFrameAnimation();
             chromeEasing = Motion.CreateEasing(visual.Compositor, visible ? Motion.EaseOut : Motion.EaseIn);
             chromeAnimation.InsertKeyFrame(1, visible ? 1 : 0, chromeEasing);
             chromeAnimation.Duration = visible ? Motion.Feedback : Motion.Exit;
+            promptDockAnimation = visual.Compositor.CreateVector3KeyFrameAnimation();
+            promptDockAnimation.InsertKeyFrame(1, visible ? Vector3.Zero : new Vector3(0, PromptDockedOffsetY, 0), chromeEasing);
+            promptDockAnimation.Duration = chromeAnimation.Duration;
             chromeBatch = visual.Compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
             chromeBatch.Completed += OnChromeCompleted;
             visual.StartAnimation("Opacity", chromeAnimation);
+            dockVisual.Properties.StartAnimation("Translation", promptDockAnimation);
             chromeBatch.End();
         }
         Chrome.TabFocusNavigation = Chrome.IsHitTestVisible ? KeyboardNavigationMode.Local : KeyboardNavigationMode.Once;
@@ -588,9 +600,12 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     {
         var visual = ElementCompositionPreview.GetElementVisual(Chrome);
         visual.StopAnimation("Opacity");
+        var dockVisual = ElementCompositionPreview.GetElementVisual(PromptDock);
+        dockVisual.Properties.StopAnimation("Translation");
         ReleaseChromeAnimation();
         Chrome.Opacity = chromeVisible ? 1 : 0;
         visual.Opacity = chromeVisible ? 1 : 0;
+        dockVisual.Properties.InsertVector3("Translation", chromeVisible ? Vector3.Zero : new Vector3(0, PromptDockedOffsetY, 0));
     }
 
     private void ReleaseChromeAnimation()
@@ -604,6 +619,8 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         }
         chromeAnimation?.Dispose();
         chromeAnimation = null;
+        promptDockAnimation?.Dispose();
+        promptDockAnimation = null;
         chromeEasing?.Dispose();
         chromeEasing = null;
     }
@@ -651,15 +668,17 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
         var canShowPrompt = !SeekTipVisible && !window.IsPictureInPicture;
         var upNext = ViewModel.ShowUpNext && canShowPrompt;
         var showIntro = ViewModel.ShowSkipIntro && canShowPrompt;
-        if (!showIntro && SkipIntroButton.FocusState != FocusState.Unfocused) Focus(FocusState.Programmatic);
-        SkipIntroButton.Visibility = showIntro ? Visibility.Visible : Visibility.Collapsed;
         // 逻辑关闭立即禁输入并交还焦点；退场结束才折叠。
+        if (!showIntro && skipIntroTransition.TargetVisible && SkipIntroButton.FocusState != FocusState.Unfocused)
+            Focus(FocusState.Programmatic);
         if (!upNext && upNextTransition.TargetVisible && XamlRoot is not null
             && IsWithin(FocusManager.GetFocusedElement(XamlRoot) as DependencyObject, UpNext))
             Focus(FocusState.Programmatic);
         BigPlay.IsHitTestVisible = paused;
+        SkipIntroButton.IsHitTestVisible = showIntro;
         UpNext.IsHitTestVisible = upNext;
         Present(bigPlayTransition, paused);
+        Present(skipIntroTransition, showIntro);
         Present(upNextTransition, upNext);
         UpdateStateAnimations();
     }
@@ -677,6 +696,7 @@ public sealed partial class PlayerOverlay : UserControl, IDisposable
     private void SettleOverlays()
     {
         bigPlayTransition.Settle();
+        skipIntroTransition.Settle();
         upNextTransition.Settle();
         SettleEpisodeMotion();
     }
